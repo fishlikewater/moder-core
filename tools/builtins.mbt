@@ -757,8 +757,13 @@ async fn fetch_url_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResul
   }
   let now = @env.now()
   let deadline = now + 30000
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers.set(
+    @http.CaseInsensitiveString("User-Agent"),
+    @platform.user_agent(),
+  )
   let (header, body) = try @async.with_timeout(30000, async fn() {
-    @http.get(url)
+    @http.get(url, headers=headers)
   }) catch {
     _ => return ToolResult::failure("fetch_failed", "unable to fetch " + url)
   }

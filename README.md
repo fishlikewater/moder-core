@@ -7,7 +7,7 @@
 
 **Moder 的可复用 Agent 内核。** 使用 [MoonBit](https://www.moonbitlang.com/) 编写，默认构建为原生 CLI，通过 **MBP v1** 的 stdio NDJSON 协议向 Host 提供服务。项目自带 Core 源码、测试、MBP golden fixtures、JSON Schema 与发布构建脚本，不依赖 Moder 主仓库目录。
 
-[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.1](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
+[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.2](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
 
 ## 特性
 
@@ -19,6 +19,7 @@
 - **工具与权限控制**：11 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批与高风险命令检测。
 - **Windows 路径兼容**：接受 `\\?\C:\...`、`\\?\UNC\...` 等 verbatim 路径并归一化为规范路径；超长路径与保留设备名自动使用扩展路径访问，设备/卷命名空间会被明确拒绝。
 - **可扩展能力**：MCP（stdio / HTTP）客户端、Skills 自动发现、Hooks 生命周期与审计记录。
+- **可识别的出站请求**：模型 Provider、MCP HTTP 与 `fetch_url` 默认发送 `User-Agent: Moder/<version>`，在 Magpie 等代理分析工具中显示为 `Moder`；Provider/MCP 自定义 headers 可覆盖默认值。
 - **事件溯源会话**：JSONL 事件存储、会话分叉、附件校验、文件检查点/回滚以及会话根目录锁。
 - **可校验发布物**：每个平台产物附带 `manifest.json`、二进制 SHA-256、Schema/fixtures 摘要，并在打包后自检归档完整性。
 
@@ -28,15 +29,15 @@
 
 | 平台 | 架构 | 下载文件 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.1-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.1-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.1-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.2-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.2-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.2-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-darwin-arm64.tar.gz) |
 
 ### Windows（PowerShell）
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.1-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.2-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -45,7 +46,7 @@ tar -xzf moder-core-0.1.1-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.1-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.2-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -62,7 +63,7 @@ sha256sum -c SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 
 # Windows PowerShell：与 SHA256SUMS 中的值逐项比对
-Get-FileHash .\moder-core-0.1.1-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.2-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 启动 MBP stdio 服务：
@@ -76,7 +77,7 @@ moder-core serve --stdio
 | 命令 | 说明 |
 | --- | --- |
 | `moder-core serve --stdio` | 以 stdin/stdout 上的 NDJSON 帧提供 MBP v1 服务，日志写入 stderr |
-| `moder-core version` | 输出版本，例如 `moder-core 0.1.1` |
+| `moder-core version` | 输出版本，例如 `moder-core 0.1.2` |
 | `moder-core doctor` | 输出可直接解析的 JSON 诊断信息，包括 `serverInfo`、`buildInfo` 与 `sessionStorage` |
 
 `doctor` 输出示例：
@@ -85,7 +86,7 @@ moder-core serve --stdio
 {
   "ok": true,
   "protocolVersion": "mbp/1",
-  "serverInfo": { "name": "moder-core", "version": "0.1.1", "platform": "win32", "arch": "x64" },
+  "serverInfo": { "name": "moder-core", "version": "0.1.2", "platform": "win32", "arch": "x64" },
   "buildInfo": { "commit": "<commit>", "platform": "win32-x64", "builtAt": "<iso-time>" },
   "sessionStorage": { "root": "C:/Users/<user>/.moder/sessions" }
 }
@@ -203,7 +204,7 @@ node scripts/live-responses-test.mjs
 
 `node scripts/build.mjs` 的执行流程：
 
-1. 读取 `VERSION` 生成 `build_info.generated.mbt`，并校验其与 `moon.mod` 版本一致。
+1. 读取 `VERSION` 生成 `platform/build_info.generated.mbt`，并校验其与 `moon.mod` 版本一致。
 2. 执行 `moon build --target native --release --output-json`，从 MoonBit 的机器可读输出解析实际原生产物路径。
 3. 将二进制复制为 `dist/<platform>-<arch>/moder-core[.exe]`，在 POSIX 平台补齐可执行权限。
 4. 运行新二进制的 `version` 与 `doctor`，核对版本、MBP 版本与 buildInfo。
@@ -229,7 +230,7 @@ dist/
 {
   "schemaVersion": 1,
   "name": "moder-core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "mbpVersion": "mbp/1",
   "platform": "win32-x64",
   "binary": "moder-core.exe",
@@ -265,7 +266,7 @@ dist/
 
 ### Tag 与 GitHub Release
 
-推送 `v*` tag（例如 `v0.1.1`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
+推送 `v*` tag（例如 `v0.1.2`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
 
 - `moder-core-<version>-win32-x64.tar.gz`
 - `moder-core-<version>-linux-x64.tar.gz`

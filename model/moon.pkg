@@ -1,4 +1,5 @@
 import {
+  "moder/core/platform",
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/async",

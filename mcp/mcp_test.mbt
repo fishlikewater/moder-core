@@ -382,6 +382,7 @@ async test "http manager applies session headers parses sse and maps errors" {
     let mut saw_custom_header = false
     let mut saw_session_header = false
     let mut saw_initialized = false
+    let mut saw_user_agent = false
     group.spawn_bg(no_wait=true, async fn() {
       http_server.run_forever(async fn(request, conn) {
         let body_text = conn.text.read_all()
@@ -397,6 +398,15 @@ async test "http manager applies session headers parses sse and maps errors" {
         }
         if custom == "yes" {
           saw_custom_header = true
+        }
+        let user_agent = match request.headers.get(
+          @http.CaseInsensitiveString("User-Agent"),
+        ) {
+          Some(value) => value
+          None => ""
+        }
+        if user_agent == @platform.user_agent() {
+          saw_user_agent = true
         }
         let session = match request.headers.get(
           @http.CaseInsensitiveString("Mcp-Session-Id"),
@@ -597,6 +607,7 @@ async test "http manager applies session headers parses sse and maps errors" {
     @test.assert_eq(applied.errors.length(), 1)
     @test.assert_eq(applied.errors[0].name, "badhttp")
     @test.assert_eq(saw_custom_header, true)
+    @test.assert_eq(saw_user_agent, true)
     @test.assert_eq(saw_session_header, true)
     @test.assert_eq(saw_initialized, true)
     @test.assert_eq(manager.has_tool("mcp__httpfs__echo"), true)

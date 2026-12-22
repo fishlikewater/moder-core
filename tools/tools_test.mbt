@@ -229,8 +229,13 @@ async test "shell todo and fetch_url builtins execute with cancellation handling
   @async.with_task_group(group => {
     let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
     let port = server.local_addr().port
+    let mut fetched_user_agent = ""
     group.spawn_bg(no_wait=true, async fn() {
-      server.run_forever(async fn(_request, conn) {
+      server.run_forever(async fn(request, conn) {
+        match request.headers.get(@http.CaseInsensitiveString("User-Agent")) {
+          Some(value) => fetched_user_agent = value
+          None => ()
+        }
         conn.send_response(200, "OK")
         conn.text.write("tool-fetched-content")
       })
@@ -244,6 +249,8 @@ async test "shell todo and fetch_url builtins execute with cancellation handling
     )
     assert_true(fetch_result.ok)
     assert_true(fetch_result.output.contains("tool-fetched-content"))
+    assert_eq(fetched_user_agent, @platform.user_agent())
+    assert_eq(fetched_user_agent.has_prefix("Moder/"), true)
   })
   let _ = try @fs.remove(workspace, recursive=true, allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(session_dir, recursive=true, allow_missing=true) catch { _ => () }

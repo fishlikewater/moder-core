@@ -50,6 +50,10 @@ async fn http_post_guarded(
     @http.CaseInsensitiveString("Accept"),
     "application/json, text/event-stream",
   )
+  headers.set(
+    @http.CaseInsensitiveString("User-Agent"),
+    @platform.user_agent(),
+  )
   for key, value in conn.headers {
     headers.set(@http.CaseInsensitiveString(key), value)
   }

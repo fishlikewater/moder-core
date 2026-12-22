@@ -51,11 +51,11 @@ export function checkVersion(root) {
       "moon.mod",
     ),
   );
-  verify("build_info.generated.mbt", () =>
+  verify("platform/build_info.generated.mbt", () =>
     matchVersion(
-      readText(root, "build_info.generated.mbt"),
+      readText(root, "platform/build_info.generated.mbt"),
       /let\s+build_version\s*:\s*String\s*=\s*"([^"]+)"/,
-      "build_info.generated.mbt",
+      "platform/build_info.generated.mbt",
     ),
   );
   return {

@@ -4,6 +4,14 @@ package "moder/core/platform"
 // Values
 pub fn base_name(String) -> String
 
+pub let build_commit : String
+
+pub let build_platform : String
+
+pub let build_time : String
+
+pub let build_version : String
+
 pub fn is_absolute_path(String) -> Bool
 
 pub fn is_windows() -> Bool
@@ -29,6 +37,8 @@ pub fn resolve_workspace_path(String, String) -> String
 pub async fn terminate_process_tree(Int32) -> Unit
 
 pub fn to_os_path(String) -> String
+
+pub fn user_agent() -> String
 
 // Errors
 

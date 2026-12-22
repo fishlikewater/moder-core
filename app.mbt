@@ -125,18 +125,18 @@ fn doctor_report(
   "\",\"arch\":\"" +
   arch +
   "\"},\"buildInfo\":{\"commit\":\"" +
-  build_commit +
+  @platform.build_commit +
   "\",\"platform\":\"" +
-  build_platform +
+  @platform.build_platform +
   "\",\"builtAt\":\"" +
-  build_time +
+  @platform.build_time +
   "\"},\"sessionStorage\":{\"root\":\"" +
   session_root +
   "\"}}"
 }
 
 async fn serve_stdio() -> Int32 {
-  let version = build_version
+  let version = @platform.build_version
   let platform = host_platform()
   let arch = host_arch()
   let session_root = default_session_root()
@@ -226,11 +226,11 @@ pub async fn run_cli(argv : Array[String]) -> Int32 {
     return 2
   }
   if command == "version" {
-    @stdio.stdout.text.write("moder-core " + build_version + "\n")
+    @stdio.stdout.text.write("moder-core " + @platform.build_version + "\n")
     return 0
   }
   if command == "doctor" {
-    let version = build_version
+    let version = @platform.build_version
     let platform = host_platform()
     let arch = host_arch()
     let session_root = default_session_root()

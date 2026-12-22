@@ -463,6 +463,10 @@ fn build_headers(config : ProviderConfig) -> Map[@http.CaseInsensitiveString, St
   let headers : Map[@http.CaseInsensitiveString, String] = Map([])
   headers.set(@http.CaseInsensitiveString("Content-Type"), "application/json")
   headers.set(@http.CaseInsensitiveString("Accept"), "text/event-stream")
+  headers.set(
+    @http.CaseInsensitiveString("User-Agent"),
+    @platform.user_agent(),
+  )
   if config.kind == "anthropic" {
     if !config.api_key.is_empty() {
       headers.set(@http.CaseInsensitiveString("x-api-key"), config.api_key)

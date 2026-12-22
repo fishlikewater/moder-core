@@ -179,8 +179,13 @@ async test "stream_agent aggregates openai tool call deltas into ordered calls" 
   @async.with_task_group(group => {
     let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
     let port = http_server.local_addr().port
+    let captured_user_agents : Array[String] = []
     group.spawn_bg(no_wait=true, async fn() {
-      http_server.run_forever(async fn(_request, conn) {
+      http_server.run_forever(async fn(request, conn) {
+        match request.headers.get(@http.CaseInsensitiveString("User-Agent")) {
+          Some(value) => captured_user_agents.push(value)
+          None => ()
+        }
         conn.send_response(200, "OK")
         conn.text.write(
           "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\"}},{\"index\":1,\"id\":\"call_2\",\"function\":{\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\"}}]}}]}\n\n",
@@ -235,6 +240,9 @@ async test "stream_agent aggregates openai tool call deltas into ordered calls" 
       }
       _ => @test.fail("expected openai tool call result")
     }
+    @test.assert_eq(captured_user_agents.length(), 1)
+    @test.assert_eq(captured_user_agents[0], @platform.user_agent())
+    @test.assert_eq(captured_user_agents[0].has_prefix("Moder/"), true)
   })
 }
 
@@ -244,10 +252,15 @@ async test "stream_agent maps openai responses requests and aggregates events" {
     let port = http_server.local_addr().port
     let captured_paths : Array[String] = []
     let captured : Array[Json] = []
+    let captured_user_agents : Array[String] = []
     group.spawn_bg(no_wait=true, async fn() {
       http_server.run_forever(async fn(request, conn) {
         captured_paths.push(request.path)
         captured.push(@json.parse(conn.text.read_all()))
+        match request.headers.get(@http.CaseInsensitiveString("User-Agent")) {
+          Some(value) => captured_user_agents.push(value)
+          None => ()
+        }
         conn.send_response(200, "OK")
         conn.text.write(
           "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
@@ -294,13 +307,15 @@ async test "stream_agent maps openai responses requests and aggregates events" {
         conn.end_response()
       })
     })
+    let custom_headers : Map[String, String] = Map([])
+    custom_headers.set("User-Agent", "custom-moder-client/9.9")
     let config : @model.ProviderConfig = {
       id: "p_responses",
       kind: "openai-responses",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
       models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
-      headers: Map([]),
+      headers: custom_headers,
     }
     let messages = [
       @json.parse("{\"role\":\"user\",\"content\":\"hi\"}"),
@@ -362,6 +377,7 @@ async test "stream_agent maps openai responses requests and aggregates events" {
     @test.assert_eq(captured.length(), 1)
     @test.assert_eq(captured_paths.length(), 1)
     @test.assert_eq(captured_paths[0], "/v1/responses")
+    @test.assert_eq(captured_user_agents, ["custom-moder-client/9.9"])
     let request = captured[0]
     @test.assert_eq(model_test_string(request, "model"), "m1")
     @test.assert_eq(model_test_string(request, "instructions"), "SYSTEM_RULES")

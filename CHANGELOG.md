@@ -2,6 +2,16 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.2] - 2026-12-22
+
+统一所有出站 HTTP 请求的客户端标识为 `Moder/<version>`，并集中管理构建版本信息。
+
+### Changed
+
+- 模型 Provider 请求、MCP HTTP 请求与 `fetch_url` 网页抓取默认发送 `User-Agent: Moder/<version>`（例如 `Moder/0.1.2`），在 Magpie 等代理分析工具中显示为 `Moder`。
+- Provider 配置与 MCP 配置中的自定义 `User-Agent` header 仍可覆盖默认值。
+- 将 `build_version`、`build_commit`、`build_platform`、`build_time` 迁移到共享 `platform` 包（`platform/build_info.generated.mbt`），版本输出与 User-Agent 共用同一份构建信息；版本校验脚本与测试同步更新。
+
 ## [v0.1.1] - 2026-12-22
 
 新增原生 OpenAI Responses API 适配、分层 PromptPlan 与 Windows verbatim 路径兼容，并重构 GitHub Pages 文档站点。
@@ -49,3 +59,4 @@
 
 [v0.1.0]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0
 [v0.1.1]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1
+[v0.1.2]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2
