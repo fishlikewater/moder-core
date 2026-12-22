@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -62,3 +64,47 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: moder-core-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t archives < <(find release-assets -maxdepth 1 -type f -name 'moder-core-*.tar.gz' | sort)
+          if [ "${#archives[@]}" -ne 3 ]; then
+            echo "expected 3 platform archives, found ${#archives[@]}" >&2
+            printf '%s\n' "${archives[@]}" >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum moder-core-*.tar.gz > SHA256SUMS)
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          notes_args=(--generate-notes)
+          if [ -f "$notes" ]; then
+            notes_args=(--notes-file "$notes")
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "${archives[@]}" \
+            release-assets/SHA256SUMS \
+            --title "moder-core ${GITHUB_REF_NAME}" \
+            "${notes_args[@]}" \
+            --verify-tag
