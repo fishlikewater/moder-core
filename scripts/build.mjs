@@ -29,8 +29,49 @@ export function coreBinaryName(platform = process.platform) {
 }
 
 export function releaseArtifactPath(root, platform = process.platform) {
-  const exeName = platform === "win32" ? "main.exe" : "main";
-  return path.join(root, "_build", "native", "release", "build", "cmd", "main", exeName);
+  const directory = path.join(root, "_build", "native", "release", "build", "cmd", "main");
+  const expectedName = platform === "win32" ? "main.exe" : "main";
+  const expected = path.join(directory, expectedName);
+  if (existsSync(expected)) {
+    return expected;
+  }
+  const alternateName = platform === "win32" ? "main" : "main.exe";
+  const alternate = path.join(directory, alternateName);
+  return existsSync(alternate) ? alternate : expected;
+}
+
+export function parseMoonArtifactPath(
+  output,
+  {
+    packageName = "moder/core/cmd/main",
+    targetBackend = "native",
+  } = {},
+) {
+  if (typeof output !== "string") {
+    return null;
+  }
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) {
+      continue;
+    }
+    let message;
+    try {
+      message = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (
+      message?.$message_type === "artifact" &&
+      message.package === packageName &&
+      message.target_backend === targetBackend &&
+      typeof message.path === "string" &&
+      message.path.length > 0
+    ) {
+      return message.path;
+    }
+  }
+  return null;
 }
 
 export function resolveMoonBinary({
@@ -253,23 +294,36 @@ function main() {
   });
   const moonVersion =
     moonVersionRun.status === 0 ? (moonVersionRun.stdout ?? "").trim() : "unknown";
+  let builtArtifact = null;
   if (!args.skipBuild) {
-    const build = spawnSync(moonBin, ["build", "--target", "native", "--release"], {
-      cwd: root,
-      stdio: args.json ? "pipe" : "inherit",
-      encoding: "utf8",
-      windowsHide: true,
-    });
+    const build = spawnSync(
+      moonBin,
+      ["build", "--target", "native", "--release", "--output-json"],
+      {
+        cwd: root,
+        stdio: "pipe",
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
     if (build.status !== 0) {
+      const buildOutput = [build.stderr, build.stdout]
+        .filter((part) => typeof part === "string" && part.trim().length > 0)
+        .map((part) => part.trim())
+        .join("\n");
       failure(
-        `moon release build failed: ${(build.stderr ?? build.stdout ?? "").trim()}`,
+        `moon release build failed: ${buildOutput}`,
         args.json,
         { toolchain: { moon: moonBin, moonVersion } },
       );
       return;
     }
+    builtArtifact = parseMoonArtifactPath(build.stdout ?? "");
   }
-  const artifact = releaseArtifactPath(root);
+  const artifact = builtArtifact
+    ? path.resolve(root, builtArtifact)
+    : releaseArtifactPath(root);
   if (!existsSync(artifact)) {
     failure(`release artifact not found: ${artifact}`, args.json);
     return;

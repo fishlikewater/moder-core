@@ -16,6 +16,7 @@ import { checkVersion } from "../version-check.mjs";
 import {
   buildManifest,
   hashFixtureCorpus,
+  parseMoonArtifactPath,
   parseBuildArgs,
   platformKey,
 } from "../build.mjs";
@@ -177,4 +178,28 @@ test("build arguments validate output and unknown options", () => {
   assert.equal(parseBuildArgs(["--out", "out", "--json"]).json, true);
   assert.throws(() => parseBuildArgs(["--out"]), /requires a directory/);
   assert.throws(() => parseBuildArgs(["--bogus"]), /unknown argument/);
+});
+
+test("moon artifact path is parsed from machine-readable build output", () => {
+  const output = [
+    "Finished.",
+    JSON.stringify({
+      $message_type: "artifact",
+      package: "moder/core/cmd/main",
+      target_backend: "wasm",
+      path: "/tmp/main.wasm",
+    }),
+    JSON.stringify({
+      $message_type: "artifact",
+      package: "moder/core/cmd/main",
+      target_backend: "native",
+      path: "/tmp/main",
+    }),
+  ].join("\n");
+  assert.equal(parseMoonArtifactPath(output), "/tmp/main");
+  assert.equal(parseMoonArtifactPath("not-json"), null);
+  assert.equal(
+    parseMoonArtifactPath(output, { targetBackend: "js" }),
+    null,
+  );
 });
