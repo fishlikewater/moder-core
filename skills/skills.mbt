@@ -132,23 +132,23 @@ pub async fn SkillCatalog::discover(
     if !@platform.is_within_workspace(root, candidate) {
       continue
     }
-    let dir_kind = try @fs.kind(candidate) catch { _ => @fs.FileKind::Unknown }
+    let dir_kind = try @fs.kind(@platform.to_os_path(candidate)) catch { _ => @fs.FileKind::Unknown }
     if dir_kind != @fs.FileKind::Directory {
       continue
     }
-    let entries = try @fs.readdir(candidate, sort=true) catch { _ => [] }
+    let entries = try @fs.readdir(@platform.to_os_path(candidate), sort=true) catch { _ => [] }
     for entry in entries {
       let child = @platform.path_join(candidate, entry)
-      let child_kind = try @fs.kind(child) catch { _ => @fs.FileKind::Unknown }
+      let child_kind = try @fs.kind(@platform.to_os_path(child)) catch { _ => @fs.FileKind::Unknown }
       if child_kind != @fs.FileKind::Directory {
         continue
       }
       let skill_path = @platform.path_join(child, "SKILL.md")
-      let exists = try @fs.exists(skill_path) catch { _ => false }
+      let exists = try @fs.exists(@platform.to_os_path(skill_path)) catch { _ => false }
       if !exists {
         continue
       }
-      let text = try @fs.read_text(skill_path) catch { _ => "" }
+      let text = try @fs.read_text(@platform.to_os_path(skill_path)) catch { _ => "" }
       let (name, description, allowed_tools, _body) = parse_skill_document(
         text,
         entry.trim().to_owned(),
@@ -203,7 +203,7 @@ pub fn SkillCatalog::prompt(self : SkillCatalog) -> String {
 }
 
 pub async fn load_body(skill : Skill) -> String {
-  let text = try @fs.read_text(skill.path) catch { _ => "" }
+  let text = try @fs.read_text(@platform.to_os_path(skill.path)) catch { _ => "" }
   body_from_document(text)
 }
 

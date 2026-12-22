@@ -59,11 +59,11 @@ fn parse_manifest(text : String) -> Array[CheckpointEntry] {
 
 async fn load_manifest(session_dir : String, turn_id : String) -> Array[CheckpointEntry] {
   let path = checkpoint_manifest_path(session_dir, turn_id)
-  let exists = try @fs.exists(path) catch { _ => false }
+  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
   if !exists {
     return []
   }
-  let text = try @fs.read_text(path) catch { _ => "" }
+  let text = try @fs.read_text(@platform.to_os_path(path)) catch { _ => "" }
   parse_manifest(text)
 }
 
@@ -86,10 +86,13 @@ async fn save_manifest(
 ) -> Unit {
   let path = checkpoint_manifest_path(session_dir, turn_id)
   let parent = @platform.parent_dir(path)
-  let _ = try @fs.mkdir(parent, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true) catch {
     _ => ()
   }
-  let _ = try @fs.write_text(path, manifest_to_json(entries).stringify()) catch {
+  let _ = try @fs.write_text(
+    @platform.to_os_path(path),
+    manifest_to_json(entries).stringify(),
+  ) catch {
     _ => ()
   }
 }
@@ -106,18 +109,18 @@ pub async fn snapshot_file(
   if contains_entry(entries, rel) {
     return
   }
-  let existed = try @fs.exists(absolute_path) catch { _ => false }
+  let existed = try @fs.exists(@platform.to_os_path(absolute_path)) catch { _ => false }
   if existed {
     let backup_path = @platform.path_join(
       checkpoint_root(ctx.session_dir, ctx.turn_id),
       rel,
     )
     let parent = @platform.parent_dir(backup_path)
-    let _ = try @fs.mkdir(parent, recursive=true, allow_existing=true) catch {
+    let _ = try @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true) catch {
       _ => ()
     }
-    let original = try @fs.read_text(absolute_path) catch { _ => "" }
-    let _ = try @fs.write_text(backup_path, original) catch { _ => () }
+    let original = try @fs.read_text(@platform.to_os_path(absolute_path)) catch { _ => "" }
+    let _ = try @fs.write_text(@platform.to_os_path(backup_path), original) catch { _ => () }
   }
   entries.push({ path: rel, existed: existed })
   save_manifest(ctx.session_dir, ctx.turn_id, entries)
@@ -142,16 +145,16 @@ pub async fn restore_checkpoints(
         checkpoint_root(session_dir, turn_id),
         entry.path,
       )
-      let backed_up = try @fs.exists(backup_path) catch { _ => false }
+      let backed_up = try @fs.exists(@platform.to_os_path(backup_path)) catch { _ => false }
       if !backed_up {
         failed.push(entry.path)
         continue
       }
       let ok = try {
-        let content = @fs.read_text(backup_path)
+        let content = @fs.read_text(@platform.to_os_path(backup_path))
         let parent = @platform.parent_dir(target)
-        @fs.mkdir(parent, recursive=true, allow_existing=true)
-        @fs.write_text(target, content)
+        @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true)
+        @fs.write_text(@platform.to_os_path(target), content)
         true
       } catch {
         _ => false
@@ -163,7 +166,7 @@ pub async fn restore_checkpoints(
       }
     } else {
       let ok = try {
-        @fs.remove(target, allow_missing=true)
+        @fs.remove(@platform.to_os_path(target), allow_missing=true)
         true
       } catch {
         _ => false

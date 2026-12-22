@@ -88,7 +88,21 @@ fn read_workspace_string_list(
                   )
               }
             } else {
-              values.push(@platform.normalize_path(trimmed))
+              let normalized = @platform.normalize_path(trimmed)
+              if @platform.is_windows_namespaced_path(normalized) {
+                return (
+                  None,
+                  Some(
+                    invalid_params_response(
+                      id,
+                      field,
+                      "unsupported Windows namespace path",
+                      "invalid_params: " + field + " contains an unsupported Windows namespace path",
+                    ),
+                  ),
+                )
+              }
+              values.push(normalized)
             }
           }
           _ =>
@@ -169,6 +183,14 @@ pub fn Server::handle_workspace_configure(
         )
       }
       let normalized = @platform.normalize_path(trimmed)
+      if @platform.is_windows_namespaced_path(normalized) {
+        return invalid_params_response(
+          id,
+          "root",
+          "unsupported Windows namespace path",
+          "invalid_params: root contains an unsupported Windows namespace path",
+        )
+      }
       if normalized != self.workspace_root &&
         (self.active_turns.length() > 0 || self.pending_jobs.length() > 0) {
         return error_response(

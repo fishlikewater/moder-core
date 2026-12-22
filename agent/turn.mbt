@@ -9,14 +9,19 @@ fn make_obj(entries : Array[(String, Json)]) -> Json {
 fn parts_json(
   text : String,
   reasoning : String,
+  reasoning_items : Array[Json],
   tool_calls : Array[@model.ModelToolCall],
 ) -> Json {
   let parts : Array[Json] = []
-  if !reasoning.is_empty() {
-    parts.push(make_obj([
+  if !reasoning.is_empty() || reasoning_items.length() > 0 {
+    let reasoning_entries : Array[(String, Json)] = [
       ("type", Json::string("reasoning")),
       ("text", Json::string(reasoning)),
-    ]))
+    ]
+    if reasoning_items.length() > 0 {
+      reasoning_entries.push(("reasoningItems", Json::array(reasoning_items)))
+    }
+    parts.push(make_obj(reasoning_entries))
   }
   parts.push(make_obj([
     ("type", Json::string("text")),
@@ -106,7 +111,9 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   } else {
     server.call_host_tool_list(session_id, is_cancelled)
   }
-  let skills_catalog = if server.is_custom_agent() {
+  let agent_profile = server.agent_profile()
+  let is_custom_agent = agent_profile is Some(_)
+  let skills_catalog = if is_custom_agent {
     @skills.SkillCatalog::discover("", [])
   } else {
     @skills.SkillCatalog::discover(
@@ -134,7 +141,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       job.tool_denylist,
     ),
   )
-  let workspace_instructions = if server.is_custom_agent() {
+  let workspace_instructions = if is_custom_agent {
     ""
   } else {
     @workspace.load_instructions(
@@ -146,6 +153,23 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     job.system_text,
     server.consume_hook_contexts(session_id),
   )
+  let profile_prompt = match agent_profile {
+    Some(profile) => profile.system_prompt
+    None => ""
+  }
+  let prompt_plan = prompt_plan_for_turn(
+    is_custom_agent,
+    profile_prompt,
+    job.system_prompt,
+  )
+  prompt_plan.push(@context.host_context_block(turn_system_text))
+  if !is_custom_agent {
+    prompt_plan.push(
+      @context.workspace_instructions_block(workspace_instructions),
+    )
+    prompt_plan.push(@context.skills_catalog_block(skills_catalog.prompt()))
+  }
+  let system_prompt = prompt_plan.render()
   let mut turn_usage = @session.Usage::zero()
   let mut step = 0
   let max_steps = 64
@@ -159,20 +183,6 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     }
     let events = server.events(session_id)
     let messages = @context.build_messages(events, turn_system_text)
-    let system_prompt = match server.agent_profile() {
-      Some(profile) => @context.build_system_prompt(
-        custom_agent_system_prompt(profile.system_prompt),
-        turn_system_text,
-        events,
-      )
-      None => @context.build_system_prompt_with_workspace(
-        base_system_prompt,
-        turn_system_text,
-        events,
-        workspace_instructions,
-        skills_catalog.prompt(),
-      )
-    }
     let outcome = try {
       @model.stream_agent(
         job.provider,
@@ -215,7 +225,12 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
                   ("role", Json::string("assistant")),
                   (
                     "parts",
-                    parts_json(result.text, result.reasoning, result.tool_calls),
+                    parts_json(
+                      result.text,
+                      result.reasoning,
+                      result.reasoning_items,
+                      result.tool_calls,
+                    ),
                   ),
                 ]),
               ),
@@ -239,7 +254,15 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
                 make_obj([
                   ("messageId", Json::string(job.message_id)),
                   ("role", Json::string("assistant")),
-                  ("parts", parts_json(result.text, result.reasoning, [])),
+                  (
+                    "parts",
+                    parts_json(
+                      result.text,
+                      result.reasoning,
+                      result.reasoning_items,
+                      [],
+                    ),
+                  ),
                 ]),
               ),
             ]),
@@ -385,6 +408,24 @@ pub async fn run_turn_chain(
           job.turn_id,
           job.session_generation,
         )
+        server.emit_event(
+          job.session_id,
+          job.session_generation,
+          "turn/completed",
+          make_obj([
+            ("turnId", Json::string(job.turn_id)),
+            ("stopReason", Json::string("error")),
+            (
+              "error",
+              make_obj([
+                ("code", Json::string("internal_error")),
+                ("message", Json::string("turn execution failed")),
+                ("retryable", Json::boolean(false)),
+              ]),
+            ),
+          ]),
+        )
+        server.emit_session_updated(job.session_id, job.session_generation)
         server.finish_derived_turn_background(job.session_id, "failed")
         true
       }

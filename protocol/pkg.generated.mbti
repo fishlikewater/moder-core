@@ -232,6 +232,7 @@ pub(all) struct TurnJob {
   model_id : String
   mode : String
   system_text : String
+  system_prompt : String
   provider : @model.ProviderConfig
   tool_allowlist : Array[String]
   tool_denylist : Array[String]

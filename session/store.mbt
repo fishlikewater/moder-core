@@ -7,24 +7,15 @@ pub(all) struct SessionStore {
 
 pub fn SessionStore::new(root : String) -> SessionStore {
   {
-    root: root,
+    root: @platform.normalize_path(root),
     loaded: false,
     sessions: Map([]),
     events_cache: Map([]),
   }
 }
 
-fn strip_trailing_slash(path : String) -> String {
-  let trimmed = path.trim_end(chars="/\\").to_owned()
-  if trimmed.is_empty() {
-    path
-  } else {
-    trimmed
-  }
-}
-
 fn SessionStore::session_dir(self : SessionStore, session_id : String) -> String {
-  strip_trailing_slash(self.root) + "/" + session_id
+  @platform.path_join(self.root, session_id)
 }
 
 pub fn SessionStore::session_dir_path(
@@ -43,7 +34,7 @@ fn SessionStore::events_path(self : SessionStore, session_id : String) -> String
 }
 
 fn SessionStore::index_path(self : SessionStore) -> String {
-  strip_trailing_slash(self.root) + "/index.json"
+  @platform.path_join(self.root, "index.json")
 }
 
 async fn SessionStore::save_meta_file(
@@ -51,15 +42,15 @@ async fn SessionStore::save_meta_file(
   meta : SessionMeta,
 ) -> Bool {
   let dir = self.session_dir(meta.session_id)
-  let _ = try @fs.mkdir(dir, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(dir), recursive=true, allow_existing=true) catch {
     _ => ()
   }
   let path = self.meta_path(meta.session_id)
   let tmp = path + ".tmp"
   let text = meta.to_json().stringify()
   let written = try {
-    @fs.write_text(tmp, text)
-    @fs.rename(tmp, path, replace=true)
+    @fs.write_text(@platform.to_os_path(tmp), text)
+    @fs.rename(@platform.to_os_path(tmp), @platform.to_os_path(path), replace=true)
     true
   } catch {
     _ => false
@@ -76,11 +67,11 @@ fn SessionStore::index_json(self : SessionStore) -> Json {
 }
 
 async fn SessionStore::save_index(self : SessionStore) -> Unit {
-  let _ = try @fs.mkdir(self.root, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(self.root), recursive=true, allow_existing=true) catch {
     _ => ()
   }
   let text = self.index_json().stringify()
-  let _ = try @fs.write_text(self.index_path(), text) catch { _ => () }
+  let _ = try @fs.write_text(@platform.to_os_path(self.index_path()), text) catch { _ => () }
 }
 
 pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
@@ -88,18 +79,21 @@ pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
     return
   }
   self.loaded = true
-  let _ = try @fs.mkdir(self.root, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(self.root), recursive=true, allow_existing=true) catch {
     _ => ()
   }
-  let entries : Array[String] = try @fs.readdir(self.root, sort=false) catch {
+  let entries : Array[String] = try @fs.readdir(@platform.to_os_path(self.root), sort=false) catch {
     _ => []
   }
   let mut repaired = false
   for entry in entries {
-    let meta_path = self.root + "/" + entry + "/meta.json"
-    let exists = try @fs.exists(meta_path) catch { _ => false }
+    let meta_path = @platform.path_join(
+      @platform.path_join(self.root, entry),
+      "meta.json",
+    )
+    let exists = try @fs.exists(@platform.to_os_path(meta_path)) catch { _ => false }
     if exists {
-      let text = try @fs.read_text(meta_path) catch { _ => "" }
+      let text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => "" }
       match parse_session_meta(text) {
         Some(meta) => {
           if meta.status == "busy" || meta.status == "running" {
@@ -152,11 +146,11 @@ async fn SessionStore::load_events_from_disk(
   session_id : String,
 ) -> (Array[SessionEvent], Bool) {
   let path = self.events_path(session_id)
-  let exists = try @fs.exists(path) catch { _ => false }
+  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
   if !exists {
     return ([], false)
   }
-  let text = try @fs.read_text(path) catch { _ => "" }
+  let text = try @fs.read_text(@platform.to_os_path(path)) catch { _ => "" }
   let raw_lines : Array[String] = []
   for part in text.split("\n") {
     raw_lines.push(part.to_owned())
@@ -195,7 +189,7 @@ async fn SessionStore::load_events_from_disk(
       rebuilt.write_char('\n')
     }
     let _ = try {
-      @fs.write_text(path, rebuilt.to_string())
+      @fs.write_text(@platform.to_os_path(path), rebuilt.to_string())
       true
     } catch {
       _ => false
@@ -213,11 +207,11 @@ pub async fn SessionStore::load(
     return None
   }
   let meta_path = self.meta_path(session_id)
-  let exists = try @fs.exists(meta_path) catch { _ => false }
+  let exists = try @fs.exists(@platform.to_os_path(meta_path)) catch { _ => false }
   if !exists {
     return None
   }
-  let meta_text = try @fs.read_text(meta_path) catch { _ => return None }
+  let meta_text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => return None }
   let meta = match parse_session_meta(meta_text) {
     Some(value) => value
     None => return None
@@ -259,8 +253,11 @@ pub async fn SessionStore::create(
   }
   let dir = self.session_dir(meta.session_id)
   let prepared = try {
-    @fs.mkdir(dir, recursive=true, allow_existing=true)
-    @fs.write_text(self.events_path(meta.session_id), "")
+    @fs.mkdir(@platform.to_os_path(dir), recursive=true, allow_existing=true)
+    @fs.write_text(
+      @platform.to_os_path(self.events_path(meta.session_id)),
+      "",
+    )
     true
   } catch {
     _ => false
@@ -317,8 +314,8 @@ fn events_file_text(
 async fn write_events_atomic(path : String, text : String) -> Bool {
   let tmp = path + ".tmp"
   try {
-    @fs.write_text(tmp, text)
-    @fs.rename(tmp, path, replace=true)
+    @fs.write_text(@platform.to_os_path(tmp), text)
+    @fs.rename(@platform.to_os_path(tmp), @platform.to_os_path(path), replace=true)
     true
   } catch {
     _ => false
@@ -375,7 +372,7 @@ pub async fn SessionStore::fork(
   }
   let dir = self.session_dir(new_meta.session_id)
   let prepared = try {
-    @fs.mkdir(dir, recursive=true, allow_existing=true)
+    @fs.mkdir(@platform.to_os_path(dir), recursive=true, allow_existing=true)
     true
   } catch {
     _ => false
@@ -467,7 +464,11 @@ async fn SessionStore::append_event_internal(
   }
   let line = event.to_json().stringify() + "\n"
   let appended = try {
-    @fs.write_text(self.events_path(session_id), line, append=true)
+    @fs.write_text(
+      @platform.to_os_path(self.events_path(session_id)),
+      line,
+      append=true,
+    )
     true
   } catch {
     _ => false
@@ -553,7 +554,7 @@ pub async fn SessionStore::delete(
   }
   let dir = self.session_dir(session_id)
   let removed = try {
-    @fs.remove(dir, recursive=true, allow_missing=true)
+    @fs.remove(@platform.to_os_path(dir), recursive=true, allow_missing=true)
     true
   } catch {
     _ => false

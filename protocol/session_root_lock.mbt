@@ -9,12 +9,12 @@ async fn Server::acquire_session_root_lock(self : Server) -> SessionRootLockResu
     return SessionRootLocked
   }
   let root = @platform.normalize_path(self.session_root)
-  let _ = try @fs.mkdir(root, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(root), recursive=true, allow_existing=true) catch {
     _ => return SessionRootFailed
   }
   let lock_path = @platform.path_join(root, ".moder-core.lock")
   let file = try @fs.open(
-    lock_path,
+    @platform.to_os_path(lock_path),
     mode=@fs.ReadWrite,
     create_mode=@fs.OpenOrCreate,
     permission=0o600,

@@ -6,7 +6,7 @@
       "name": "turn_start",
       "direction": "bridge->core",
       "method": "turn/start",
-      "notes": "异步执行：立即返回 turnId；systemContext.memory 为 Bridge 注入的记忆片段（ADR-010）",
+      "notes": "异步执行：立即返回 turnId；systemContext.systemPrompt 非空时替换内置基础提示词并保留通用安全约束；systemContext.memory 为 Bridge 注入的记忆片段（ADR-010）",
       "frame": {
         "jsonrpc": "2.0",
         "id": 1,
@@ -30,6 +30,7 @@
           },
           "mode": "build",
           "systemContext": {
+            "systemPrompt": "可选的外部系统提示词：非空时替换内置基础提示词（仍追加通用安全约束与补充上下文）",
             "instructions": "可选的额外系统上下文（如记忆摘要）",
             "skillsCatalog": [
               "可选技能条目"

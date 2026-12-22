@@ -3,12 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
     <title>Moder Core · MoonBit Agent 内核</title>
     <meta
       name="description"
       content="moder-core 是使用 MoonBit 编写的可复用 Agent 内核，以原生 CLI 运行并通过 MBP v1 stdio NDJSON 协议服务 Host。"
     >
-    <meta name="theme-color" content="#071018">
+    <meta name="theme-color" content="#0c0f12">
     <link rel="canonical" href="https://fishlikewater.github.io/moder-core/">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Moder Core · MoonBit Agent 内核">
@@ -53,7 +54,7 @@
         </nav>
 
         <div class="nav-actions">
-          <a class="version-pill" href="#releases">v0.1.0</a>
+          <a class="version-pill" href="#releases">v0.1.1</a>
           <button class="icon-button" type="button" data-theme-toggle aria-label="切换主题">
             <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.4 8.4 0 1 0 20 14.5Z"/>
@@ -90,11 +91,13 @@
 
     <main id="main">
       <section class="hero" id="top">
-        <div class="hero-bg" aria-hidden="true"></div>
         <div class="container hero-layout">
           <div class="hero-copy">
-            <p class="eyebrow"><span class="status-dot"></span>MoonBit · Native CLI · MBP v1</p>
-            <h1>把 Agent 内核，<span class="grad">做成一个可嵌入的原生进程。</span></h1>
+            <h1>
+              <span class="hero-line">把 Agent 内核，</span>
+              <span class="hero-line">做成一个可嵌入的</span>
+              <span class="hero-line"><em>原生进程。</em></span>
+            </h1>
             <p class="lead">
               <strong>moder-core</strong> 是 Moder 的可复用 Agent 内核。它用 MoonBit 构建为原生 CLI，
               通过 MBP v1 的 stdio NDJSON 协议向 Host 提供回合执行、工具与权限、MCP、Skills、Hooks
@@ -109,9 +112,9 @@
               </a>
               <a
                 class="btn btn-secondary"
-                href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0"
+                href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1"
               >
-                下载 v0.1.0
+                下载 v0.1.1
               </a>
               <a class="btn btn-ghost" href="https://github.com/fishlikewater/moder-core">
                 GitHub 源码
@@ -121,7 +124,7 @@
               </a>
             </div>
             <div class="hero-meta">
-              <span><strong>v0.1.0</strong> 当前版本</span>
+              <span><strong>v0.1.1</strong> 当前版本</span>
               <span><strong>Apache-2.0</strong> 许可证</span>
               <span><strong>3</strong> 个原生发布平台</span>
             </div>
@@ -130,24 +133,34 @@
           <div class="hero-visual">
             <div class="terminal">
               <div class="terminal-bar">
-                <div class="terminal-dots" aria-hidden="true">
-                  <span></span><span></span><span></span>
-                </div>
                 <span class="terminal-title">moder-core — doctor</span>
                 <span class="terminal-badge">JSON</span>
+                <button
+                  class="copy-button"
+                  type="button"
+                  data-copy-target="doctor-output"
+                  aria-label="复制 doctor 输出"
+                >
+                  复制
+                </button>
               </div>
-              <pre class="terminal-body" data-copy><code><span class="prompt">$</span> moder-core doctor
+              <pre
+                class="terminal-body"
+                id="doctor-output"
+                data-copy
+                tabindex="0"
+              ><code><span class="prompt">$</span> moder-core doctor
 {
   <span class="key">"ok"</span>: <span class="bool">true</span>,
   <span class="key">"protocolVersion"</span>: <span class="str">"mbp/1"</span>,
   <span class="key">"serverInfo"</span>: {
     <span class="key">"name"</span>: <span class="str">"moder-core"</span>,
-    <span class="key">"version"</span>: <span class="str">"0.1.0"</span>,
+    <span class="key">"version"</span>: <span class="str">"0.1.1"</span>,
     <span class="key">"platform"</span>: <span class="str">"linux"</span>,
     <span class="key">"arch"</span>: <span class="str">"x64"</span>
   },
   <span class="key">"buildInfo"</span>: {
-    <span class="key">"commit"</span>: <span class="str">"67dc4c3"</span>,
+    <span class="key">"commit"</span>: <span class="str">"&lt;commit&gt;"</span>,
     <span class="key">"platform"</span>: <span class="str">"linux-x64"</span>
   },
   <span class="key">"sessionStorage"</span>: {
@@ -158,123 +171,140 @@
           </div>
         </div>
 
-        <div class="container stats" aria-label="项目数据">
-          <div class="stat">
-            <span class="stat-value">3</span>
-            <span class="stat-label">原生发布平台</span>
-          </div>
-          <div class="stat">
-            <span class="stat-value">31</span>
-            <span class="stat-label">MBP 方法与反向请求</span>
-          </div>
-          <div class="stat">
-            <span class="stat-value">18</span>
-            <span class="stat-label">协议错误码</span>
-          </div>
-          <div class="stat">
-            <span class="stat-value">11</span>
-            <span class="stat-label">Golden Fixtures</span>
-          </div>
+        <div class="container">
+          <dl class="stats" aria-label="项目数据">
+            <div class="stat">
+              <dt class="stat-label">原生发布平台</dt>
+              <dd class="stat-value">3</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">MBP 方法与反向请求</dt>
+              <dd class="stat-value">31</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">协议错误码</dt>
+              <dd class="stat-value">18</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">Golden Fixtures</dt>
+              <dd class="stat-value">11</dd>
+            </div>
+          </dl>
         </div>
       </section>
 
       <section class="section" id="features">
         <div class="container">
           <div class="section-head">
-            <p class="eyebrow">Why moder-core</p>
-            <h2>内核专注协议与执行，产品体验留给 Host。</h2>
+            <h2>
+              <span class="phrase">内核专注协议与执行，</span>
+              <span class="phrase">产品体验留给 Host。</span>
+            </h2>
             <p class="section-lead">
               Core 通过清晰的进程和协议边界提供稳定能力，Host 可以自由实现模型配置、交互界面与产品流程，
               无需依赖进程内 API。
             </p>
           </div>
 
-          <div class="feature-grid">
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <rect x="7" y="7" width="10" height="10" rx="2"/>
-                  <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>
-                </svg>
+          <div class="feature-list">
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <rect x="7" y="7" width="10" height="10" rx="2"/>
+                    <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>
+                  </svg>
+                </span>
+                <h3>原生单文件 CLI</h3>
               </div>
-              <h3>原生单文件 CLI</h3>
               <p>
                 MoonBit 原生编译，发布包覆盖 Windows、Linux 与 macOS。Host 只需启动子进程，
                 不需要内嵌语言运行时或携带额外依赖。
               </p>
-              <span class="card-tags">Windows · Linux · macOS</span>
+              <span class="feature-tags">Windows · Linux · macOS</span>
             </article>
 
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M8 7h8a2 2 0 0 1 2 2v3M16 17H8a2 2 0 0 1-2-2v-3"/>
-                  <path d="m5 15 3 2-3 2M19 9l-3-2 3-2"/>
-                </svg>
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M8 7h8a2 2 0 0 1 2 2v3M16 17H8a2 2 0 0 1-2-2v-3"/>
+                    <path d="m5 15 3 2-3 2M19 9l-3-2 3-2"/>
+                  </svg>
+                </span>
+                <h3>可冻结的 MBP v1</h3>
               </div>
-              <h3>可冻结的 MBP v1</h3>
               <p>
                 基于 stdio 的 NDJSON 双向协议，覆盖 31 个方法与反向请求、15 个通知/取消和 18 个错误码。
                 Schema 与 11 份 golden fixtures 随版本冻结。
               </p>
-              <span class="card-tags">stdio NDJSON · mbp/1</span>
+              <span class="feature-tags">stdio NDJSON · mbp/1</span>
             </article>
 
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M20 12a8 8 0 0 1-13.7 5.6L4 16M4 12a8 8 0 0 1 13.7-5.6L20 8"/>
-                  <path d="M4 20v-4h4M20 4v4h-4"/>
-                </svg>
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M20 12a8 8 0 0 1-13.7 5.6L4 16M4 12a8 8 0 0 1 13.7-5.6L20 8"/>
+                    <path d="M4 20v-4h4M20 4v4h-4"/>
+                  </svg>
+                </span>
+                <h3>Agent 回合引擎</h3>
               </div>
-              <h3>Agent 回合引擎</h3>
               <p>
-                支持模型流式输出、工具循环、回合重试/编辑/打断、目标调度、后台任务、标题生成、
-                上下文压缩与子 Agent 任务。
+                支持 Anthropic、OpenAI Chat Completions 与 OpenAI Responses 流式协议，以及可替换系统提示词；
+                覆盖工具循环、回合重试/编辑/打断、目标调度、后台任务、标题生成、上下文压缩与子 Agent 任务。
               </p>
-              <span class="card-tags">Turns · Goals · Compaction</span>
+              <span class="feature-tags">Responses · Turns · Goals</span>
             </article>
 
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M12 3 5 6v5c0 4.4 2.8 8.3 7 10 4.2-1.7 7-5.6 7-10V6l-7-3Z"/>
-                  <path d="m9 12 2 2 4-5"/>
-                </svg>
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M12 3 5 6v5c0 4.4 2.8 8.3 7 10 4.2-1.7 7-5.6 7-10V6l-7-3Z"/>
+                    <path d="m9 12 2 2 4-5"/>
+                  </svg>
+                </span>
+                <h3>工具与权限边界</h3>
               </div>
-              <h3>工具与权限边界</h3>
               <p>
-                11 个内置工具与 Host 反向工具统一接入 workspace 路径约束、权限模式、交互审批与高风险命令检测。
+                11 个内置工具与 Host 反向工具统一接入 workspace 路径约束、权限模式、交互审批与高风险命令检测；
+                Windows 下兼容 <code>\\?\</code> verbatim、UNC 与超长路径，并明确拒绝设备/卷命名空间。
               </p>
-              <span class="card-tags">11 built-in tools · Policy</span>
+              <span class="feature-tags">11 built-in tools · Policy</span>
             </article>
 
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M10 4h4v3a2 2 0 1 0 4 0h2v4h-3a2 2 0 1 0 0 4h3v5H10v-3a2 2 0 1 0-4 0H4V10h6V4Z"/>
-                </svg>
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M10 4h4v3a2 2 0 1 0 4 0h2v4h-3a2 2 0 1 0 0 4h3v5H10v-3a2 2 0 1 0-4 0H4V10h6V4Z"/>
+                  </svg>
+                </span>
+                <h3>可扩展能力</h3>
               </div>
-              <h3>可扩展能力</h3>
               <p>
                 内置 MCP stdio/HTTP 客户端、Skills 目录发现与 Hooks 生命周期/审计。配置权与产品语义仍由 Host 掌控。
               </p>
-              <span class="card-tags">MCP · Skills · Hooks</span>
+              <span class="feature-tags">MCP · Skills · Hooks</span>
             </article>
 
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <ellipse cx="12" cy="6" rx="7" ry="3"/>
-                  <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>
-                </svg>
+            <article class="feature-item">
+              <div class="feature-heading">
+                <span class="feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <ellipse cx="12" cy="6" rx="7" ry="3"/>
+                    <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/>
+                  </svg>
+                </span>
+                <h3>事件溯源会话</h3>
               </div>
-              <h3>事件溯源会话</h3>
               <p>
                 会话事件以 JSONL 追加存储，支持会话分叉、附件边界校验、文件 checkpoint 与 rewind，
                 并通过根锁避免多进程争用。
               </p>
-              <span class="card-tags">Event log · Checkpoint · Rewind</span>
+              <span class="feature-tags">Event log · Checkpoint · Rewind</span>
             </article>
           </div>
         </div>
@@ -282,14 +312,16 @@
 
       <section class="section section-alt" id="architecture">
         <div class="container">
-          <div class="split">
-            <div>
-              <p class="eyebrow">Architecture</p>
-              <h2>一个进程，两层契约。</h2>
-              <p class="section-lead">
-                <code>moder-core</code> 不嵌入宿主应用，也不替 Host 决定 UI 与配置存储。
-                跨边界行为全部收敛到 MBP v1，便于独立版本化与兼容性测试。
-              </p>
+          <div class="section-head">
+            <h2><span class="phrase">一个进程，两层契约。</span></h2>
+            <p class="section-lead">
+              <code>moder-core</code> 不嵌入宿主应用，也不替 Host 决定 UI 与配置存储。
+              跨边界行为全部收敛到 MBP v1，便于独立版本化与兼容性测试。
+            </p>
+          </div>
+
+          <div class="architecture-layout">
+            <div class="architecture-copy">
               <ul class="check-list">
                 <li>Host / Bridge 负责进程启动、模型配置、交互展示与产品语义。</li>
                 <li>Core 负责任务执行、上下文、工具、权限、会话与事件事实源。</li>
@@ -298,7 +330,7 @@
               </ul>
             </div>
 
-            <div class="architecture-card" aria-label="Host 与 Core 架构示意">
+            <div class="architecture-diagram" aria-label="Host 与 Core 架构示意">
               <div class="arch-node arch-host">
                 <strong>Host / Bridge</strong>
                 <span>产品 UI · 模型配置 · 交互审批 · 工具注册</span>
@@ -325,35 +357,35 @@
           </div>
 
           <div class="module-grid">
-            <div class="module-card">
+            <div class="module-item">
               <code>agent/</code>
               <span>回合循环、工具策略、后台任务、标题与子 Agent 执行</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>protocol/</code>
               <span>MBP 服务端、方法分发、反向请求与会话根锁</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>model/ + context/</code>
-              <span>OpenAI / Anthropic 流式适配、SSE、摘要与系统提示词</span>
+              <span>Anthropic / OpenAI Chat Completions / OpenAI Responses 流式适配、SSE、摘要与系统提示词</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>tools/ + permissions/</code>
               <span>内置工具、输入校验、检查点与权限边界</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>session/ + workspace/</code>
               <span>事件日志、附件、目标模型与工作区指令加载</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>mcp/ + skills/ + hooks/</code>
               <span>MCP 客户端、Skill 发现与生命周期 Hooks</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>platform/ + subagent/</code>
               <span>跨平台路径 / shell / 进程树与后台 shell 任务</span>
             </div>
-            <div class="module-card">
+            <div class="module-item">
               <code>schema/ + fixtures/mbp/</code>
               <span>JSON Schema Draft 2020-12 与 11 份 golden fixtures</span>
             </div>
@@ -364,8 +396,10 @@
       <section class="section" id="quickstart">
         <div class="container">
           <div class="section-head">
-            <p class="eyebrow">Quick Start</p>
-            <h2>三步启动：下载、校验、握手。</h2>
+            <h2>
+              <span class="phrase">三步启动：</span>
+              <span class="phrase">下载、校验、握手。</span>
+            </h2>
             <p class="section-lead">
               预构建包不依赖 Node.js 或 MoonBit 工具链。每个归档包含对应平台二进制与 <code>manifest.json</code>。
             </p>
@@ -378,7 +412,7 @@
                 <div>
                   <h3>下载对应平台归档</h3>
                   <p>
-                    在 <a href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0">v0.1.0 Release</a>
+                    在 <a href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1">v0.1.1 Release</a>
                     下载 Windows x64、Linux x64 或 macOS arm64 归档，并保存同页的 <code>SHA256SUMS</code>。
                   </p>
                 </div>
@@ -405,7 +439,7 @@
               </article>
             </div>
 
-            <div>
+            <div class="quickstart-panel">
               <div class="tabs" data-tabs>
                 <div class="tab-list" role="tablist" aria-label="平台快速开始示例">
                   <button
@@ -453,13 +487,23 @@
                     data-panel="win"
                   >
                     <div class="code-head">
-                      <span>PowerShell</span>
-                      <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-win32-x64.tar.gz">
-                        moder-core-0.1.0-win32-x64.tar.gz
-                      </a>
+                      <div class="code-meta">
+                        <span>PowerShell</span>
+                        <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-win32-x64.tar.gz">
+                          moder-core-0.1.1-win32-x64.tar.gz
+                        </a>
+                      </div>
+                      <button
+                        class="copy-button"
+                        type="button"
+                        data-copy-target="copy-win"
+                        aria-label="复制 Windows 快速开始命令"
+                      >
+                        复制
+                      </button>
                     </div>
-                    <pre data-copy><code>New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.0-win32-x64.tar.gz -C moder-core-win32-x64
+                    <pre id="copy-win" data-copy tabindex="0"><code>New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
+tar -xzf moder-core-0.1.1-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 .\moder-core-win32-x64\moder-core.exe serve --stdio</code></pre>
@@ -472,13 +516,23 @@ tar -xzf moder-core-0.1.0-win32-x64.tar.gz -C moder-core-win32-x64
                     data-panel="linux"
                   >
                     <div class="code-head">
-                      <span>Bash</span>
-                      <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-linux-x64.tar.gz">
-                        moder-core-0.1.0-linux-x64.tar.gz
-                      </a>
+                      <div class="code-meta">
+                        <span>Bash</span>
+                        <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-linux-x64.tar.gz">
+                          moder-core-0.1.1-linux-x64.tar.gz
+                        </a>
+                      </div>
+                      <button
+                        class="copy-button"
+                        type="button"
+                        data-copy-target="copy-linux"
+                        aria-label="复制 Linux 快速开始命令"
+                      >
+                        复制
+                      </button>
                     </div>
-                    <pre data-copy><code>mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.0-linux-x64.tar.gz -C moder-core-linux-x64
+                    <pre id="copy-linux" data-copy tabindex="0"><code>mkdir -p moder-core-linux-x64
+tar -xzf moder-core-0.1.1-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ./moder-core-linux-x64/moder-core serve --stdio</code></pre>
@@ -491,13 +545,23 @@ tar -xzf moder-core-0.1.0-linux-x64.tar.gz -C moder-core-linux-x64
                     data-panel="macos"
                   >
                     <div class="code-head">
-                      <span>Zsh / Bash</span>
-                      <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-darwin-arm64.tar.gz">
-                        moder-core-0.1.0-darwin-arm64.tar.gz
-                      </a>
+                      <div class="code-meta">
+                        <span>Zsh / Bash</span>
+                        <a href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-darwin-arm64.tar.gz">
+                          moder-core-0.1.1-darwin-arm64.tar.gz
+                        </a>
+                      </div>
+                      <button
+                        class="copy-button"
+                        type="button"
+                        data-copy-target="copy-macos"
+                        aria-label="复制 macOS 快速开始命令"
+                      >
+                        复制
+                      </button>
                     </div>
-                    <pre data-copy><code>mkdir -p moder-core-darwin-arm64
-tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
+                    <pre id="copy-macos" data-copy tabindex="0"><code>mkdir -p moder-core-darwin-arm64
+tar -xzf moder-core-0.1.1-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
 ./moder-core-darwin-arm64/moder-core doctor
 ./moder-core-darwin-arm64/moder-core serve --stdio</code></pre>
@@ -506,7 +570,6 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
               </div>
 
               <div class="callout">
-                <span aria-hidden="true">◆</span>
                 <div>
                   <strong>校验构建包：</strong>
                   Linux 使用 <code>sha256sum -c SHA256SUMS</code>，macOS 使用
@@ -522,8 +585,10 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
       <section class="section section-alt" id="protocol">
         <div class="container">
           <div class="section-head">
-            <p class="eyebrow">MBP v1</p>
-            <h2>Host ⇄ Core：可验证的进程协议。</h2>
+            <h2>
+              <span class="phrase">Host ⇄ Core：</span>
+              <span class="phrase">可验证的进程协议。</span>
+            </h2>
             <p class="section-lead">
               MBP v1 定义 JSON-RPC 风格的请求、响应、通知、反向请求与错误模型。
               Core 与 Host 可以独立迭代，只要遵守冻结的契约快照。
@@ -532,19 +597,19 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 
           <div class="protocol-layout">
             <div class="fact-grid">
-              <div class="fact-card">
+              <div class="fact-item">
                 <strong>stdio NDJSON</strong>
                 <span>stdin/stdout 每行一个 UTF-8 JSON 帧，stderr 保留日志</span>
               </div>
-              <div class="fact-card">
+              <div class="fact-item">
                 <strong>8 MiB 帧上限</strong>
                 <span>避免异常输入拖垮进程，错误响应保持结构化</span>
               </div>
-              <div class="fact-card">
+              <div class="fact-item">
                 <strong>双向调用</strong>
                 <span>Host 发请求，Core 也可调用 Host 工具与交互审批</span>
               </div>
-              <div class="fact-card">
+              <div class="fact-item">
                 <strong>版本冻结</strong>
                 <span>Schema 与 11 份 golden fixtures 随 Core 发布</span>
               </div>
@@ -569,7 +634,7 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                   </tr>
                   <tr>
                     <td>会话</td>
-                    <td><code>session/create|load|list|get|events|delete|fork|compact|rewindFiles|setMode|setModel|setTitle</code></td>
+                    <td><code>session/create|load|list|get|<wbr>events|delete|fork|compact|<wbr>rewindFiles|setMode|setModel|setTitle</code></td>
                   </tr>
                   <tr>
                     <td>回合与目标</td>
@@ -581,7 +646,7 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                   </tr>
                   <tr>
                     <td>通知与取消</td>
-                    <td>15 类会话/回合/工具事件、<code>request/cancel</code> 双向取消与 18 个稳定错误码</td>
+                    <td>15 类会话/回合/工具事件、<code>request/cancel</code> 双向取消与 <span class="nowrap">18 个稳定错误码</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -590,7 +655,7 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 
           <div class="contract-links">
             <a
-              class="link-card"
+              class="link-item"
               href="https://github.com/fishlikewater/moder-core/blob/main/schema/mbp-v1.schema.json"
             >
               <strong>JSON Schema</strong>
@@ -598,7 +663,7 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
               <em>schema/mbp-v1.schema.json →</em>
             </a>
             <a
-              class="link-card"
+              class="link-item"
               href="https://github.com/fishlikewater/moder-core/tree/main/fixtures/mbp"
             >
               <strong>Golden Fixtures</strong>
@@ -606,7 +671,7 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
               <em>fixtures/mbp/ →</em>
             </a>
             <a
-              class="link-card"
+              class="link-item"
               href="https://github.com/fishlikewater/moder-core#mbp-v1-协议"
             >
               <strong>协议说明</strong>
@@ -620,8 +685,10 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
       <section class="section" id="build">
         <div class="container">
           <div class="section-head">
-            <p class="eyebrow">Build &amp; CI</p>
-            <h2>本地可复现，GitHub 上三平台并行。</h2>
+            <h2>
+              <span class="phrase">本地可复现，</span>
+              <span class="phrase">GitHub 上三平台并行。</span>
+            </h2>
             <p class="section-lead">
               构建脚本会生成版本信息、解析 MoonBit 的原生输出路径、运行二进制自检并产出带 SHA-256 的归档。
             </p>
@@ -631,10 +698,20 @@ tar -xzf moder-core-0.1.0-darwin-arm64.tar.gz -C moder-core-darwin-arm64
             <div>
               <div class="code-card">
                 <div class="code-card-head">
-                  <span>本地验证</span>
-                  <span>bash / PowerShell 通用</span>
+                  <div class="code-meta">
+                    <span>本地验证</span>
+                    <span>bash / PowerShell 通用</span>
+                  </div>
+                  <button
+                    class="copy-button"
+                    type="button"
+                    data-copy-target="copy-build"
+                    aria-label="复制本地构建与测试命令"
+                  >
+                    复制
+                  </button>
                 </div>
-                <pre data-copy><code>moon check --target native --deny-warn
+                <pre id="copy-build" data-copy tabindex="0"><code>moon check --target native --deny-warn
 node scripts/build.mjs --json
 node --test scripts/test/build.test.mjs</code></pre>
               </div>
@@ -646,7 +723,7 @@ node --test scripts/test/build.test.mjs</code></pre>
             </div>
 
             <div class="runner-list">
-              <div class="runner-card">
+              <div class="runner-item">
                 <span class="os-dot windows" aria-hidden="true"></span>
                 <div>
                   <strong>windows-latest</strong>
@@ -654,7 +731,7 @@ node --test scripts/test/build.test.mjs</code></pre>
                 </div>
                 <code>win32-x64</code>
               </div>
-              <div class="runner-card">
+              <div class="runner-item">
                 <span class="os-dot linux" aria-hidden="true"></span>
                 <div>
                   <strong>ubuntu-latest</strong>
@@ -662,7 +739,7 @@ node --test scripts/test/build.test.mjs</code></pre>
                 </div>
                 <code>linux-x64</code>
               </div>
-              <div class="runner-card">
+              <div class="runner-item">
                 <span class="os-dot macos" aria-hidden="true"></span>
                 <div>
                   <strong>macos-latest</strong>
@@ -680,26 +757,26 @@ node --test scripts/test/build.test.mjs</code></pre>
   win32-x64/
     moder-core.exe
     manifest.json
-  moder-core-0.1.0-win32-x64.tar.gz
+  moder-core-0.1.1-win32-x64.tar.gz
 
 归档仅包含：
   manifest.json
   moder-core[.exe]
 
 Release 资产：
-  moder-core-0.1.0-win32-x64.tar.gz
-  moder-core-0.1.0-linux-x64.tar.gz
-  moder-core-0.1.0-darwin-arm64.tar.gz
+  moder-core-0.1.1-win32-x64.tar.gz
+  moder-core-0.1.1-linux-x64.tar.gz
+  moder-core-0.1.1-darwin-arm64.tar.gz
   SHA256SUMS</code></pre>
               <pre><code>{
   "schemaVersion": 1,
   "name": "moder-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "mbpVersion": "mbp/1",
   "platform": "win32-x64",
   "binary": "moder-core.exe",
   "binarySha256": "&lt;sha256&gt;",
-  "commit": "67dc4c3",
+  "commit": "&lt;commit&gt;",
   "builtAt": "&lt;iso-time&gt;",
   "moonVersion": "&lt;moon version --all&gt;",
   "contract": {
@@ -718,55 +795,54 @@ Release 资产：
       <section class="section section-alt" id="releases">
         <div class="container">
           <div class="section-head">
-            <p class="eyebrow">Release</p>
-            <h2>v0.1.0 · 首个公开版本。</h2>
+            <h2>v0.1.1 · Responses API 与分层提示词。</h2>
             <p class="section-lead">
-              从源码、协议快照到三平台归档和文档站点，形成一条可重复的发布链路。
+              新增 OpenAI Responses API、分层 PromptPlan 与 Windows verbatim 路径兼容，并持续完善三平台归档与文档站点。
             </p>
           </div>
 
           <div class="release-panel">
-            <div>
+            <div class="release-copy">
               <span class="release-tag">Latest · 2026-12-22</span>
-              <h3>moder-core v0.1.0</h3>
+              <h3>moder-core v0.1.1</h3>
               <p>
-                提供完整 Agent 内核、MBP v1 协议实现、JSON Schema 与 11 份 golden fixtures，
-                并在 GitHub Actions 上原生构建三个平台发布包。
+                原生适配 OpenAI Responses API 流式协议，默认英文提示词拆分为可替换核心块与强制安全不变式，
+                并修复 Windows verbatim 路径导致的回合失败。
               </p>
               <ul class="release-list">
-                <li>三平台原生 CLI：Windows x64、Linux x64、macOS arm64</li>
-                <li>归档内附 manifest 摘要，Release 另附 SHA256SUMS</li>
-                <li>MBP v1 契约覆盖 31 个方法与反向请求、15 个通知/取消、18 个错误码</li>
-                <li>GitHub Pages 文档站点与自动部署工作流</li>
+                <li>OpenAI Responses API：instructions/input、流式推理与加密推理项回传</li>
+                <li>分层 PromptPlan：外部 systemPrompt 替换核心层并保留安全不变式</li>
+                <li>Windows `\\?\C:\...` 与 `\\?\UNC\...` 路径归一化、长路径与保留设备名兼容</li>
+                <li>三平台原生归档、manifest 摘要与 SHA256SUMS 校验</li>
               </ul>
             </div>
 
-            <div>
+            <div class="release-downloads">
               <div class="download-list">
                 <a
                   class="download-item"
-                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-win32-x64.tar.gz"
+                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-win32-x64.tar.gz"
                 >
                   <span>Windows x64</span>
                   <code>win32-x64.tar.gz</code>
                 </a>
                 <a
                   class="download-item"
-                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-linux-x64.tar.gz"
+                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-linux-x64.tar.gz"
                 >
                   <span>Linux x64</span>
                   <code>linux-x64.tar.gz</code>
                 </a>
                 <a
                   class="download-item"
-                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-darwin-arm64.tar.gz"
+                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-darwin-arm64.tar.gz"
                 >
                   <span>macOS arm64</span>
                   <code>darwin-arm64.tar.gz</code>
                 </a>
                 <a
                   class="download-item"
-                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/SHA256SUMS"
+                  href="https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/SHA256SUMS"
                 >
                   <span>归档校验和</span>
                   <code>SHA256SUMS</code>
@@ -775,7 +851,7 @@ Release 资产：
               <div class="release-actions">
                 <a
                   class="btn btn-primary"
-                  href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0"
+                  href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1"
                 >
                   Release 页面
                 </a>
@@ -818,15 +894,15 @@ Release 资产：
           </div>
 
           <div class="scope-grid">
-            <div class="scope-card">
+            <div class="scope-item">
               <strong>当前发布目标</strong>
               <span>固定为 native CLI；WASM、JavaScript 与 LLVM 后端不在当前构建与发布范围内。</span>
             </div>
-            <div class="scope-card">
+            <div class="scope-item">
               <strong>平台矩阵</strong>
               <span>官方 CI 覆盖 Windows x64、Linux x64、macOS arm64；其他平台需自行准备原生工具链。</span>
             </div>
-            <div class="scope-card">
+            <div class="scope-item">
               <strong>消费方校验</strong>
               <span>宿主项目应锁定归档 SHA-256、二进制 SHA-256、版本、MBP 版本与来源后再执行。</span>
             </div>
@@ -838,7 +914,7 @@ Release 资产：
     <footer class="site-footer">
       <div class="container footer-grid">
         <div class="footer-brand">
-          <a class="brand" href="#top">
+          <a class="brand" href="#top" aria-label="moder-core 首页">
             <span class="brand-mark" aria-hidden="true">
               <svg viewBox="0 0 24 24">
                 <path d="M5.5 18V6l6.5 6.5L18.5 6v12"/>

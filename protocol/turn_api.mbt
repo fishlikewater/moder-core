@@ -7,6 +7,7 @@ pub(all) struct TurnJob {
   model_id : String
   mode : String
   system_text : String
+  system_prompt : String
   provider : @model.ProviderConfig
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
@@ -139,11 +140,23 @@ async fn Server::enqueue_turn(
     Some(_) => return mode_invalid_response(id)
     None => meta.mode
   }
+  let mut system_prompt = ""
   let mut instructions = ""
   let mut memory = ""
   let skills : Array[String] = []
   match params.get("systemContext") {
     Some(Object(context)) => {
+      match context.get("systemPrompt") {
+        Some(String(value)) => system_prompt = value
+        Some(_) =>
+          return invalid_params_response(
+            id,
+            "systemContext",
+            "systemPrompt must be a string",
+            "invalid_params: systemContext.systemPrompt must be a string",
+          )
+        None => ()
+      }
       match context.get("instructions") {
         Some(String(value)) => instructions = value
         Some(_) =>
@@ -265,6 +278,7 @@ async fn Server::enqueue_turn(
     model_id: model_id,
     mode: mode,
     system_text: system_text,
+    system_prompt: system_prompt,
     provider: provider,
     tool_allowlist: meta.tool_allowlist.copy(),
     tool_denylist: meta.tool_denylist.copy(),

@@ -186,3 +186,228 @@ async test "workspace hooks trust defaults off validates boolean and resets on s
   @test.assert_eq(server.workspace_root_path(), first_norm)
   @test.assert_eq(server.workspace_hooks_trusted(), true)
 }
+
+fn ws_verbatim_obj(entries : Array[(String, Json)]) -> Json {
+  let map : Map[String, Json] = Map([])
+  for entry in entries {
+    map.set(entry.0, entry.1)
+  }
+  Json::object(map)
+}
+
+fn ws_verbatim_id(value : Int) -> Json {
+  Json::number(value.to_double(), repr=value.to_string())
+}
+
+fn ws_verbatim_frame(id : Int, method_name : String, params : Json) -> String {
+  ws_verbatim_obj([
+    ("jsonrpc", Json::string("2.0")),
+    ("id", ws_verbatim_id(id)),
+    ("method", Json::string(method_name)),
+    ("params", params),
+  ]).stringify()
+}
+
+fn ws_verbatim_init_frame(id : Int, root : String) -> String {
+  ws_verbatim_frame(
+    id,
+    "initialize",
+    ws_verbatim_obj([
+      ("protocolVersion", Json::string("mbp/1")),
+      (
+        "workspace",
+        ws_verbatim_obj([
+          ("id", Json::string("ws_verbatim")),
+          ("root", Json::string(root)),
+        ]),
+      ),
+    ]),
+  )
+}
+
+fn ws_verbatim_path(path : String) -> String {
+  let norm = @platform.normalize_path(path)
+  if @platform.is_windows() {
+    "\\\\?\\" + norm.replace_all(old="/", new="\\")
+  } else {
+    norm
+  }
+}
+
+async test "initialize normalizes verbatim workspace root and rejects namespaces atomically" {
+  let session_root = @fs.tmpdir(prefix="moder-ws-verbatim-sess-")
+  let workspace = @fs.tmpdir(prefix="moder-ws-verbatim-dir-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [session_root, workspace] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  @fs.write_text(
+    @platform.path_join(workspace_norm, "AGENTS.md"),
+    "verbatim-workspace-rules",
+  )
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", session_root, true)
+  let rejected = [
+    "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\Windows",
+    "\\\\?\\Volume{01234567-89ab-cdef-0123-456789abcdef}\\file",
+    "\\\\.\\COM1",
+  ]
+  let mut id = 1
+  for bad_root in rejected {
+    let response = run_line(server, ws_verbatim_init_frame(id, bad_root))
+    @test.assert_eq(json_error_code(response), -32602)
+    @test.assert_eq(
+      json_string_field(json_field(json_error(response), "data"), "field"),
+      "workspace.root",
+    )
+    @test.assert_eq(server.is_initialized(), false)
+    id = id + 1
+  }
+  let gated = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/list\",\"params\":{}}",
+  )
+  @test.assert_eq(json_error_code(gated), -32000)
+
+  let verbatim_root = ws_verbatim_path(workspace_norm)
+  let accepted = run_line(server, ws_verbatim_init_frame(id, verbatim_root))
+  @test.assert_eq(server.is_initialized(), true)
+  @test.assert_eq(server.workspace_root_path(), workspace_norm)
+  let storage = json_field(json_field(accepted, "result"), "sessionStorage")
+  @test.assert_eq(
+    json_string_field(storage, "root"),
+    @platform.normalize_path(session_root),
+  )
+  @test.assert_eq(
+    @workspace.load_instructions(server.workspace_root_path(), ["AGENTS.md"]),
+    "verbatim-workspace-rules",
+  )
+
+  let bad_root_configure = run_line(
+    server,
+    ws_verbatim_frame(
+      id + 1,
+      "workspace/configure",
+      ws_verbatim_obj([
+        ("root", Json::string("\\\\?\\Volume{abc}\\workspace")),
+      ]),
+    ),
+  )
+  @test.assert_eq(json_error_code(bad_root_configure), -32602)
+  @test.assert_eq(server.workspace_root_path(), workspace_norm)
+  let bad_additional = run_line(
+    server,
+    ws_verbatim_frame(
+      id + 2,
+      "workspace/configure",
+      ws_verbatim_obj([
+        (
+          "additionalDirs",
+          Json::array([Json::string("\\\\.\\COM1")]),
+        ),
+      ]),
+    ),
+  )
+  @test.assert_eq(json_error_code(bad_additional), -32602)
+  let verbatim_configure = run_line(
+    server,
+    ws_verbatim_frame(
+      id + 3,
+      "workspace/configure",
+      ws_verbatim_obj([
+        ("root", Json::string(verbatim_root)),
+        ("additionalDirs", Json::array([Json::string(verbatim_root)])),
+      ]),
+    ),
+  )
+  @test.assert_eq(
+    json_field(json_field(verbatim_configure, "result"), "applied"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(server.workspace_root_path(), workspace_norm)
+}
+
+async test "verbatim session root acquires lock and reloads persisted sessions" {
+  let root = @fs.tmpdir(prefix="moder-verbatim-session-root-")
+  let root_norm = @platform.normalize_path(root)
+  let workspace = @fs.tmpdir(prefix="moder-verbatim-session-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let verbatim_root = ws_verbatim_path(root_norm)
+  let server = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    verbatim_root,
+    true,
+  )
+  server.enable_session_root_lock(true)
+  let init = run_line(server, ws_verbatim_init_frame(1, workspace_norm))
+  @test.assert_eq(server.is_initialized(), true)
+  let storage = json_field(json_field(init, "result"), "sessionStorage")
+  @test.assert_eq(json_string_field(storage, "root"), root_norm)
+  let _ = run_line(server, ws_provider_line(2))
+  let created = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_verbatim\",\"sessionId\":\"sess_verbatim_root\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"kind\":\"root\"}}",
+  )
+  let session = json_field(json_field(created, "result"), "session")
+  @test.assert_eq(
+    json_string_field(session, "sessionId"),
+    "sess_verbatim_root",
+  )
+  @test.assert_eq(
+    @fs.exists(
+      @platform.to_os_path(@platform.path_join(root_norm, ".moder-core.lock")),
+    ),
+    true,
+  )
+  @test.assert_eq(
+    @fs.exists(
+      @platform.to_os_path(
+        @platform.path_join(root_norm, "sess_verbatim_root/meta.json"),
+      ),
+    ),
+    true,
+  )
+  server.close_session_root_lock()
+
+  let restarted = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    verbatim_root,
+    true,
+  )
+  restarted.enable_session_root_lock(true)
+  let _ = run_line(restarted, ws_verbatim_init_frame(1, workspace_norm))
+  let loaded = run_line(
+    restarted,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"sessionId\":\"sess_verbatim_root\"}}",
+  )
+  let replay = json_field(json_field(loaded, "result"), "replay")
+  @test.assert_eq(json_string_field(replay, "status"), "ok")
+  @test.assert_eq(json_number_field(replay, "lastSeq"), 0.0)
+  restarted.close_session_root_lock()
+}

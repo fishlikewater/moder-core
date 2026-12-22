@@ -108,7 +108,10 @@ async fn Server::validate_attachment_entry(
       0L,
     )
   }
-  let target_kind : @fs.FileKind = try @fs.kind(real_candidate, follow_symlink=true) catch {
+  let target_kind : @fs.FileKind = try @fs.kind(
+    @platform.to_os_path(real_candidate),
+    follow_symlink=true,
+  ) catch {
     _ => @fs.FileKind::Unknown
   }
   if target_kind != @fs.FileKind::Regular {
@@ -124,7 +127,9 @@ async fn Server::validate_attachment_entry(
       0L,
     )
   }
-  let size_opt : Int64? = try Some(@fs.file_size(real_candidate)) catch {
+  let size_opt : Int64? = try Some(
+    @fs.file_size(@platform.to_os_path(real_candidate)),
+  ) catch {
     _ => None
   }
   let size = match size_opt {
@@ -330,7 +335,7 @@ async fn Server::validate_attachments(
 async fn Server::attachment_real(self : Server, path : String) -> String? {
   let _ = self
   let resolved : String? = try {
-    Some(@platform.normalize_path(@fs.realpath(path)))
+    Some(@platform.normalize_path(@fs.realpath(@platform.to_os_path(path))))
   } catch {
     _ => None
   }

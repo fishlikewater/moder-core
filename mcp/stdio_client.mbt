@@ -267,14 +267,14 @@ async fn stdio_connect(
   let spawned = try {
     Some(
       @process.spawn_orphan(
-        config.command,
+        @platform.to_os_path(config.command),
         config.args,
         extra_env=extra_env,
         inherit_env=true,
         stdin=@process.ProcessInput::FeedFromParent,
         stdout=@process.ProcessOutput::Collect,
         stderr=@process.ProcessOutput::Inherit,
-        cwd=working_dir,
+        cwd=@platform.to_os_path(working_dir),
         no_console_window=true,
       ),
     )

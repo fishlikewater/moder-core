@@ -407,6 +407,7 @@ pub async fn Server::create_subagent_turn(
       model_id: model_id,
       mode: parent_mode,
       system_text: "",
+      system_prompt: "",
       provider: provider,
       tool_allowlist: tool_allowlist.copy(),
       tool_denylist: tool_denylist.copy(),

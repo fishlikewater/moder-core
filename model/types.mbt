@@ -47,6 +47,7 @@ pub(all) struct ModelToolCall {
 pub(all) struct StreamResult {
   text : String
   reasoning : String
+  reasoning_items : Array[Json]
   input_tokens : Int
   output_tokens : Int
   cache_read_tokens : Int
@@ -76,9 +77,13 @@ pub(all) struct ToolCallDeltaItem {
 
 pub(all) enum SseDelta {
   TextDelta(String)
+  TextFinal(String)
   ReasoningDelta(String)
+  ReasoningFinal(String)
+  ReasoningItem(Json)
   ToolCallDelta(Int, String?, String?, String)
   ToolCallsDelta(Array[ToolCallDeltaItem])
+  ToolCallFinal(Int, String?, String?, String)
   UsageDelta(Int?, Int?, Int?, Int?)
   Done
   Noop

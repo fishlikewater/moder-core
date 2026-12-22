@@ -7,14 +7,17 @@
 
 **Moder 的可复用 Agent 内核。** 使用 [MoonBit](https://www.moonbitlang.com/) 编写，默认构建为原生 CLI，通过 **MBP v1** 的 stdio NDJSON 协议向 Host 提供服务。项目自带 Core 源码、测试、MBP golden fixtures、JSON Schema 与发布构建脚本，不依赖 Moder 主仓库目录。
 
-[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.0](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
+[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.1](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
 
 ## 特性
 
 - **原生单文件 CLI**：MoonBit 原生构建，发布包覆盖 Windows x64、Linux x64 与 macOS arm64；Host 不需要内嵌语言运行时。
 - **稳定的进程边界**：Host 通过子进程和 MBP v1 通信，Core 与产品 UI、配置存储和交互展示解耦。
 - **完整 Agent 执行链路**：模型流式调用、工具循环、回合重试/编辑/打断、上下文压缩、标题生成、目标调度与后台任务。
+- **多模型 Provider 协议**：支持 `anthropic`、`openai-compatible`（Chat Completions）与 `openai-responses`（OpenAI Responses API），统一映射流式文本/推理、函数调用、`instructions`/`input`、加密推理项回传与 usage。Responses 请求将编译后的系统提示词写入 `instructions`，不在 `input` 中重复注入 system 消息，并在工具循环的每次请求中保持一致。
+- **分层可替换系统提示词**：`PromptPlan` 将默认英文提示词拆分为核心块（身份、规划、工具、工程、沟通）、强制不变式（安全与信任边界）以及上下文块（Host、Workspace、Skills、Hooks）。`turn/start` 的 `systemContext.systemPrompt` 非空时只替换核心层，`AGENTS.md`、Skills 目录、显式 `instructions`/`memory` 与 Hook 上下文仍按原语义补充注入。
 - **工具与权限控制**：11 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批与高风险命令检测。
+- **Windows 路径兼容**：接受 `\\?\C:\...`、`\\?\UNC\...` 等 verbatim 路径并归一化为规范路径；超长路径与保留设备名自动使用扩展路径访问，设备/卷命名空间会被明确拒绝。
 - **可扩展能力**：MCP（stdio / HTTP）客户端、Skills 自动发现、Hooks 生命周期与审计记录。
 - **事件溯源会话**：JSONL 事件存储、会话分叉、附件校验、文件检查点/回滚以及会话根目录锁。
 - **可校验发布物**：每个平台产物附带 `manifest.json`、二进制 SHA-256、Schema/fixtures 摘要，并在打包后自检归档完整性。
@@ -25,15 +28,15 @@
 
 | 平台 | 架构 | 下载文件 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.0-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.0-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.0-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.0/moder-core-0.1.0-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.1-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.1-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.1-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.1/moder-core-0.1.1-darwin-arm64.tar.gz) |
 
 ### Windows（PowerShell）
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.0-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.1-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -42,7 +45,7 @@ tar -xzf moder-core-0.1.0-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.0-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.1-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -59,7 +62,7 @@ sha256sum -c SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 
 # Windows PowerShell：与 SHA256SUMS 中的值逐项比对
-Get-FileHash .\moder-core-0.1.0-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.1-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 启动 MBP stdio 服务：
@@ -73,7 +76,7 @@ moder-core serve --stdio
 | 命令 | 说明 |
 | --- | --- |
 | `moder-core serve --stdio` | 以 stdin/stdout 上的 NDJSON 帧提供 MBP v1 服务，日志写入 stderr |
-| `moder-core version` | 输出版本，例如 `moder-core 0.1.0` |
+| `moder-core version` | 输出版本，例如 `moder-core 0.1.1` |
 | `moder-core doctor` | 输出可直接解析的 JSON 诊断信息，包括 `serverInfo`、`buildInfo` 与 `sessionStorage` |
 
 `doctor` 输出示例：
@@ -82,8 +85,8 @@ moder-core serve --stdio
 {
   "ok": true,
   "protocolVersion": "mbp/1",
-  "serverInfo": { "name": "moder-core", "version": "0.1.0", "platform": "win32", "arch": "x64" },
-  "buildInfo": { "commit": "67dc4c3", "platform": "win32-x64", "builtAt": "<iso-time>" },
+  "serverInfo": { "name": "moder-core", "version": "0.1.1", "platform": "win32", "arch": "x64" },
+  "buildInfo": { "commit": "<commit>", "platform": "win32-x64", "builtAt": "<iso-time>" },
   "sessionStorage": { "root": "C:/Users/<user>/.moder/sessions" }
 }
 ```
@@ -96,6 +99,7 @@ MBP（Moder Bridge Protocol）v1 是 Host 与 Core 之间的双向契约：
 - **生命周期**：`initialize` 必须是首帧；支持能力协商、自定义 `agentProfile` 与 `server/shutdown`。
 - **调用方向**：Host 发起常规请求；Core 可通过 `host/tool/*` 与 `host/interaction/request` 反向调用 Host。
 - **取消与事件**：支持 `request/cancel`、15 类通知/取消事件，以及稳定的 JSON-RPC 风格错误码。
+- **提示词与上下文**：`turn/start.systemContext` 支持 `systemPrompt`（替换基础提示词）、`instructions`、`memory` 与 `skillsCatalog`，均按声明语义注入。
 - **契约快照**：[schema/mbp-v1.schema.json](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md) 随 Core 版本冻结，覆盖 31 个方法与反向请求、15 个通知/取消、18 个错误码和 11 份 golden fixtures。
 
 主要方法分组：
@@ -110,6 +114,21 @@ MBP（Moder Bridge Protocol）v1 是 Host 与 Core 之间的双向契约：
 
 > MBP 契约正文由 Moder 主项目维护；本仓库保存随 Core 版本冻结的 Schema、fixtures 与协议实现。修改协议时必须同步更新三者。
 
+### 系统提示词分层
+
+Core 每次回合通过 `context.PromptPlan` 按固定顺序渲染提示词，各块以空行分隔，空块跳过，重复 ID 忽略：
+
+| 层 | 块 ID | 替换策略 |
+| --- | --- | --- |
+| 核心 | `core.identity`、`core.planning`、`core.tools`、`core.engineering`、`core.communication` | 默认英文行为提示词；非空 `systemContext.systemPrompt` 或自定义 `agentProfile.systemPrompt` 时整体替换该层 |
+| 不变式 | `invariant.safety`、`invariant.trust` | 始终追加，不可被 Host、项目说明或外部内容覆盖 |
+| Host 上下文 | `host.context` | 合并 `systemContext.instructions`、`memory`、`skillsCatalog` 与 Hooks 后注入 |
+| 项目约定 | `workspace.instructions` | 默认模式加载 `AGENTS.md` 等指令文件；自定义 Agent 不自动注入 |
+| 技能目录 | `skills.catalog` | 默认模式按发现结果注入；无技能或自定义 Agent 时省略 |
+| 显式覆盖 | `host.system_prompt` / `profile.system_prompt` | 回合级 `systemContext.systemPrompt` 优先于自定义 profile |
+
+最终渲染结果在 Chat Completions 中作为 `system` 消息发送，在 Responses API 中作为 `instructions` 发送；`input` 仅包含用户、助手与工具项，不重复携带系统提示词。
+
 ## 环境变量
 
 | 变量 | 作用 |
@@ -123,6 +142,8 @@ MBP（Moder Bridge Protocol）v1 是 Host 与 Core 之间的双向契约：
 | `SOURCE_DATE_EPOCH` | 构建时用于固定生成文件与归档中的 `builtAt` / mtime。 |
 | `MODER_CORE_BIN` | Host 侧的开发约定，用于指向本机 Core 二进制；正式流程应使用锁定摘要的发布包。 |
 
+> Windows verbatim 路径（如 `\\?\C:\work\project` 与 `\\?\UNC\server\share\project`）会先归一化为内部规范路径，再在需要时按系统边界转换为扩展路径，因此长路径、`AGENTS.md` 加载与会话根锁均可正常工作。`\\?\GLOBALROOT\...`、`\\?\Volume{...}\...`、`\\.\...` 等设备/卷命名空间不受支持，会返回明确的参数错误而不是让回合失败。
+
 ## 项目结构
 
 | 路径 | 职责 |
@@ -130,8 +151,8 @@ MBP（Moder Bridge Protocol）v1 是 Host 与 Core 之间的双向契约：
 | `app.mbt`、`cmd/main/` | CLI 入口、`serve/version/doctor`、宿主平台与默认会话路径 |
 | `agent/` | Agent 回合循环、上下文装配、工具执行策略、后台任务、标题与子 Agent 任务 |
 | `protocol/` | MBP v1 服务端、方法分发、反向请求、后台任务 API、会话根锁 |
-| `model/` | OpenAI / Anthropic 流式协议适配、SSE 解析、重试与工具调用增量拼接 |
-| `context/` | token 估算、历史消息与摘要装配、系统提示词、上下文压缩提示 |
+| `model/` | Anthropic / OpenAI Chat Completions / OpenAI Responses 流式协议适配、SSE 解析、重试与工具调用增量拼接 |
+| `context/` | token 估算、历史消息与摘要装配、分层 PromptPlan（系统提示词组装）、上下文压缩提示 |
 | `tools/` | 内置工具注册、输入校验、文件检查点与工作区工具实现 |
 | `permissions/` | 权限模式、工具分类、路径边界与高风险命令判定 |
 | `session/` | 会话元数据、事件事实源、JSONL 存储与附件/目标模型 |
@@ -168,6 +189,18 @@ moon test --target native
 
 > 当前 CI 执行 `moon check`、三平台打包与构建脚本测试；完整 `moon test` 尚未纳入发布门禁，以免现有 goal 时序用例的偶发失败影响构建产物发布。
 
+真实 Responses API 兼容性测试（需要可访问的 Responses 端点与模型）：
+
+```powershell
+moon build --target native
+$env:MODER_LIVE_BASE_URL = "https://api.openai.com/v1"
+$env:MODER_LIVE_MODEL = "gpt-5.6-luna"
+$env:MODER_LIVE_API_KEY = "<redacted-api-key>" # 端点无需鉴权时可省略
+node scripts/live-responses-test.mjs
+```
+
+脚本会启动真实的 `moder-core serve --stdio` 子进程，并通过本地转发代理记录与校验 `instructions`、`input`、`tools`、`store`、`include` 及流式 Responses 交互，覆盖默认英文提示词、外部 `systemPrompt` 替换、工具调用回环、usage 与多轮续问。
+
 `node scripts/build.mjs` 的执行流程：
 
 1. 读取 `VERSION` 生成 `build_info.generated.mbt`，并校验其与 `moon.mod` 版本一致。
@@ -196,12 +229,12 @@ dist/
 {
   "schemaVersion": 1,
   "name": "moder-core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "mbpVersion": "mbp/1",
   "platform": "win32-x64",
   "binary": "moder-core.exe",
   "binarySha256": "<sha256>",
-  "commit": "67dc4c3",
+  "commit": "<commit>",
   "builtAt": "<iso-time>",
   "moonVersion": "<moon version --all 输出>",
   "contract": {
@@ -232,7 +265,7 @@ dist/
 
 ### Tag 与 GitHub Release
 
-推送 `v*` tag（例如 `v0.1.0`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
+推送 `v*` tag（例如 `v0.1.1`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
 
 - `moder-core-<version>-win32-x64.tar.gz`
 - `moder-core-<version>-linux-x64.tar.gz`

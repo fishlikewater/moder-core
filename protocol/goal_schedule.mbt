@@ -210,6 +210,7 @@ async fn Server::commit_goal_continuation(
     model_id: model_id,
     mode: mode,
     system_text: system_text,
+    system_prompt: "",
     provider: provider,
     tool_allowlist: tool_allowlist,
     tool_denylist: tool_denylist,

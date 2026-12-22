@@ -28,6 +28,17 @@ fn anthropic_url(base_url : String) -> String {
   }
 }
 
+fn openai_responses_url(base_url : String) -> String {
+  let base = trim_url(base_url)
+  if base.has_suffix("/responses") {
+    base
+  } else if base.has_suffix("/v1") {
+    base + "/responses"
+  } else {
+    base + "/v1/responses"
+  }
+}
+
 fn json_obj_entries(entries : Array[(String, Json)]) -> Json {
   let map : Map[String, Json] = Map([])
   for entry in entries {
@@ -67,6 +78,180 @@ fn openai_tool_schema(tool : Json) -> Json {
   }
 }
 
+fn openai_responses_tool_schema(tool : Json) -> Json {
+  match tool {
+    Object(map) => {
+      let name = match string_field(map, "name") {
+        Some(value) => value
+        None => ""
+      }
+      let description = match string_field(map, "description") {
+        Some(value) => value
+        None => ""
+      }
+      let schema = match map.get("input_schema") {
+        Some(value) => value
+        None => json_obj_entries([("type", Json::string("object"))])
+      }
+      json_obj_entries([
+        ("type", Json::string("function")),
+        ("name", Json::string(name)),
+        ("description", Json::string(description)),
+        ("parameters", schema),
+      ])
+    }
+    _ => Json::null()
+  }
+}
+
+fn openai_responses_body_from_messages(
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+  system_text : String,
+  max_tokens : Int,
+) -> Json {
+  let input_items : Array[Json] = []
+  for message in messages {
+    match message {
+      Object(map) => {
+        let role = match string_field(map, "role") {
+          Some(value) => value
+          None => "user"
+        }
+        let content = match string_field(map, "content") {
+          Some(value) => value
+          None => ""
+        }
+        if role == "tool" {
+          let call_id = match string_field(map, "tool_call_id") {
+            Some(value) => value
+            None => ""
+          }
+          input_items.push(
+            json_obj_entries([
+              ("type", Json::string("function_call_output")),
+              ("call_id", Json::string(call_id)),
+              ("output", Json::string(content)),
+            ]),
+          )
+        } else if role == "assistant" {
+          match map.get("reasoning_items") {
+            Some(Array(items)) => {
+              for item in items {
+                match item {
+                  Object(_) => input_items.push(item)
+                  _ => ()
+                }
+              }
+            }
+            _ => ()
+          }
+          if !content.is_empty() {
+            input_items.push(
+              json_obj_entries([
+                ("role", Json::string("assistant")),
+                ("content", Json::string(content)),
+              ]),
+            )
+          }
+          match map.get("tool_calls") {
+            Some(Array(calls)) => {
+              for call in calls {
+                match call {
+                  Object(call_map) => {
+                    let call_id = match string_field(call_map, "id") {
+                      Some(value) => value
+                      None => ""
+                    }
+                    match call_map.get("function") {
+                      Some(Object(func)) => {
+                        let name = match string_field(func, "name") {
+                          Some(value) => value
+                          None => ""
+                        }
+                        let arguments = match string_field(func, "arguments") {
+                          Some(value) => value
+                          None => ""
+                        }
+                        input_items.push(
+                          json_obj_entries([
+                            ("type", Json::string("function_call")),
+                            ("call_id", Json::string(call_id)),
+                            ("name", Json::string(name)),
+                            ("arguments", Json::string(arguments)),
+                          ]),
+                        )
+                      }
+                      _ => ()
+                    }
+                  }
+                  _ => ()
+                }
+              }
+            }
+            _ => ()
+          }
+        } else if role == "system" || role == "developer" {
+          input_items.push(
+            json_obj_entries([
+              ("role", Json::string(role)),
+              ("content", Json::string(content)),
+            ]),
+          )
+        } else {
+          input_items.push(
+            json_obj_entries([
+              ("role", Json::string("user")),
+              ("content", Json::string(content)),
+            ]),
+          )
+        }
+      }
+      _ => ()
+    }
+  }
+  let entries : Array[(String, Json)] = [
+    ("model", Json::string(model_id)),
+    ("stream", Json::boolean(true)),
+    ("store", Json::boolean(false)),
+    ("include", Json::array([Json::string("reasoning.encrypted_content")])),
+    ("input", Json::array(input_items)),
+  ]
+  if !system_text.is_empty() {
+    entries.push(("instructions", Json::string(system_text)))
+  }
+  if max_tokens > 0 {
+    entries.push(("max_output_tokens", json_int(max_tokens)))
+  }
+  if tools.length() > 0 {
+    let converted : Array[Json] = []
+    for tool in tools {
+      converted.push(openai_responses_tool_schema(tool))
+    }
+    entries.push(("tools", Json::array(converted)))
+  }
+  json_obj_entries(entries)
+}
+
+fn openai_chat_message(message : Json) -> Json {
+  match message {
+    Object(map) =>
+      if map.contains("reasoning_items") {
+        let cleaned : Map[String, Json] = Map([])
+        for key, value in map {
+          if key != "reasoning_items" {
+            cleaned.set(key, value)
+          }
+        }
+        Json::object(cleaned)
+      } else {
+        message
+      }
+    _ => message
+  }
+}
+
 fn openai_body_from_messages(
   model_id : String,
   messages : Array[Json],
@@ -83,7 +268,7 @@ fn openai_body_from_messages(
     )
   }
   for message in messages {
-    all_messages.push(message)
+    all_messages.push(openai_chat_message(message))
   }
   let entries : Array[(String, Json)] = [
     ("model", Json::string(model_id)),
@@ -393,6 +578,7 @@ fn sse_payload(line : String) -> String? {
 priv struct PendingToolCall {
   index : Int
   mut id : String
+  mut has_id : Bool
   mut name : String
   mut arguments : String
 }
@@ -411,25 +597,35 @@ fn accumulate_tool_delta(
       found = true
       match id {
         Some(value) =>
-          if pending[position].id.is_empty() {
+          if !value.is_empty() && !pending[position].has_id {
             pending[position].id = value
+            pending[position].has_id = true
           }
         None => ()
       }
       match name {
         Some(value) =>
-          if pending[position].name.is_empty() {
+          if !value.is_empty() && pending[position].name.is_empty() {
             pending[position].name = value
           }
         None => ()
       }
-      pending[position].arguments = pending[position].arguments + arguments
+      if !arguments.is_empty() {
+        pending[position].arguments = pending[position].arguments + arguments
+      }
     }
     position = position + 1
   }
   if !found {
+    let mut provided_id = false
     let initial_id = match id {
-      Some(value) => value
+      Some(value) =>
+        if !value.is_empty() {
+          provided_id = true
+          value
+        } else {
+          "call_" + index.to_string()
+        }
       None => "call_" + index.to_string()
     }
     let initial_name = match name {
@@ -439,9 +635,71 @@ fn accumulate_tool_delta(
     pending.push({
       index: index,
       id: initial_id,
+      has_id: provided_id,
       name: initial_name,
       arguments: arguments,
     })
+  }
+}
+
+fn finalize_tool_call(
+  pending : Array[PendingToolCall],
+  index : Int,
+  id : String?,
+  name : String?,
+  arguments : String,
+) -> Unit {
+  let mut found = false
+  let mut position = 0
+  while !found && position < pending.length() {
+    if pending[position].index == index {
+      found = true
+    } else {
+      position = position + 1
+    }
+  }
+  if !found {
+    let mut provided_id = false
+    let initial_id = match id {
+      Some(value) =>
+        if !value.is_empty() {
+          provided_id = true
+          value
+        } else {
+          "call_" + index.to_string()
+        }
+      None => "call_" + index.to_string()
+    }
+    let initial_name = match name {
+      Some(value) => value
+      None => ""
+    }
+    pending.push({
+      index: index,
+      id: initial_id,
+      has_id: provided_id,
+      name: initial_name,
+      arguments: arguments,
+    })
+    return
+  }
+  match id {
+    Some(value) =>
+      if !value.is_empty() && !pending[position].has_id {
+        pending[position].id = value
+        pending[position].has_id = true
+      }
+    None => ()
+  }
+  match name {
+    Some(value) =>
+      if !value.is_empty() && pending[position].name.is_empty() {
+        pending[position].name = value
+      }
+    None => ()
+  }
+  if !arguments.is_empty() {
+    pending[position].arguments = arguments
   }
 }
 
@@ -532,6 +790,7 @@ async fn run_sse_stream(
   }
   let text_buf = StringBuilder()
   let reasoning_buf = StringBuilder()
+  let reasoning_items : Array[Json] = []
   let pending_tool_calls : Array[PendingToolCall] = []
   let mut input_tokens = 0
   let mut output_tokens = 0
@@ -561,9 +820,40 @@ async fn run_sse_stream(
                 text_buf.write_string(text)
                 on_delta("text", text)
               }
+              TextFinal(full) => {
+                let current = text_buf.to_string()
+                if full.length() > current.length() && full.has_prefix(current) {
+                  let suffix = full[current.length():].to_owned()
+                  text_buf.write_string(suffix)
+                  on_delta("text", suffix)
+                }
+              }
               ReasoningDelta(reasoning) => {
                 reasoning_buf.write_string(reasoning)
                 on_delta("reasoning", reasoning)
+              }
+              ReasoningFinal(full) => {
+                let current = reasoning_buf.to_string()
+                if full.length() > current.length() && full.has_prefix(current) {
+                  let suffix = full[current.length():].to_owned()
+                  reasoning_buf.write_string(suffix)
+                  on_delta("reasoning", suffix)
+                }
+              }
+              ReasoningItem(item) => {
+                match item {
+                  Object(item_map) => {
+                    let full = responses_reasoning_text(item_map)
+                    let current = reasoning_buf.to_string()
+                    if full.length() > current.length() && full.has_prefix(current) {
+                      let suffix = full[current.length():].to_owned()
+                      reasoning_buf.write_string(suffix)
+                      on_delta("reasoning", suffix)
+                    }
+                  }
+                  _ => ()
+                }
+                reasoning_items.push(item)
               }
               ToolCallDelta(index, id, name, arguments) => {
                 accumulate_tool_delta(
@@ -585,6 +875,15 @@ async fn run_sse_stream(
                   )
                 }
               }
+              ToolCallFinal(index, id, name, arguments) => {
+                finalize_tool_call(
+                  pending_tool_calls,
+                  index,
+                  id,
+                  name,
+                  arguments,
+                )
+              }
               UsageDelta(_, _, _, _) => {
                 let (next_input, next_output, next_read, next_write) = apply_usage(
                   input_tokens,
@@ -599,8 +898,19 @@ async fn run_sse_stream(
                 cache_write = next_write
               }
               Done => break
-              ErrorDelta(_) =>
-                return (failed_outcome("provider stream error", status, false), 0)
+              ErrorDelta(message) =>
+                return (
+                  failed_outcome(
+                    if message.is_empty() {
+                      "provider stream error"
+                    } else {
+                      message
+                    },
+                    status,
+                    false,
+                  ),
+                  0,
+                )
               Noop => ()
             }
           }
@@ -615,6 +925,7 @@ async fn run_sse_stream(
     Ok({
       text: text_buf.to_string(),
       reasoning: reasoning_buf.to_string(),
+      reasoning_items: reasoning_items,
       input_tokens: input_tokens,
       output_tokens: output_tokens,
       cache_read_tokens: cache_read,
@@ -758,6 +1069,21 @@ pub async fn stream_agent(
       headers,
       openai_body_from_messages(model_id, messages, tools, system_text).stringify(),
       openai_parse_data,
+      on_delta,
+      is_cancelled,
+    )
+  } else if config.kind == "openai-responses" {
+    stream_sse(
+      openai_responses_url(config.base_url),
+      headers,
+      openai_responses_body_from_messages(
+        model_id,
+        messages,
+        tools,
+        system_text,
+        max_tokens,
+      ).stringify(),
+      responses_parse_data,
       on_delta,
       is_cancelled,
     )

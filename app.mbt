@@ -99,7 +99,7 @@ fn default_home_session_root() -> String {
   if normalized.is_empty() {
     ".moder/sessions".to_string()
   } else {
-    normalized + "/.moder/sessions"
+    @platform.normalize_path(normalized + "/.moder/sessions")
   }
 }
 
@@ -151,6 +151,18 @@ async fn serve_stdio() -> Int32 {
     true,
     sink,
   )
+  if @platform.is_windows_namespaced_path(session_root) {
+    @stdio.stderr.text.write(
+      "moder-core: session storage root contains an unsupported Windows namespace path\n",
+    )
+    return 2
+  }
+  if @platform.is_windows_namespaced_path(server.workspace_root_path()) {
+    @stdio.stderr.text.write(
+      "moder-core: MODER_WORKSPACE_ROOT contains an unsupported Windows namespace path\n",
+    )
+    return 2
+  }
   server.enable_session_root_lock(session_root_is_explicit())
   let mut stop = false
   @async.with_task_group(group => {
@@ -178,7 +190,13 @@ async fn serve_stdio() -> Int32 {
               group.spawn_bg(allow_failure=true, async fn() {
                 let ok = @agent.run_turn_chain(server, job)
                 if !ok {
-                  @stdio.stderr.text.write("moder-core: turn task failed\n")
+                  @stdio.stderr.text.write(
+                    "moder-core: turn task failed (session=" +
+                    job.session_id +
+                    ", turn=" +
+                    job.turn_id +
+                    ")\n",
+                  )
                 }
               })
             }

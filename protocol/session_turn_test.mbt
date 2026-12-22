@@ -299,6 +299,59 @@ async test "turn start conflict interrupt and model validation" {
   )
 }
 
+async test "openai responses provider kind and system prompt override validate" {
+  let (server, root) = temp_session_server("moder-protocol-responses-")
+  defer {
+    @async.protect_from_cancel(async fn() {
+      cleanup_root(root)
+    })
+  }
+  let _ = run_line(server, init_request(1))
+  let provider_set = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p_resp\",\"kind\":\"openai-responses\",\"baseUrl\":\"https://api.openai.com/v1\",\"apiKey\":\"sk-test-secret\",\"models\":[{\"id\":\"m_resp\",\"contextWindow\":128000,\"maxOutput\":4096}]}]}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(provider_set, "result"), "applied"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(
+    json_field(json_field(provider_set, "result"), "providers").stringify(),
+    "[\"p_resp\"]",
+  )
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_resp\",\"sessionId\":\"sess_resp\",\"model\":{\"providerId\":\"p_resp\",\"modelId\":\"m_resp\"}}}",
+  )
+  let start = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_resp\",\"input\":{\"text\":\"use host prompt\"},\"systemContext\":{\"systemPrompt\":\"HOST_OVERRIDE_PROMPT\",\"instructions\":\"HOST_CONTEXT\"}}}",
+  )
+  let turn_id = json_string_field(json_field(start, "result"), "turnId")
+  match server.take_pending_turn() {
+    Some(job) => {
+      @test.assert_eq(job.system_prompt, "HOST_OVERRIDE_PROMPT")
+      @test.assert_eq(job.provider.kind, "openai-responses")
+      @test.assert_eq(job.system_text.contains("HOST_CONTEXT"), true)
+    }
+    None => fail("expected responses override turn job")
+  }
+  server.complete_turn("sess_resp", turn_id)
+  let invalid = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_resp\",\"input\":{\"text\":\"bad\"},\"systemContext\":{\"systemPrompt\":123}}}",
+  )
+  @test.assert_eq(json_error_code(invalid), -32602)
+  @test.assert_eq(
+    json_string_field(json_error(invalid), "message"),
+    "invalid_params: systemContext.systemPrompt must be a string",
+  )
+  @test.assert_eq(
+    json_string_field(json_field(json_error(invalid), "data"), "field"),
+    "systemContext",
+  )
+}
+
 async test "goal fork retry and edit control surface" {
   let (server, root) = temp_session_server("moder-protocol-control-")
   defer {

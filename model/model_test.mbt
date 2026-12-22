@@ -82,6 +82,99 @@ test "anthropic SSE data parses tool use start and json deltas" {
   }
 }
 
+test "responses SSE data parses text reasoning tool calls usage done and error" {
+  match @model.responses_parse_data("{\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}") {
+    TextDelta(text) => @test.assert_eq(text, "你好")
+    _ => @test.fail("expected responses text delta")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.output_text.done\",\"text\":\"你好世界\"}") {
+    TextFinal(text) => @test.assert_eq(text, "你好世界")
+    _ => @test.fail("expected responses text final")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.refusal.delta\",\"delta\":\"不能处理\"}") {
+    TextDelta(text) => @test.assert_eq(text, "不能处理")
+    _ => @test.fail("expected responses refusal delta")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"思考\"}") {
+    ReasoningDelta(text) => @test.assert_eq(text, "思考")
+    _ => @test.fail("expected responses reasoning delta")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.reasoning_text.done\",\"text\":\"完整推理\"}") {
+    ReasoningFinal(text) => @test.assert_eq(text, "完整推理")
+    _ => @test.fail("expected responses reasoning final")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"完整推理\"}],\"encrypted_content\":\"enc_1\"}}") {
+    ReasoningItem(item) => {
+      @test.assert_eq(item.stringify().contains("\"id\":\"rs_1\""), true)
+      @test.assert_eq(
+        item.stringify().contains("\"encrypted_content\":\"enc_1\""),
+        true,
+      )
+    }
+    _ => @test.fail("expected responses reasoning item")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read_file\",\"arguments\":\"\"}}") {
+    ToolCallDelta(index, call_id, name, arguments) => {
+      @test.assert_eq(index, 2)
+      @test.assert_eq(call_id, Some("call_1"))
+      @test.assert_eq(name, Some("read_file"))
+      @test.assert_eq(arguments, "")
+    }
+    _ => @test.fail("expected responses function call start")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.function_call_arguments.delta\",\"output_index\":2,\"item_id\":\"fc_1\",\"delta\":\"{\\\"path\\\":\"}") {
+    ToolCallDelta(index, call_id, name, arguments) => {
+      @test.assert_eq(index, 2)
+      @test.assert_eq(call_id, None)
+      @test.assert_eq(name, None)
+      @test.assert_eq(arguments, "{\"path\":")
+    }
+    _ => @test.fail("expected responses function call arguments delta")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.function_call_arguments.done\",\"output_index\":2,\"item_id\":\"fc_1\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}") {
+    ToolCallFinal(index, call_id, name, arguments) => {
+      @test.assert_eq(index, 2)
+      @test.assert_eq(call_id, None)
+      @test.assert_eq(name, None)
+      @test.assert_eq(arguments, "{\"path\":\"a.txt\"}")
+    }
+    _ => @test.fail("expected responses function call arguments done")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_2\",\"call_id\":\"call_2\",\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"echo hi\\\"}\"}}") {
+    ToolCallFinal(index, call_id, name, arguments) => {
+      @test.assert_eq(index, 1)
+      @test.assert_eq(call_id, Some("call_2"))
+      @test.assert_eq(name, Some("shell"))
+      @test.assert_eq(arguments, "{\"command\":\"echo hi\"}")
+    }
+    _ => @test.fail("expected responses function call done")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"完整回复\"}]}}") {
+    TextFinal(text) => @test.assert_eq(text, "完整回复")
+    _ => @test.fail("expected responses message final")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":5,\"input_tokens_details\":{\"cached_tokens\":3,\"cache_write_tokens\":1}}}}") {
+    UsageDelta(Some(12), Some(5), Some(3), Some(1)) => ()
+    _ => @test.fail("expected responses usage delta")
+  }
+  match @model.responses_parse_data("{\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"boom\"}}}") {
+    ErrorDelta(message) => @test.assert_eq(message, "boom")
+    _ => @test.fail("expected responses failed error")
+  }
+  match @model.responses_parse_data("{\"type\":\"error\",\"code\":\"bad\",\"message\":\"bad request\"}") {
+    ErrorDelta(message) => @test.assert_eq(message, "bad request")
+    _ => @test.fail("expected responses error event")
+  }
+  match @model.responses_parse_data("[DONE]") {
+    Done => ()
+    _ => @test.fail("expected responses done")
+  }
+  match @model.responses_parse_data("not json") {
+    Noop => ()
+    _ => @test.fail("expected responses noop")
+  }
+}
+
 async test "stream_agent aggregates openai tool call deltas into ordered calls" {
   @async.with_task_group(group => {
     let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
@@ -142,6 +235,178 @@ async test "stream_agent aggregates openai tool call deltas into ordered calls" 
       }
       _ => @test.fail("expected openai tool call result")
     }
+  })
+}
+
+async test "stream_agent maps openai responses requests and aggregates events" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured_paths : Array[String] = []
+    let captured : Array[Json] = []
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(request, conn) {
+        captured_paths.push(request.path)
+        captured.push(@json.parse(conn.text.read_all()))
+        conn.send_response(200, "OK")
+        conn.text.write(
+          "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"output\":[]}}\n\n",
+        )
+        conn.text.write(
+          "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"delta\":\"先读取\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"先读取\"}],\"encrypted_content\":\"enc_1\"}}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"你好\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"delta\":\"，世界\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"output_index\":1,\"content_index\":0,\"text\":\"你好，世界\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_1\",\"name\":\"read_file\",\"arguments\":\"\"}}\n\n",
+        )
+        conn.text.write(
+          "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":2,\"delta\":\"{\\\"path\\\":\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":2,\"delta\":\"\\\"a.txt\\\"}\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"output_index\":2,\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":3,\"item\":{\"id\":\"fc_2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_2\",\"name\":\"shell\",\"arguments\":\"\"}}\n\n",
+        )
+        conn.text.write(
+          "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_2\",\"output_index\":3,\"delta\":\"{\\\"command\\\":\\\"echo hi\\\"}\"}\n\n",
+        )
+        conn.text.write(
+          "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":3,\"item\":{\"id\":\"fc_2\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_2\",\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"echo hi\\\"}\"}}\n\n",
+        )
+        conn.text.write(
+          "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":21,\"output_tokens\":8,\"input_tokens_details\":{\"cached_tokens\":4,\"cache_write_tokens\":0}}}}\n\n",
+        )
+        conn.end_response()
+      })
+    })
+    let config : @model.ProviderConfig = {
+      id: "p_responses",
+      kind: "openai-responses",
+      base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
+      api_key: "sk-test",
+      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      headers: Map([]),
+    }
+    let messages = [
+      @json.parse("{\"role\":\"user\",\"content\":\"hi\"}"),
+      @json.parse("{\"role\":\"assistant\",\"content\":\"working\",\"reasoning_items\":[{\"type\":\"reasoning\",\"id\":\"rs_prev\",\"summary\":[],\"encrypted_content\":\"enc_prev\"}],\"tool_calls\":[{\"id\":\"call_prev\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"prev.txt\\\"}\"}}]}"),
+      @json.parse("{\"role\":\"tool\",\"tool_call_id\":\"call_prev\",\"content\":\"prev output\"}"),
+    ]
+    let tools = [
+      @json.parse("{\"name\":\"read_file\",\"description\":\"read\",\"input_schema\":{\"type\":\"object\"}}"),
+    ]
+    let text_deltas : Array[String] = []
+    let reasoning_deltas : Array[String] = []
+    let on_delta : async (String, String) -> Unit = async fn(channel, delta) {
+      if channel == "text" {
+        text_deltas.push(delta)
+      } else if channel == "reasoning" {
+        reasoning_deltas.push(delta)
+      }
+      @async.sleep(0)
+    }
+    let outcome = @model.stream_agent(
+      config,
+      "m1",
+      messages,
+      tools,
+      "SYSTEM_RULES",
+      on_delta,
+      fn() { false },
+    )
+    match outcome {
+      Ok(result) => {
+        @test.assert_eq(result.text, "你好，世界")
+        @test.assert_eq(result.reasoning, "先读取")
+        @test.assert_eq(result.reasoning_items.length(), 1)
+        @test.assert_eq(
+          result.reasoning_items[0].stringify().contains(
+            "\"encrypted_content\":\"enc_1\"",
+          ),
+          true,
+        )
+        @test.assert_eq(result.input_tokens, 21)
+        @test.assert_eq(result.output_tokens, 8)
+        @test.assert_eq(result.cache_read_tokens, 4)
+        @test.assert_eq(result.cache_write_tokens, 0)
+        @test.assert_eq(result.tool_calls.length(), 2)
+        @test.assert_eq(result.tool_calls[0].id, "call_1")
+        @test.assert_eq(result.tool_calls[0].name, "read_file")
+        @test.assert_eq(result.tool_calls[0].arguments, "{\"path\":\"a.txt\"}")
+        @test.assert_eq(result.tool_calls[1].id, "call_2")
+        @test.assert_eq(result.tool_calls[1].name, "shell")
+        @test.assert_eq(
+          result.tool_calls[1].arguments,
+          "{\"command\":\"echo hi\"}",
+        )
+      }
+      _ => @test.fail("expected responses tool call result")
+    }
+    @test.assert_eq(text_deltas, ["你好", "，世界"])
+    @test.assert_eq(reasoning_deltas, ["先读取"])
+    @test.assert_eq(captured.length(), 1)
+    @test.assert_eq(captured_paths.length(), 1)
+    @test.assert_eq(captured_paths[0], "/v1/responses")
+    let request = captured[0]
+    @test.assert_eq(model_test_string(request, "model"), "m1")
+    @test.assert_eq(model_test_string(request, "instructions"), "SYSTEM_RULES")
+    @test.assert_eq(model_test_bool(request, "stream"), true)
+    @test.assert_eq(model_test_bool(request, "store"), false)
+    @test.assert_eq(model_test_number(request, "max_output_tokens"), 1024.0)
+    let include_items = model_test_array(request, "include")
+    @test.assert_eq(include_items.length(), 1)
+    @test.assert_eq(
+      include_items[0].stringify() == "\"reasoning.encrypted_content\"",
+      true,
+    )
+    let input_items = model_test_array(request, "input")
+    @test.assert_eq(input_items.length(), 5)
+    @test.assert_eq(model_test_string(input_items[0], "role"), "user")
+    @test.assert_eq(model_test_string(input_items[0], "content"), "hi")
+    @test.assert_eq(model_test_string(input_items[1], "type"), "reasoning")
+    @test.assert_eq(model_test_string(input_items[1], "id"), "rs_prev")
+    @test.assert_eq(
+      model_test_string(input_items[1], "encrypted_content"),
+      "enc_prev",
+    )
+    @test.assert_eq(model_test_string(input_items[2], "role"), "assistant")
+    @test.assert_eq(model_test_string(input_items[2], "content"), "working")
+    @test.assert_eq(model_test_string(input_items[3], "type"), "function_call")
+    @test.assert_eq(model_test_string(input_items[3], "call_id"), "call_prev")
+    @test.assert_eq(
+      model_test_string(input_items[3], "arguments"),
+      "{\"path\":\"prev.txt\"}",
+    )
+    @test.assert_eq(
+      model_test_string(input_items[4], "type"),
+      "function_call_output",
+    )
+    @test.assert_eq(model_test_string(input_items[4], "call_id"), "call_prev")
+    @test.assert_eq(model_test_string(input_items[4], "output"), "prev output")
+    let response_tools = model_test_array(request, "tools")
+    @test.assert_eq(response_tools.length(), 1)
+    @test.assert_eq(model_test_string(response_tools[0], "type"), "function")
+    @test.assert_eq(model_test_string(response_tools[0], "name"), "read_file")
+    @test.assert_eq(model_test_string(response_tools[0], "description"), "read")
+    @test.assert_eq(
+      response_tools[0].stringify().contains("\"parameters\""),
+      true,
+    )
   })
 }
 
@@ -236,6 +501,28 @@ fn model_test_array(value : Json, key : String) -> Array[Json] {
   }
 }
 
+fn model_test_bool(value : Json, key : String) -> Bool {
+  match value {
+    Object(map) =>
+      match map.get(key) {
+        Some(True) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+fn model_test_number(value : Json, key : String) -> Double {
+  match value {
+    Object(map) =>
+      match map.get(key) {
+        Some(Number(number, ..)) => number
+        _ => -1.0
+      }
+    _ => -1.0
+  }
+}
+
 async test "provider request serializers preserve roles and tool result IDs" {
   @async.with_task_group(group => {
     let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
@@ -258,7 +545,7 @@ async test "provider request serializers preserve roles and tool result IDs" {
     })
     let messages = [
       @json.parse("{\"role\":\"user\",\"content\":\"USER_CONTEXT\"}"),
-      @json.parse("{\"role\":\"assistant\",\"content\":\"ASSISTANT_CONTEXT\",\"tool_calls\":[{\"id\":\"call_ctx\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}]}"),
+      @json.parse("{\"role\":\"assistant\",\"content\":\"ASSISTANT_CONTEXT\",\"reasoning_items\":[{\"type\":\"reasoning\",\"id\":\"rs_prev\",\"summary\":[],\"encrypted_content\":\"enc_prev\"}],\"tool_calls\":[{\"id\":\"call_ctx\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}]}"),
       @json.parse("{\"role\":\"tool\",\"tool_call_id\":\"call_ctx\",\"content\":\"TOOL_CONTEXT\"}"),
     ]
     let on_delta : async (String, String) -> Unit = async fn(_channel, _delta) {
@@ -276,6 +563,14 @@ async test "provider request serializers preserve roles and tool result IDs" {
       id: "p_anthropic_roles",
       kind: "anthropic",
       base_url: "http://127.0.0.1:" + port.to_string(),
+      api_key: "sk-test",
+      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      headers: Map([]),
+    }
+    let responses_config : @model.ProviderConfig = {
+      id: "p_responses_roles",
+      kind: "openai-responses",
+      base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
       models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
       headers: Map([]),
@@ -307,7 +602,20 @@ async test "provider request serializers preserve roles and tool result IDs" {
       Ok(_) => ()
       _ => @test.fail("expected Anthropic request to succeed")
     }
-    @test.assert_eq(captured.length(), 2)
+    let responses_outcome = @model.stream_agent(
+      responses_config,
+      "m1",
+      messages,
+      [],
+      "SYSTEM_RULES",
+      on_delta,
+      never_cancelled,
+    )
+    match responses_outcome {
+      Ok(_) => ()
+      _ => @test.fail("expected Responses request to succeed")
+    }
+    @test.assert_eq(captured.length(), 3)
     let openai_messages = model_test_array(captured[0], "messages")
     @test.assert_eq(model_test_string(openai_messages[0], "role"), "system")
     @test.assert_eq(model_test_string(openai_messages[0], "content"), "SYSTEM_RULES")
@@ -322,6 +630,11 @@ async test "provider request serializers preserve roles and tool result IDs" {
     )
     @test.assert_eq(model_test_string(openai_messages[3], "content"), "TOOL_CONTEXT")
     @test.assert_eq(openai_messages[0].stringify().contains("USER_CONTEXT"), false)
+    @test.assert_eq(
+      captured[0].stringify().contains("reasoning_items"),
+      false,
+    )
+    @test.assert_eq(captured[0].stringify().contains("enc_prev"), false)
 
     @test.assert_eq(model_test_string(captured[1], "system"), "SYSTEM_RULES")
     let anthropic_messages = model_test_array(captured[1], "messages")
@@ -344,6 +657,38 @@ async test "provider request serializers preserve roles and tool result IDs" {
       true,
     )
     @test.assert_eq(captured[1].stringify().contains("ASSISTANT_CONTEXT"), true)
+    @test.assert_eq(captured[1].stringify().contains("enc_prev"), false)
+
+    @test.assert_eq(model_test_string(captured[2], "instructions"), "SYSTEM_RULES")
+    @test.assert_eq(model_test_string(captured[2], "messages"), "")
+    let responses_input = model_test_array(captured[2], "input")
+    @test.assert_eq(responses_input.length(), 5)
+    @test.assert_eq(model_test_string(responses_input[0], "role"), "user")
+    @test.assert_eq(model_test_string(responses_input[0], "content"), "USER_CONTEXT")
+    @test.assert_eq(model_test_string(responses_input[1], "type"), "reasoning")
+    @test.assert_eq(model_test_string(responses_input[1], "id"), "rs_prev")
+    @test.assert_eq(
+      model_test_string(responses_input[1], "encrypted_content"),
+      "enc_prev",
+    )
+    @test.assert_eq(model_test_string(responses_input[2], "role"), "assistant")
+    @test.assert_eq(
+      model_test_string(responses_input[2], "content"),
+      "ASSISTANT_CONTEXT",
+    )
+    @test.assert_eq(model_test_string(responses_input[3], "type"), "function_call")
+    @test.assert_eq(model_test_string(responses_input[3], "call_id"), "call_ctx")
+    @test.assert_eq(model_test_string(responses_input[3], "name"), "read_file")
+    @test.assert_eq(
+      model_test_string(responses_input[3], "arguments"),
+      "{\"path\":\"a.txt\"}",
+    )
+    @test.assert_eq(
+      model_test_string(responses_input[4], "type"),
+      "function_call_output",
+    )
+    @test.assert_eq(model_test_string(responses_input[4], "call_id"), "call_ctx")
+    @test.assert_eq(model_test_string(responses_input[4], "output"), "TOOL_CONTEXT")
   })
 }
 

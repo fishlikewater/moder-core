@@ -72,7 +72,7 @@
     "provider": {
       "type": "object", "required": ["id", "kind", "baseUrl", "models"],
       "properties": {
-        "id": { "$ref": "#/$defs/text" }, "kind": { "enum": ["anthropic", "openai-compatible"] },
+        "id": { "$ref": "#/$defs/text" }, "kind": { "enum": ["anthropic", "openai-compatible", "openai-responses"] },
         "baseUrl": { "$ref": "#/$defs/text" }, "apiKey": { "type": "string" }, "headers": { "$ref": "#/$defs/stringMap" },
         "models": { "type": "array", "items": { "type": "object", "required": ["id"], "properties": {
           "id": { "$ref": "#/$defs/text" }, "contextWindow": { "type": "integer" }, "maxOutput": { "type": "integer" }
@@ -183,7 +183,8 @@
           "text": { "type": "string" }, "attachments": { "$ref": "#/$defs/attachments" }
         } },
         "systemContext": { "type": "object", "properties": {
-          "instructions": { "type": "string" }, "skillsCatalog": { "$ref": "#/$defs/strings" }, "memory": { "type": "string" }
+          "systemPrompt": { "type": "string" }, "instructions": { "type": "string" },
+          "skillsCatalog": { "$ref": "#/$defs/strings" }, "memory": { "type": "string" }
         } }
       }
     },

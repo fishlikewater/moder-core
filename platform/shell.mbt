@@ -12,7 +12,7 @@ fn env_value(name : String) -> String {
 
 fn powershell_spec(program : String) -> ShellSpec {
   {
-    program: program,
+    program: to_os_path(program),
     args_prefix: ["-NoLogo", "-NoProfile", "-Command"],
   }
 }
@@ -20,7 +20,7 @@ fn powershell_spec(program : String) -> ShellSpec {
 async fn find_git_bash() -> String? {
   let bash_override = env_value("MODER_BASH")
   if !bash_override.is_empty() {
-    let exists = try @fs.exists(bash_override) catch { _ => false }
+    let exists = try @fs.exists(to_os_path(bash_override)) catch { _ => false }
     if exists {
       return Some(bash_override)
     }
@@ -58,7 +58,7 @@ async fn find_git_bash() -> String? {
   let mut found : String? = None
   let mut index = 0
   while found is None && index < candidates.length() {
-    let exists = try @fs.exists(candidates[index]) catch { _ => false }
+    let exists = try @fs.exists(to_os_path(candidates[index])) catch { _ => false }
     if exists {
       found = Some(candidates[index])
     }
@@ -74,11 +74,11 @@ pub async fn resolve_shell() -> ShellSpec {
     if lower.contains("powershell") || lower.contains("pwsh") {
       return powershell_spec(configured)
     }
-    return { program: configured, args_prefix: ["-lc"] }
+    return { program: to_os_path(configured), args_prefix: ["-lc"] }
   }
   if is_windows() {
     match find_git_bash() {
-      Some(program) => { program: program, args_prefix: ["-lc"] }
+      Some(program) => { program: to_os_path(program), args_prefix: ["-lc"] }
       None => powershell_spec("powershell.exe")
     }
   } else {

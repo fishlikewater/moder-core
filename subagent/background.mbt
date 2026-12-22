@@ -178,13 +178,13 @@ pub async fn start_bash_job(
   generation : UInt64,
   parent_turn_id : String,
 ) -> (BackgroundJob?, String?) {
-  let _ = try @fs.mkdir(artifacts_dir, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(artifacts_dir), recursive=true, allow_existing=true) catch {
     _ => ()
   }
   let stem = background_safe_stem(job_id)
   let artifact_path = @platform.path_join(artifacts_dir, stem + ".log")
   let marker_path = @platform.path_join(artifacts_dir, stem + ".exit")
-  let _ = try @fs.remove(marker_path, allow_missing=true) catch { _ => () }
+  let _ = try @fs.remove(@platform.to_os_path(marker_path), allow_missing=true) catch { _ => () }
   let spec = @platform.resolve_shell()
   let args : Array[String] = []
   for arg in spec.args_prefix {
@@ -203,9 +203,9 @@ pub async fn start_bash_job(
         spec.program,
         args,
         stdin=@process.ProcessInput::Empty,
-        stdout=@process.ProcessOutput::ToFile(artifact_path),
-        stderr=@process.ProcessOutput::AppendFile(artifact_path),
-        cwd=workspace_root,
+        stdout=@process.ProcessOutput::ToFile(@platform.to_os_path(artifact_path)),
+        stderr=@process.ProcessOutput::AppendFile(@platform.to_os_path(artifact_path)),
+        cwd=@platform.to_os_path(workspace_root),
         no_console_window=true,
       ),
     )
@@ -270,7 +270,7 @@ fn parse_exit_code(text : String) -> Int? {
 }
 
 pub async fn job_exit_code(job : BackgroundJob) -> Int? {
-  let text_opt : String? = try Some(@fs.read_text(job.marker_path)) catch {
+  let text_opt : String? = try Some(@fs.read_text(@platform.to_os_path(job.marker_path))) catch {
     _ => None
   }
   match text_opt {

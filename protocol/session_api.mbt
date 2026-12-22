@@ -247,12 +247,14 @@ fn Server::handle_provider_set(
       Some(String(value)) => value
       _ => ""
     }
-    if kind != "anthropic" && kind != "openai-compatible" {
+    if kind != "anthropic" &&
+      kind != "openai-compatible" &&
+      kind != "openai-responses" {
       return invalid_params_response(
         id,
         "providers",
-        "expected anthropic|openai-compatible",
-        "invalid_params: provider kind must be anthropic|openai-compatible",
+        "expected anthropic|openai-compatible|openai-responses",
+        "invalid_params: provider kind must be anthropic|openai-compatible|openai-responses",
       )
     }
     let base_url = match obj.get("baseUrl") {

@@ -17,13 +17,44 @@ pub fn compact_prompt(Array[@session.SessionEvent], Int32) -> (String, Int32)
 
 pub fn estimate_tokens(String) -> Int32
 
+pub fn host_context_block(String) -> PromptBlock
+
 pub fn latest_summary(Array[@session.SessionEvent]) -> (String, Int32)?
 
 pub fn latest_turn_events(Array[@session.SessionEvent]) -> Array[@session.SessionEvent]
 
+pub fn skills_catalog_block(String) -> PromptBlock
+
+pub fn workspace_instructions_block(String) -> PromptBlock
+
 // Errors
 
 // Types and methods
+pub(all) struct PromptBlock {
+  id : String
+  layer : PromptLayer
+  heading : String
+  content : String
+}
+pub fn PromptBlock::new(String, PromptLayer, String, String) -> Self
+pub fn PromptBlock::render(Self) -> String
+
+pub(all) enum PromptLayer {
+  Core
+  Override
+  Invariant
+  Host
+  Workspace
+  Skills
+}
+
+pub(all) struct PromptPlan {
+  blocks : Array[PromptBlock]
+}
+pub fn PromptPlan::block_ids(Self) -> Array[String]
+pub fn PromptPlan::new() -> Self
+pub fn PromptPlan::push(Self, PromptBlock) -> Unit
+pub fn PromptPlan::render(Self) -> String
 
 // Type aliases
 

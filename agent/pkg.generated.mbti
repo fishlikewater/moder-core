@@ -2,17 +2,22 @@
 package "moder/core/agent"
 
 import {
+  "moder/core/context",
   "moder/core/model",
   "moder/core/protocol",
   "moonbitlang/core/json",
 }
 
 // Values
+pub fn default_prompt_plan() -> @context.PromptPlan
+
 pub async fn execute_tool_call(@protocol.Server, @protocol.TurnJob, @model.ModelToolCall, Array[@json.Json], () -> Bool) -> Unit
 
 pub fn filter_tool_specs_by_policy(Array[@json.Json], Array[String], Array[String]) -> Array[@json.Json]
 
 pub async fn handle_subagent_task(@protocol.Server, @protocol.TurnJob, String, @json.Json, UInt64, () -> Bool) -> Unit
+
+pub fn prompt_plan_for_turn(Bool, String, String) -> @context.PromptPlan
 
 pub async fn run_turn(@protocol.Server, @protocol.TurnJob) -> Unit
 

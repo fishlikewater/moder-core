@@ -66,20 +66,21 @@ fn create_server(
   frame_sink : FrameSink?,
 ) -> Server {
   let initial_root = env_workspace_root()
+  let normalized_session_root = @platform.normalize_path(session_root)
   {
     initialized: false,
     shutdown_requested: false,
     version: version,
     platform: platform,
     arch: arch,
-    session_root: session_root,
+    session_root: normalized_session_root,
     session_tool_policy: session_tool_policy,
     agent_profile: None,
     session_root_lock_enabled: false,
     session_root_explicit: false,
     session_root_lock: None,
     started_ms: @env.now(),
-    store: @session.SessionStore::new(session_root),
+    store: @session.SessionStore::new(normalized_session_root),
     providers: Map([]),
     active_turns: Map([]),
     pending_jobs: [],
@@ -291,7 +292,9 @@ fn Server::handle_initialize(
     None => None
   }
   if requested_profile is Some(_) && self.session_root_lock_enabled &&
-    (!self.session_root_explicit || !@platform.is_absolute_path(self.session_root)) {
+    (!self.session_root_explicit ||
+    !@platform.is_absolute_path(self.session_root) ||
+    @platform.is_windows_namespaced_path(self.session_root)) {
     return invalid_params_response(
       id,
       "MODER_SESSION_ROOT",
@@ -310,6 +313,29 @@ fn Server::handle_initialize(
     }
     return success_response(id, self.initialize_result())
   }
+  let mut requested_workspace_root : String? = None
+  match params.get("workspace") {
+    Some(Object(workspace_map)) =>
+      match workspace_map.get("root") {
+        Some(String(root)) => {
+          let trimmed = root.trim().to_owned()
+          if !trimmed.is_empty() {
+            let normalized = @platform.normalize_path(trimmed)
+            if @platform.is_windows_namespaced_path(normalized) {
+              return invalid_params_response(
+                id,
+                "workspace.root",
+                "unsupported Windows namespace path",
+                "invalid_params: workspace.root contains an unsupported Windows namespace path",
+              )
+            }
+            requested_workspace_root = Some(normalized)
+          }
+        }
+        _ => ()
+      }
+    _ => ()
+  }
   self.agent_profile = requested_profile
   self.initialized = true
   match params.get("capabilities") {
@@ -325,20 +351,12 @@ fn Server::handle_initialize(
     }
     _ => ()
   }
-  match params.get("workspace") {
-    Some(Object(workspace_map)) =>
-      match workspace_map.get("root") {
-        Some(String(root)) => {
-          let trimmed = root.trim().to_owned()
-          if !trimmed.is_empty() {
-            let normalized = @platform.normalize_path(trimmed)
-            self.workspace_root = normalized
-            self.workspace_config.root = normalized
-          }
-        }
-        _ => ()
-      }
-    _ => ()
+  match requested_workspace_root {
+    Some(normalized) => {
+      self.workspace_root = normalized
+      self.workspace_config.root = normalized
+    }
+    None => ()
   }
   success_response(id, self.initialize_result())
 }

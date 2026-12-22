@@ -65,6 +65,7 @@ fn assistant_message_from_completed(message : Json) -> Json? {
         _ => []
       }
       let text_builder = StringBuilder()
+      let reasoning_items : Array[Json] = []
       let tool_calls : Array[Json] = []
       for part in parts {
         match part {
@@ -82,6 +83,14 @@ fn assistant_message_from_completed(message : Json) -> Json? {
                   text_builder.write_string(text)
                 }
                 None => ()
+              }
+            } else if part_type == "reasoning" {
+              match part_map.get("reasoningItems") {
+                Some(Array(items)) =>
+                  for item in items {
+                    reasoning_items.push(item)
+                  }
+                _ => ()
               }
             } else if part_type == "tool_call" {
               let call_id = match string_field(part_map, "callId") {
@@ -120,6 +129,9 @@ fn assistant_message_from_completed(message : Json) -> Json? {
       ]
       if tool_calls.length() > 0 {
         entries.push(("tool_calls", Json::array(tool_calls)))
+      }
+      if reasoning_items.length() > 0 {
+        entries.push(("reasoning_items", Json::array(reasoning_items)))
       }
       Some(obj(entries))
     }
@@ -310,45 +322,25 @@ pub fn build_system_prompt(
   system_text : String,
   _events : Array[@session.SessionEvent],
 ) -> String {
-  let builder = StringBuilder()
-  if !base.is_empty() {
-    builder.write_string(base)
-  }
-  if !system_text.is_empty() {
-    if !builder.is_empty() {
-      builder.write_string("\n\n")
-    }
-    builder.write_string(system_text)
-  }
-  builder.to_string()
+  let plan = PromptPlan::new()
+  plan.push(PromptBlock::new("base", PromptLayer::Core, "", base))
+  plan.push(host_context_block(system_text))
+  plan.render()
 }
 
 pub fn build_system_prompt_with_workspace(
   base : String,
   system_text : String,
-  events : Array[@session.SessionEvent],
+  _events : Array[@session.SessionEvent],
   workspace_instructions : String,
   skills_catalog : String,
 ) -> String {
-  let builder = StringBuilder()
-  builder.write_string(build_system_prompt(base, system_text, events))
-  let trimmed = workspace_instructions.trim().to_owned()
-  if !trimmed.is_empty() {
-    if !builder.is_empty() {
-      builder.write_string("\n\n")
-    }
-    builder.write_string("Workspace instructions:\n")
-    builder.write_string(trimmed)
-  }
-  let skills_trimmed = skills_catalog.trim().to_owned()
-  if !skills_trimmed.is_empty() {
-    if !builder.is_empty() {
-      builder.write_string("\n\n")
-    }
-    builder.write_string("Skills catalog:\n")
-    builder.write_string(skills_trimmed)
-  }
-  builder.to_string()
+  let plan = PromptPlan::new()
+  plan.push(PromptBlock::new("base", PromptLayer::Core, "", base))
+  plan.push(host_context_block(system_text))
+  plan.push(workspace_instructions_block(workspace_instructions))
+  plan.push(skills_catalog_block(skills_catalog))
+  plan.render()
 }
 
 fn flatten_event_for_summary(event : @session.SessionEvent) -> String? {

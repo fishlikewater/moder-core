@@ -6,7 +6,7 @@
       "name": "config_providers_set",
       "direction": "bridge->core",
       "method": "config/providers/set",
-      "notes": "覆盖式设置 Provider；apiKey 为占位符，仅存内存不落盘/不写日志",
+      "notes": "覆盖式设置 Provider；kind 支持 anthropic|openai-compatible|openai-responses；apiKey 为占位符，仅存内存不落盘/不写日志",
       "frame": {
         "jsonrpc": "2.0",
         "id": 1,
@@ -42,6 +42,20 @@
                 }
               ],
               "headers": {}
+            },
+            {
+              "id": "p3",
+              "kind": "openai-responses",
+              "baseUrl": "https://api.openai.com/v1",
+              "apiKey": "<redacted-api-key>",
+              "models": [
+                {
+                  "id": "m3",
+                  "contextWindow": 128000,
+                  "maxOutput": 4096
+                }
+              ],
+              "headers": {}
             }
           ]
         }
@@ -53,7 +67,8 @@
           "applied": true,
           "providers": [
             "p1",
-            "p2"
+            "p2",
+            "p3"
           ]
         }
       }

@@ -2,6 +2,31 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.1] - 2026-12-22
+
+新增原生 OpenAI Responses API 适配、分层 PromptPlan 与 Windows verbatim 路径兼容，并重构 GitHub Pages 文档站点。
+
+### Added
+
+- 新增 `openai-responses` Provider：支持 `/responses` 流式协议、扁平函数工具 schema、`instructions`/`input` 映射、文本/推理/拒答/函数调用增量解析与 usage 统计。
+- 支持 Responses 推理项回传：解析 `response.output_item.done` 与 `encrypted_content`，在 `store=false` 的工具循环中携带加密推理内容。
+- 新增 `context.PromptPlan` 分层提示词模型：默认精准英文核心块（身份、规划、工具、工程、沟通）+ 强制安全与信任不变式 + Host/Workspace/Skills 上下文块，支持空块跳过与重复 ID 忽略。
+- `turn/start.systemContext.systemPrompt` 支持外部系统提示词替换核心层；回合级注入优先于自定义 `agentProfile.systemPrompt`，安全不变式与补充上下文保持注入。
+- 新增 `scripts/live-responses-test.mjs` 真实 Responses API 兼容性测试脚本，以及 PromptPlan、Responses 工具循环与 Windows 路径测试。
+
+### Changed
+
+- MBP v1 Schema 与 golden fixtures 同步支持 `openai-responses` Provider kind 与 `systemContext.systemPrompt`。
+- 默认系统提示词升级为精准英文并模块化；工具循环的所有请求复用同一份编译后的 `instructions`。
+- Responses API 请求仅通过 `instructions` 发送系统提示词，`input` 不重复注入 system/developer 消息。
+- GitHub Pages 文档站点重构为响应式布局并内嵌本地字体资源；README、CI 与发布说明同步更新。
+
+### Fixed
+
+- 修复传入 `\\?\C:\...`、`\\?\UNC\...` 等 Windows verbatim 路径时回合立即失败的问题：路径统一归一化，超长路径与保留设备名自动使用扩展路径访问，设备/卷命名空间返回明确参数错误。
+- 工具执行异常转换为结构化工具失败结果，避免未捕获异常中止回合；`serve --stdio` 的失败日志补充 `session` 与 `turn` 标识。
+- 兼容 Windows 路径大小写与非标准盘符边界，并统一文件系统、Hooks、MCP、附件、会话锁与检查点路径的 OS 路径转换。
+
 ## [v0.1.0] - 2026-12-22
 
 首个公开版本，提供可独立构建、发布与集成的 Moder Agent 内核。
@@ -23,3 +48,4 @@
 - GitHub Pages 静态文档站点与项目 README、发布流程说明。
 
 [v0.1.0]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0
+[v0.1.1]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1

@@ -242,7 +242,7 @@ pub async fn HookRunner::load(
       trusted: false,
     }
   }
-  let exists = try @fs.exists(path) catch { _ => false }
+  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
   if !exists {
     return {
       root: normalized_root,
@@ -250,7 +250,7 @@ pub async fn HookRunner::load(
       trusted: true,
     }
   }
-  let text = try @fs.read_text(path) catch {
+  let text = try @fs.read_text(@platform.to_os_path(path)) catch {
     _ =>
       return {
         root: normalized_root,
@@ -343,7 +343,7 @@ async fn execute_hook_command(
   is_cancelled : () -> Bool,
 ) -> HookExec {
   let program : String = if command.kind == "process" {
-    command.command
+    @platform.to_os_path(command.command)
   } else {
     let spec = @platform.resolve_shell()
     spec.program
@@ -371,7 +371,7 @@ async fn execute_hook_command(
     stdin=@process.ProcessInput::FeedFromParent,
     stdout=@process.ProcessOutput::Collect,
     stderr=@process.ProcessOutput::Collect,
-    cwd=root,
+    cwd=@platform.to_os_path(root),
     no_console_window=true,
   ) catch {
     _ =>

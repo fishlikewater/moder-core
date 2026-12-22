@@ -33,8 +33,14 @@ pub fn is_valid_permission_mode(mode : String) -> Bool {
 }
 
 pub fn resolve_workspace_file(root : String, path : String) -> String? {
+  if @platform.is_windows_namespaced_path(root) {
+    return None
+  }
   let trimmed = path.trim().to_owned()
   if trimmed.is_empty() {
+    return None
+  }
+  if @platform.is_windows_namespaced_path(trimmed) {
     return None
   }
   let candidate = @platform.resolve_workspace_path(root, trimmed)
@@ -53,7 +59,7 @@ pub async fn load_instructions(
   for file in files {
     match resolve_workspace_file(root, file) {
       Some(abs) => {
-        let content = try @fs.read_text(abs) catch { _ => "" }
+        let content = try @fs.read_text(@platform.to_os_path(abs)) catch { _ => "" }
         if !content.trim().is_empty() {
           if !builder.is_empty() {
             builder.write_string("\n\n")

@@ -81,7 +81,7 @@ pub async fn truncate_tool_output(
     line_index = line_index + 1
   }
   let artifacts_dir = @platform.path_join(session_dir, "artifacts")
-  let _ = try @fs.mkdir(artifacts_dir, recursive=true, allow_existing=true) catch {
+  let _ = try @fs.mkdir(@platform.to_os_path(artifacts_dir), recursive=true, allow_existing=true) catch {
     _ => ()
   }
   let artifact_path = @platform.path_join(
@@ -89,7 +89,7 @@ pub async fn truncate_tool_output(
     safe_artifact_stem(call_id) + ".txt",
   )
   let written = try {
-    @fs.write_text(artifact_path, output)
+    @fs.write_text(@platform.to_os_path(artifact_path), output)
     true
   } catch {
     _ => false
@@ -132,6 +132,10 @@ async fn attach_truncation(
 }
 
 fn resolve_input_path(ctx : ToolContext, raw : String) -> String? {
+  if @platform.is_windows_namespaced_path(raw) ||
+    @platform.is_windows_namespaced_path(ctx.workspace_root) {
+    return None
+  }
   let abs = @platform.resolve_workspace_path(ctx.workspace_root, raw)
   if !@platform.is_within_workspace(ctx.workspace_root, abs) {
     None
@@ -153,7 +157,7 @@ async fn read_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResul
     Some(value) => value
     None => return ToolResult::failure("path_outside_workspace", raw)
   }
-  let content = try @fs.read_text(abs) catch {
+  let content = try @fs.read_text(@platform.to_os_path(abs)) catch {
     _ => return ToolResult::failure("file_not_found", "unable to read " + raw)
   }
   let offset = match json_int_field(obj, "offset") {
@@ -200,8 +204,8 @@ async fn write_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResu
   snapshot_file(ctx, abs)
   let ok = try {
     let parent = @platform.parent_dir(abs)
-    @fs.mkdir(parent, recursive=true, allow_existing=true)
-    @fs.write_text(abs, content)
+    @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true)
+    @fs.write_text(@platform.to_os_path(abs), content)
     true
   } catch {
     _ => false
@@ -237,7 +241,7 @@ async fn edit_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResul
     Some(value) => value
     None => return ToolResult::failure("path_outside_workspace", raw)
   }
-  let content = try @fs.read_text(abs) catch {
+  let content = try @fs.read_text(@platform.to_os_path(abs)) catch {
     _ => return ToolResult::failure("file_not_found", "unable to read " + raw)
   }
   let first_index = match content.find(old_text.to_string_view()) {
@@ -263,8 +267,8 @@ async fn edit_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResul
   snapshot_file(ctx, abs)
   let ok = try {
     let parent = @platform.parent_dir(abs)
-    @fs.mkdir(parent, recursive=true, allow_existing=true)
-    @fs.write_text(abs, updated)
+    @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true)
+    @fs.write_text(@platform.to_os_path(abs), updated)
     true
   } catch {
     _ => false
@@ -283,10 +287,10 @@ async fn list_dir_recursive(
   max_depth : Int,
   out : Array[String],
 ) -> Unit {
-  let entries = try @fs.readdir(dir, sort=true) catch { _ => [] }
+  let entries = try @fs.readdir(@platform.to_os_path(dir), sort=true) catch { _ => [] }
   for entry in entries {
     let child = @platform.path_join(dir, entry)
-    let kind = try @fs.kind(child) catch { _ => @fs.FileKind::Unknown }
+    let kind = try @fs.kind(@platform.to_os_path(child)) catch { _ => @fs.FileKind::Unknown }
     let rel = if rel_base.is_empty() {
       entry
     } else {
@@ -325,12 +329,12 @@ async fn list_dir_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResult
   if recursive {
     list_dir_recursive(abs, "", 0, max_depth, out)
   } else {
-    let entries = try @fs.readdir(abs, sort=true) catch {
+    let entries = try @fs.readdir(@platform.to_os_path(abs), sort=true) catch {
       _ => return ToolResult::failure("read_failed", "unable to list " + raw)
     }
     for entry in entries {
       let child = @platform.path_join(abs, entry)
-      let kind = try @fs.kind(child) catch { _ => @fs.FileKind::Unknown }
+      let kind = try @fs.kind(@platform.to_os_path(child)) catch { _ => @fs.FileKind::Unknown }
       match kind {
         @fs.FileKind::Directory => out.push(entry + "/")
         _ => out.push(entry)
@@ -407,13 +411,13 @@ async fn walk_files(
   if depth > 16 || out.length() >= 1000 {
     return
   }
-  let entries = try @fs.readdir(dir, sort=true) catch { _ => [] }
+  let entries = try @fs.readdir(@platform.to_os_path(dir), sort=true) catch { _ => [] }
   for entry in entries {
     if entry == ".git" || entry == "node_modules" {
       continue
     }
     let child = @platform.path_join(dir, entry)
-    let kind = try @fs.kind(child) catch { _ => @fs.FileKind::Unknown }
+    let kind = try @fs.kind(@platform.to_os_path(child)) catch { _ => @fs.FileKind::Unknown }
     let rel = if rel_base.is_empty() {
       entry
     } else {
@@ -502,7 +506,7 @@ async fn grep_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResult {
   let needle = if ignore_case { pattern.to_lower() } else { pattern }
   let files : Array[String] = []
   let is_dir = try {
-    @fs.kind(abs) == @fs.FileKind::Directory
+    @fs.kind(@platform.to_os_path(abs)) == @fs.FileKind::Directory
   } catch {
     _ => false
   }
@@ -529,9 +533,9 @@ async fn grep_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResult {
     } else {
       workspace_rel
     }
-    let size = try @fs.file_size(file_path) catch { _ => 0L }
+    let size = try @fs.file_size(@platform.to_os_path(file_path)) catch { _ => 0L }
     if size <= 1024L * 1024L {
-      let content = try @fs.read_text(file_path) catch { _ => "" }
+      let content = try @fs.read_text(@platform.to_os_path(file_path)) catch { _ => "" }
       let lines = content.split("\n").to_array()
       let mut line_no = 1
       for line_view in lines {
@@ -641,7 +645,7 @@ async fn run_shell_cancellable(
         @process.run(
           program,
           args,
-          cwd=cwd,
+          cwd=@platform.to_os_path(cwd),
           stdin=@process.ProcessInput::Empty,
           stdout=@process.ProcessOutput::Collect,
           stderr=@process.ProcessOutput::Collect,
@@ -679,13 +683,17 @@ async fn shell_impl(
     args.push(arg)
   }
   args.push(command)
-  let (result, cancelled, timed_out) = run_shell_cancellable(
-    spec.program,
-    args,
-    ctx.workspace_root,
-    timeout_ms,
-    is_cancelled,
-  )
+  let (result, cancelled, timed_out) = try {
+    run_shell_cancellable(
+      spec.program,
+      args,
+      ctx.workspace_root,
+      timeout_ms,
+      is_cancelled,
+    )
+  } catch {
+    _ => return ToolResult::failure("shell_failed", "failed to start shell")
+  }
   if cancelled {
     return ToolResult::failure("cancelled", "shell command cancelled")
   }

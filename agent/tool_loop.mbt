@@ -798,7 +798,15 @@ pub async fn execute_tool_call(
         session_dir: server.session_directory(job.session_id),
         skills_dirs: server.workspace_skills_dirs(),
       }
-      let result = @tools.execute_builtin(ctx, tool_name, input, is_cancelled)
+      let result = try {
+        @tools.execute_builtin(ctx, tool_name, input, is_cancelled)
+      } catch {
+        _ =>
+          @tools.ToolResult::failure(
+            "tool_failed",
+            "tool execution failed",
+          )
+      }
       finish_tool_after_hooks(
         server,
         job,

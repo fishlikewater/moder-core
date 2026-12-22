@@ -295,3 +295,293 @@ async test "Skill builtin renders catalog body and rejects unknown skill" {
   let _ = try @fs.remove(workspace, recursive=true, allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(session_dir, recursive=true, allow_missing=true) catch { _ => () }
 }
+
+fn tool_test_obj(entries : Array[(String, Json)]) -> Json {
+  let map : Map[String, Json] = Map([])
+  for entry in entries {
+    map.set(entry.0, entry.1)
+  }
+  Json::object(map)
+}
+
+fn tool_test_verbatim_path(path : String) -> String {
+  let norm = @platform.normalize_path(path)
+  if @platform.is_windows() {
+    "\\\\?\\" + norm.replace_all(old="/", new="\\")
+  } else {
+    norm
+  }
+}
+
+async test "file tools accept verbatim workspace roots and reject namespaces" {
+  let workspace = @fs.tmpdir(prefix="moder-tools-verbatim-ws-")
+  let session_dir = @fs.tmpdir(prefix="moder-tools-verbatim-sess-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  let session_norm = @platform.normalize_path(session_dir)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [workspace, session_dir] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let verbatim_root = tool_test_verbatim_path(workspace_norm)
+  let verbatim_session = tool_test_verbatim_path(session_norm)
+  let ctx : @tools.ToolContext = {
+    session_id: "sess_verbatim_tools",
+    turn_id: "turn_verbatim",
+    call_id: "call_verbatim_1",
+    workspace_root: verbatim_root,
+    session_dir: verbatim_session,
+    skills_dirs: [],
+  }
+  let never_cancelled = fn() { false }
+  let written = @tools.execute_builtin(
+    ctx,
+    "write_file",
+    @json.parse("{\"path\":\"nested/hello.txt\",\"content\":\"verbatim hello\\n\"}"),
+    never_cancelled,
+  )
+  assert_true(written.ok)
+  let hello_path = @platform.path_join(workspace_norm, "nested/hello.txt")
+  assert_true(@fs.exists(@platform.to_os_path(hello_path)))
+  assert_true(
+    @fs.read_text(@platform.to_os_path(hello_path)).contains("verbatim hello"),
+  )
+
+  let absolute_read = @tools.execute_builtin(
+    ctx,
+    "read_file",
+    tool_test_obj([("path", Json::string(tool_test_verbatim_path(hello_path)))]),
+    never_cancelled,
+  )
+  assert_true(absolute_read.ok)
+  assert_true(absolute_read.output.contains("verbatim hello"))
+
+  let absolute_write = @tools.execute_builtin(
+    ctx,
+    "write_file",
+    tool_test_obj([
+      ("path", Json::string(tool_test_verbatim_path(@platform.path_join(workspace_norm, "abs.txt")))),
+      ("content", Json::string("absolute verbatim")),
+    ]),
+    never_cancelled,
+  )
+  assert_true(absolute_write.ok)
+  assert_true(@fs.exists(@platform.to_os_path(@platform.path_join(workspace_norm, "abs.txt"))))
+
+  let edited = @tools.execute_builtin(
+    ctx,
+    "edit_file",
+    @json.parse("{\"path\":\"nested/hello.txt\",\"oldText\":\"verbatim\",\"newText\":\"fixed\"}"),
+    never_cancelled,
+  )
+  assert_true(edited.ok)
+  assert_true(
+    @fs.read_text(@platform.to_os_path(hello_path)).contains("fixed hello"),
+  )
+
+  let listed = @tools.execute_builtin(
+    ctx,
+    "list_dir",
+    @json.parse("{\"path\":\".\",\"recursive\":true}"),
+    never_cancelled,
+  )
+  assert_true(listed.ok)
+  assert_true(listed.output.contains("nested/hello.txt"))
+  assert_true(listed.output.contains("abs.txt"))
+
+  let globbed = @tools.execute_builtin(
+    ctx,
+    "glob",
+    @json.parse("{\"pattern\":\"**/*.txt\"}"),
+    never_cancelled,
+  )
+  assert_true(globbed.ok)
+  assert_true(globbed.output.contains("nested/hello.txt"))
+
+  let grepped = @tools.execute_builtin(
+    ctx,
+    "grep",
+    @json.parse("{\"pattern\":\"fixed hello\"}"),
+    never_cancelled,
+  )
+  assert_true(grepped.ok)
+  assert_true(grepped.output.contains("nested/hello.txt:1:fixed hello"))
+
+  let shell_result = @tools.execute_builtin(
+    ctx,
+    "shell",
+    @json.parse("{\"command\":\"echo verbatim-shell\"}"),
+    never_cancelled,
+  )
+  assert_true(shell_result.ok)
+  assert_true(shell_result.output.contains("verbatim-shell"))
+
+  let checkpoint_file = @platform.path_join(workspace_norm, "checkpoint.txt")
+  @fs.write_text(@platform.to_os_path(checkpoint_file), "before\n")
+  let checkpoint_ctx : @tools.ToolContext = {
+    session_id: "sess_verbatim_tools",
+    turn_id: "turn_verbatim_backup",
+    call_id: "call_verbatim_2",
+    workspace_root: verbatim_root,
+    session_dir: verbatim_session,
+    skills_dirs: [],
+  }
+  let checkpoint_edit = @tools.execute_builtin(
+    checkpoint_ctx,
+    "edit_file",
+    @json.parse("{\"path\":\"checkpoint.txt\",\"oldText\":\"before\",\"newText\":\"after\"}"),
+    never_cancelled,
+  )
+  assert_true(checkpoint_edit.ok)
+  assert_true(
+    @fs.read_text(@platform.to_os_path(checkpoint_file)).contains("after"),
+  )
+  let backup_path = @platform.path_join(
+    @tools.checkpoint_root(verbatim_session, "turn_verbatim_backup"),
+    "checkpoint.txt",
+  )
+  assert_true(@fs.exists(@platform.to_os_path(backup_path)))
+  let (restored, failed) = @tools.restore_checkpoints(
+    verbatim_session,
+    "turn_verbatim_backup",
+    verbatim_root,
+  )
+  assert_eq(failed.length(), 0)
+  assert_true(restored.contains("checkpoint.txt"))
+  assert_true(
+    @fs.read_text(@platform.to_os_path(checkpoint_file)).contains("before"),
+  )
+
+  for raw in [
+    "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\Windows\\win.ini",
+    "\\\\?\\Volume{abc}\\file.txt",
+    "\\\\.\\COM1",
+  ] {
+    let rejected = @tools.execute_builtin(
+      ctx,
+      "read_file",
+      tool_test_obj([("path", Json::string(raw))]),
+      never_cancelled,
+    )
+    assert_false(rejected.ok)
+    assert_eq(rejected.error_code, Some("path_outside_workspace"))
+  }
+}
+
+async test "file tools handle long paths and reserved Windows names" {
+  let workspace = @fs.tmpdir(prefix="moder-tools-long-ws-")
+  let session_dir = @fs.tmpdir(prefix="moder-tools-long-sess-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [workspace, session_dir] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let ctx : @tools.ToolContext = {
+    session_id: "sess_long_tools",
+    turn_id: "turn_long",
+    call_id: "call_long_1",
+    workspace_root: workspace_norm,
+    session_dir: session_dir,
+    skills_dirs: [],
+  }
+  let never_cancelled = fn() { false }
+  let segments : Array[String] = []
+  let mut index = 0
+  while index < 9 {
+    segments.push(
+      "segment-" + index.to_string() + "-abcdefghijklmnopqrstuvwxyz0123456789",
+    )
+    index = index + 1
+  }
+  let long_rel = segments.join("/").to_string() + "/deep.txt"
+  let long_abs = @platform.path_join(workspace_norm, long_rel)
+  assert_true(long_abs.length() > 260)
+  if @platform.is_windows() {
+    assert_true(@platform.to_os_path(long_abs).has_prefix("\\\\?\\"))
+  }
+  let written = @tools.execute_builtin(
+    ctx,
+    "write_file",
+    tool_test_obj([
+      ("path", Json::string(long_rel)),
+      ("content", Json::string("long-content")),
+    ]),
+    never_cancelled,
+  )
+  assert_true(written.ok)
+  assert_eq(
+    @fs.read_text(@platform.to_os_path(long_abs)).contains("long-content"),
+    true,
+  )
+  let read_back = @tools.execute_builtin(
+    ctx,
+    "read_file",
+    tool_test_obj([("path", Json::string(long_rel))]),
+    never_cancelled,
+  )
+  assert_true(read_back.ok)
+  assert_true(read_back.output.contains("long-content"))
+  let edited = @tools.execute_builtin(
+    ctx,
+    "edit_file",
+    tool_test_obj([
+      ("path", Json::string(long_rel)),
+      ("oldText", Json::string("long-content")),
+      ("newText", Json::string("deep-content")),
+    ]),
+    never_cancelled,
+  )
+  assert_true(edited.ok)
+  assert_true(
+    @fs.read_text(@platform.to_os_path(long_abs)).contains("deep-content"),
+  )
+  let globbed = @tools.execute_builtin(
+    ctx,
+    "glob",
+    @json.parse("{\"pattern\":\"**/*.txt\"}"),
+    never_cancelled,
+  )
+  assert_true(globbed.ok)
+  assert_true(globbed.output.contains("deep.txt"))
+  let grepped = @tools.execute_builtin(
+    ctx,
+    "grep",
+    @json.parse("{\"pattern\":\"deep-content\"}"),
+    never_cancelled,
+  )
+  assert_true(grepped.ok)
+  assert_true(grepped.output.contains("deep.txt:1:deep-content"))
+
+  let reserved = @tools.execute_builtin(
+    ctx,
+    "write_file",
+    @json.parse("{\"path\":\"reserved/NUL.txt\",\"content\":\"reserved-ok\"}"),
+    never_cancelled,
+  )
+  assert_true(reserved.ok)
+  let reserved_read = @tools.execute_builtin(
+    ctx,
+    "read_file",
+    @json.parse("{\"path\":\"reserved/NUL.txt\"}"),
+    never_cancelled,
+  )
+  assert_true(reserved_read.ok)
+  assert_true(reserved_read.output.contains("reserved-ok"))
+}
