@@ -1,0 +1,792 @@
+fn trim_url(base_url : String) -> String {
+  let trimmed = base_url.trim().to_owned()
+  let stripped = trimmed.trim_end(chars="/").to_owned()
+  if stripped.is_empty() {
+    trimmed
+  } else {
+    stripped
+  }
+}
+
+fn openai_url(base_url : String) -> String {
+  let base = trim_url(base_url)
+  if base.has_suffix("/chat/completions") {
+    base
+  } else {
+    base + "/chat/completions"
+  }
+}
+
+fn anthropic_url(base_url : String) -> String {
+  let base = trim_url(base_url)
+  if base.has_suffix("/messages") {
+    base
+  } else if base.has_suffix("/v1") {
+    base + "/messages"
+  } else {
+    base + "/v1/messages"
+  }
+}
+
+fn json_obj_entries(entries : Array[(String, Json)]) -> Json {
+  let map : Map[String, Json] = Map([])
+  for entry in entries {
+    map.set(entry.0, entry.1)
+  }
+  Json::object(map)
+}
+
+fn openai_tool_schema(tool : Json) -> Json {
+  match tool {
+    Object(map) => {
+      let name = match string_field(map, "name") {
+        Some(value) => value
+        None => ""
+      }
+      let description = match string_field(map, "description") {
+        Some(value) => value
+        None => ""
+      }
+      let schema = match map.get("input_schema") {
+        Some(value) => value
+        None => json_obj_entries([("type", Json::string("object"))])
+      }
+      json_obj_entries([
+        ("type", Json::string("function")),
+        (
+          "function",
+          json_obj_entries([
+            ("name", Json::string(name)),
+            ("description", Json::string(description)),
+            ("parameters", schema),
+          ]),
+        ),
+      ])
+    }
+    _ => Json::null()
+  }
+}
+
+fn openai_body_from_messages(
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+  system_text : String,
+) -> Json {
+  let all_messages : Array[Json] = []
+  if !system_text.is_empty() {
+    all_messages.push(
+      json_obj_entries([
+        ("role", Json::string("system")),
+        ("content", Json::string(system_text)),
+      ]),
+    )
+  }
+  for message in messages {
+    all_messages.push(message)
+  }
+  let entries : Array[(String, Json)] = [
+    ("model", Json::string(model_id)),
+    ("stream", Json::boolean(true)),
+    ("messages", Json::array(all_messages)),
+    (
+      "stream_options",
+      json_obj_entries([("include_usage", Json::boolean(true))]),
+    ),
+  ]
+  if tools.length() > 0 {
+    let converted : Array[Json] = []
+    for tool in tools {
+      converted.push(openai_tool_schema(tool))
+    }
+    entries.push(("tools", Json::array(converted)))
+  }
+  json_obj_entries(entries)
+}
+
+fn anthropic_tool_schema(tool : Json) -> Json {
+  match tool {
+    Object(map) => {
+      let name = match string_field(map, "name") {
+        Some(value) => value
+        None => ""
+      }
+      let description = match string_field(map, "description") {
+        Some(value) => value
+        None => ""
+      }
+      let schema = match map.get("input_schema") {
+        Some(value) => value
+        None => json_obj_entries([("type", Json::string("object"))])
+      }
+      json_obj_entries([
+        ("name", Json::string(name)),
+        ("description", Json::string(description)),
+        ("input_schema", schema),
+      ])
+    }
+    _ => Json::null()
+  }
+}
+
+fn parse_tool_arguments(arguments : String) -> Json {
+  let trimmed = arguments.trim().to_owned()
+  if trimmed.is_empty() {
+    return json_obj_entries([])
+  }
+  try @json.parse(trimmed) catch { _ => json_obj_entries([]) }
+}
+
+fn anthropic_body_from_messages(
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+  system_text : String,
+  max_tokens : Int,
+) -> Json {
+  let roles : Array[String] = []
+  let block_lists : Array[Array[Json]] = []
+  for message in messages {
+    match message {
+      Object(map) => {
+        let role = match string_field(map, "role") {
+          Some(value) => value
+          None => "user"
+        }
+        let content = match string_field(map, "content") {
+          Some(value) => value
+          None => ""
+        }
+        if role == "tool" {
+          let call_id = match string_field(map, "tool_call_id") {
+            Some(value) => value
+            None => ""
+          }
+          let block = json_obj_entries([
+            ("type", Json::string("tool_result")),
+            ("tool_use_id", Json::string(call_id)),
+            ("content", Json::string(content)),
+          ])
+          if roles.length() > 0 && roles[roles.length() - 1] == "user" {
+            block_lists[block_lists.length() - 1].push(block)
+          } else {
+            roles.push("user")
+            block_lists.push([block])
+          }
+        } else if role == "assistant" {
+          let blocks : Array[Json] = []
+          if !content.is_empty() {
+            blocks.push(
+              json_obj_entries([
+                ("type", Json::string("text")),
+                ("text", Json::string(content)),
+              ]),
+            )
+          }
+          match map.get("tool_calls") {
+            Some(Array(calls)) => {
+              for call in calls {
+                match call {
+                  Object(call_map) => {
+                    let call_id = match string_field(call_map, "id") {
+                      Some(value) => value
+                      None => ""
+                    }
+                    match call_map.get("function") {
+                      Some(Object(func)) => {
+                        let name = match string_field(func, "name") {
+                          Some(value) => value
+                          None => ""
+                        }
+                        let arguments = match string_field(func, "arguments") {
+                          Some(value) => value
+                          None => ""
+                        }
+                        blocks.push(
+                          json_obj_entries([
+                            ("type", Json::string("tool_use")),
+                            ("id", Json::string(call_id)),
+                            ("name", Json::string(name)),
+                            ("input", parse_tool_arguments(arguments)),
+                          ]),
+                        )
+                      }
+                      _ => ()
+                    }
+                  }
+                  _ => ()
+                }
+              }
+            }
+            _ => ()
+          }
+          if roles.length() > 0 && roles[roles.length() - 1] == "assistant" {
+            for block in blocks {
+              block_lists[block_lists.length() - 1].push(block)
+            }
+          } else {
+            roles.push("assistant")
+            block_lists.push(blocks)
+          }
+        } else {
+          let block = json_obj_entries([
+            ("type", Json::string("text")),
+            ("text", Json::string(content)),
+          ])
+          if roles.length() > 0 && roles[roles.length() - 1] == "user" {
+            block_lists[block_lists.length() - 1].push(block)
+          } else {
+            roles.push("user")
+            block_lists.push([block])
+          }
+        }
+      }
+      _ => ()
+    }
+  }
+  let converted_messages : Array[Json] = []
+  let mut index = 0
+  while index < roles.length() {
+    converted_messages.push(
+      json_obj_entries([
+        ("role", Json::string(roles[index])),
+        ("content", Json::array(block_lists[index])),
+      ]),
+    )
+    index = index + 1
+  }
+  let entries : Array[(String, Json)] = [
+    ("model", Json::string(model_id)),
+    ("stream", Json::boolean(true)),
+    ("max_tokens", json_int(if max_tokens > 0 { max_tokens } else { 1024 })),
+    ("messages", Json::array(converted_messages)),
+  ]
+  if !system_text.is_empty() {
+    entries.push(("system", Json::string(system_text)))
+  }
+  if tools.length() > 0 {
+    let converted_tools : Array[Json] = []
+    for tool in tools {
+      converted_tools.push(anthropic_tool_schema(tool))
+    }
+    entries.push(("tools", Json::array(converted_tools)))
+  }
+  json_obj_entries(entries)
+}
+
+fn build_headers(config : ProviderConfig) -> Map[@http.CaseInsensitiveString, String] {
+  let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+  headers.set(@http.CaseInsensitiveString("Content-Type"), "application/json")
+  headers.set(@http.CaseInsensitiveString("Accept"), "text/event-stream")
+  if config.kind == "anthropic" {
+    if !config.api_key.is_empty() {
+      headers.set(@http.CaseInsensitiveString("x-api-key"), config.api_key)
+    }
+    headers.set(
+      @http.CaseInsensitiveString("anthropic-version"),
+      "2023-06-01",
+    )
+  } else if !config.api_key.is_empty() {
+    headers.set(
+      @http.CaseInsensitiveString("Authorization"),
+      "Bearer " + config.api_key,
+    )
+  }
+  for key, value in config.headers {
+    headers.set(@http.CaseInsensitiveString(key), value)
+  }
+  headers
+}
+
+fn apply_usage(
+  input_tokens : Int,
+  output_tokens : Int,
+  cache_read : Int,
+  cache_write : Int,
+  delta : SseDelta,
+) -> (Int, Int, Int, Int) {
+  match delta {
+    UsageDelta(input, output, read_cache, write_cache) => {
+      let next_input = match input {
+        Some(value) => value
+        None => input_tokens
+      }
+      let next_output = match output {
+        Some(value) => value
+        None => output_tokens
+      }
+      let next_read = match read_cache {
+        Some(value) => value
+        None => cache_read
+      }
+      let next_write = match write_cache {
+        Some(value) => value
+        None => cache_write
+      }
+      (next_input, next_output, next_read, next_write)
+    }
+    _ => (input_tokens, output_tokens, cache_read, cache_write)
+  }
+}
+
+fn failed_outcome(
+  message : String,
+  status : Int,
+  retryable : Bool,
+) -> ModelOutcome {
+  Failed({ message: message, status: status, retryable: retryable })
+}
+
+pub fn parse_retry_after_ms(value : String) -> Int {
+  let trimmed = value.trim()
+  if trimmed.is_empty() {
+    return 0
+  }
+  let mut seconds = 0
+  let mut index = 0
+  while index < trimmed.length() {
+    match trimmed.get_char(index) {
+      Some(ch) => {
+        let code = ch.to_int()
+        if code < 48 || code > 57 {
+          return 0
+        }
+        seconds = seconds * 10 + (code - 48)
+        if seconds > 86400 {
+          seconds = 86400
+        }
+      }
+      None => return 0
+    }
+    index = index + 1
+  }
+  seconds * 1000
+}
+
+pub fn retry_delay_ms(attempt : Int, retry_after_ms : Int) -> Int {
+  let mut backoff = 100
+  let mut index = 1
+  while index < attempt {
+    backoff = backoff * 2
+    index = index + 1
+  }
+  if retry_after_ms > backoff {
+    retry_after_ms
+  } else {
+    backoff
+  }
+}
+
+fn sse_payload(line : String) -> String? {
+  let trimmed = line.trim().to_owned()
+  match trimmed.split_once("data:") {
+    Some((prefix, rest)) =>
+      if prefix.is_empty() {
+        Some(rest.trim().to_owned())
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+priv struct PendingToolCall {
+  index : Int
+  mut id : String
+  mut name : String
+  mut arguments : String
+}
+
+fn accumulate_tool_delta(
+  pending : Array[PendingToolCall],
+  index : Int,
+  id : String?,
+  name : String?,
+  arguments : String,
+) -> Unit {
+  let mut found = false
+  let mut position = 0
+  while !found && position < pending.length() {
+    if pending[position].index == index {
+      found = true
+      match id {
+        Some(value) =>
+          if pending[position].id.is_empty() {
+            pending[position].id = value
+          }
+        None => ()
+      }
+      match name {
+        Some(value) =>
+          if pending[position].name.is_empty() {
+            pending[position].name = value
+          }
+        None => ()
+      }
+      pending[position].arguments = pending[position].arguments + arguments
+    }
+    position = position + 1
+  }
+  if !found {
+    let initial_id = match id {
+      Some(value) => value
+      None => "call_" + index.to_string()
+    }
+    let initial_name = match name {
+      Some(value) => value
+      None => ""
+    }
+    pending.push({
+      index: index,
+      id: initial_id,
+      name: initial_name,
+      arguments: arguments,
+    })
+  }
+}
+
+fn ordered_tool_calls(pending : Array[PendingToolCall]) -> Array[ModelToolCall] {
+  let result : Array[ModelToolCall] = []
+  if pending.length() == 0 {
+    return result
+  }
+  let mut max_index = 0
+  for item in pending {
+    if item.index > max_index {
+      max_index = item.index
+    }
+  }
+  let mut target = 0
+  while target <= max_index {
+    for item in pending {
+      if item.index == target {
+        let call_id = if item.id.is_empty() {
+          "call_" + target.to_string()
+        } else {
+          item.id
+        }
+        result.push({
+          id: call_id,
+          name: item.name,
+          arguments: item.arguments,
+        })
+      }
+    }
+    target = target + 1
+  }
+  result
+}
+
+async fn run_sse_stream(
+  url : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+  body : String,
+  parse : (String) -> SseDelta,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> (ModelOutcome, Int) {
+  let conn = try @http.post_stream(url, headers=headers) catch {
+    _ =>
+      return if @async.is_being_cancelled() || is_cancelled() {
+        (Cancelled, 0)
+      } else {
+        (failed_outcome("provider connection failed", 0, true), 0)
+      }
+  }
+  defer conn.close()
+  let wrote = try {
+    conn.write(@utf8.encode(body))
+    true
+  } catch {
+    _ => false
+  }
+  if !wrote {
+    return if @async.is_being_cancelled() || is_cancelled() {
+      (Cancelled, 0)
+    } else {
+      (failed_outcome("provider request write failed", 0, true), 0)
+    }
+  }
+  let resp = try conn.end_request() catch {
+    _ =>
+      return if @async.is_being_cancelled() || is_cancelled() {
+        (Cancelled, 0)
+      } else {
+        (failed_outcome("provider request failed", 0, true), 0)
+      }
+  }
+  let status = resp.code.to_int()
+  if status < 200 || status >= 300 {
+    let retry_after_ms = match resp.headers.get(@http.CaseInsensitiveString("Retry-After")) {
+      Some(value) => parse_retry_after_ms(value)
+      None => 0
+    }
+    return (
+      failed_outcome(
+        "provider returned HTTP " + status.to_string(),
+        status,
+        status == 429 || status >= 500,
+      ),
+      retry_after_ms,
+    )
+  }
+  let text_buf = StringBuilder()
+  let reasoning_buf = StringBuilder()
+  let pending_tool_calls : Array[PendingToolCall] = []
+  let mut input_tokens = 0
+  let mut output_tokens = 0
+  let mut cache_read = 0
+  let mut cache_write = 0
+  while true {
+    if @async.is_being_cancelled() || is_cancelled() {
+      return (Cancelled, 0)
+    }
+    let line_opt = try conn.text.read_line() catch {
+      _ =>
+        return if @async.is_being_cancelled() || is_cancelled() {
+          (Cancelled, 0)
+        } else {
+          (failed_outcome("provider stream read failed", status, true), 0)
+        }
+    }
+    match line_opt {
+      None => break
+      Some(line) => {
+        match sse_payload(line) {
+          None => ()
+          Some(payload) => {
+            let delta = parse(payload)
+            match delta {
+              TextDelta(text) => {
+                text_buf.write_string(text)
+                on_delta("text", text)
+              }
+              ReasoningDelta(reasoning) => {
+                reasoning_buf.write_string(reasoning)
+                on_delta("reasoning", reasoning)
+              }
+              ToolCallDelta(index, id, name, arguments) => {
+                accumulate_tool_delta(
+                  pending_tool_calls,
+                  index,
+                  id,
+                  name,
+                  arguments,
+                )
+              }
+              ToolCallsDelta(items) => {
+                for item in items {
+                  accumulate_tool_delta(
+                    pending_tool_calls,
+                    item.index,
+                    item.id,
+                    item.name,
+                    item.arguments,
+                  )
+                }
+              }
+              UsageDelta(_, _, _, _) => {
+                let (next_input, next_output, next_read, next_write) = apply_usage(
+                  input_tokens,
+                  output_tokens,
+                  cache_read,
+                  cache_write,
+                  delta,
+                )
+                input_tokens = next_input
+                output_tokens = next_output
+                cache_read = next_read
+                cache_write = next_write
+              }
+              Done => break
+              ErrorDelta(_) =>
+                return (failed_outcome("provider stream error", status, false), 0)
+              Noop => ()
+            }
+          }
+        }
+      }
+    }
+  }
+  if @async.is_being_cancelled() || is_cancelled() {
+    return (Cancelled, 0)
+  }
+  (
+    Ok({
+      text: text_buf.to_string(),
+      reasoning: reasoning_buf.to_string(),
+      input_tokens: input_tokens,
+      output_tokens: output_tokens,
+      cache_read_tokens: cache_read,
+      cache_write_tokens: cache_write,
+      status: status,
+      tool_calls: ordered_tool_calls(pending_tool_calls),
+    }),
+    0,
+  )
+}
+
+async fn sleep_cancelable(ms : Int, is_cancelled : () -> Bool) -> Unit {
+  let mut remaining = ms
+  while remaining > 0 {
+    if @async.is_being_cancelled() || is_cancelled() {
+      return
+    }
+    let chunk = if remaining > 50 {
+      50
+    } else {
+      remaining
+    }
+    @async.sleep(chunk)
+    remaining = remaining - chunk
+  }
+}
+
+async fn run_sse_with_retries(
+  url : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+  body : String,
+  parse : (String) -> SseDelta,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  let max_retries = 3
+  let mut attempt = 0
+  while true {
+    if @async.is_being_cancelled() || is_cancelled() {
+      return Cancelled
+    }
+    let mut emitted = false
+    let tracked_on_delta : async (String, String) -> Unit = async fn(
+      channel : String,
+      delta : String,
+    ) {
+      emitted = true
+      on_delta(channel, delta)
+    }
+    let (outcome, retry_after_ms) = run_sse_stream(
+      url,
+      headers,
+      body,
+      parse,
+      tracked_on_delta,
+      is_cancelled,
+    )
+    match outcome {
+      Failed(failure) =>
+        if failure.retryable && !emitted && attempt < max_retries {
+          attempt = attempt + 1
+          let delay = retry_delay_ms(attempt, retry_after_ms)
+          if delay > 0 {
+            sleep_cancelable(delay, is_cancelled)
+          }
+          if @async.is_being_cancelled() || is_cancelled() {
+            return Cancelled
+          }
+        } else {
+          return Failed(failure)
+        }
+      other => return other
+    }
+  }
+  Cancelled
+}
+
+async fn stream_sse(
+  url : String,
+  headers : Map[@http.CaseInsensitiveString, String],
+  body : String,
+  parse : (String) -> SseDelta,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  if is_cancelled() {
+    return Cancelled
+  }
+  let mut result : ModelOutcome? = None
+  let _ = @async.handle_cancellation(async fn() {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, async fn() {
+        while !is_cancelled() {
+          @async.sleep(20)
+        }
+        group.return_immediately()
+      })
+      result = Some(
+        run_sse_with_retries(url, headers, body, parse, on_delta, is_cancelled),
+      )
+    })
+  })
+  match result {
+    Some(outcome) => outcome
+    None => Cancelled
+  }
+}
+
+pub async fn stream_agent(
+  config : ProviderConfig,
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  let headers = build_headers(config)
+  let max_tokens = match config.find_model(model_id) {
+    Some(model) => model.max_output
+    None => 1024
+  }
+  if config.kind == "anthropic" {
+    stream_sse(
+      anthropic_url(config.base_url),
+      headers,
+      anthropic_body_from_messages(
+        model_id,
+        messages,
+        tools,
+        system_text,
+        max_tokens,
+      ).stringify(),
+      anthropic_parse_data,
+      on_delta,
+      is_cancelled,
+    )
+  } else if config.kind == "openai-compatible" {
+    stream_sse(
+      openai_url(config.base_url),
+      headers,
+      openai_body_from_messages(model_id, messages, tools, system_text).stringify(),
+      openai_parse_data,
+      on_delta,
+      is_cancelled,
+    )
+  } else {
+    failed_outcome("unsupported provider kind: " + config.kind, 0, false)
+  }
+}
+
+pub async fn stream_chat(
+  config : ProviderConfig,
+  model_id : String,
+  prompt : String,
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  let messages = [
+    json_obj_entries([
+      ("role", Json::string("user")),
+      ("content", Json::string(prompt)),
+    ]),
+  ]
+  stream_agent(
+    config,
+    model_id,
+    messages,
+    [],
+    system_text,
+    on_delta,
+    is_cancelled,
+  )
+}

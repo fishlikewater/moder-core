@@ -1,0 +1,62 @@
+# MBP v1 Golden Fixtures
+
+本目录保存 `mbp/1`（Bridge ⇄ Core）契约的 golden fixtures，作为 Core 协议层单测与 Bridge 契约测试的共享样本。MBP 契约正文与逐条评审记录由宿主项目文档维护，本目录保存随 Core 版本冻结的样本副本；机器可读基线见 [mbp-v1.schema.json](../../schema/mbp-v1.schema.json)。
+
+这些文件是与语言无关的普通 JSON 数据。任意支持 JSON Schema Draft 2020-12 的 validator 都可以直接校验帧和响应；仓库使用 Ajv 作为 Node 参考实现，Ajv 不属于 Bridge/Core 的运行时依赖。`errors.json` 的 `parse_error` 用 `rawFrame` 表示故意截断的非法 JSON，消费方应先断言原始文本解析失败，再校验其错误响应。
+
+## 文件清单
+
+| 文件 | 覆盖范围 |
+| --- | --- |
+| `envelopes.json` | 帧信封形状：正向请求/响应、反向请求/响应、通知、错误响应 |
+| `initialize.json` | 默认与自定义 `agentProfile` 握手、能力确认、无效 Profile 原子失败、`-32000`/`-32008`/`-32012` 错误 |
+| `server.json` | `server/ping`、`server/info`、`server/shutdown` |
+| `config.json` | `config/providers/set`、`config/mcp/set`、`mcp/status`、`workspace/configure` |
+| `session.json` | `session/create`（默认与自定义根策略）、`session/load`、`session/list`、`session/get`、`session/events`、`session/fork`、`session/compact`、`session/delete`、`session/setModel`、`session/setMode`、`session/setTitle`、`session/rewindFiles` |
+| `turn.json` | `turn/start`、`turn/interrupt`、`turn/retry`、`turn/edit` |
+| `goal.json` | `goal/set`、`goal/pause`、`goal/resume`、`goal/clear` |
+| `reverse-requests.json` | `host/tool/list`、`host/tool/invoke`（成功与 `ok:false` 失败）、`host/interaction/request`（单次 `allow`、兼容模式 `allow_always` 与 userInput） |
+| `events.json` | 15 个通知/取消：会话/回合/工具事件、`interaction/requested`、`interaction/resolved`、`hook/audited` 与双向 `request/cancel` |
+| `errors.json` | 全部 18 个错误码的错误响应样例 |
+| `workflow.json` | 动态工作流 actor 会话与工作流工具示例：`session/create`（`kind=background`/`subagent` + `parentSessionId` + `toolPolicy`）、actor `turn/start`、`host/tool/invoke` 调用 `bridge__workflow__create_workflow`、`tool/started(source:"bridge")`、actor 取消 |
+
+## 文件与用例格式
+
+每个 JSON 文件为 UTF-8 对象：
+
+```json
+{
+  "fixture": "<文件标识>",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "<用例名>",
+      "direction": "bridge->core | core->bridge",
+      "method": "<可选：便于索引的方法名>",
+      "notes": "<可选：用例说明>",
+      "frame": { "jsonrpc": "2.0", "...": "..." },
+      "response": { "jsonrpc": "2.0", "...": "..." }
+    }
+  ]
+}
+```
+
+约定：
+
+- **请求用例**（`frame` 含 `id`）：必须带 `response`，且 `response.id` 与 `frame.id` 类型与值完全一致（正向请求为整数，反向请求为 `"m-<n>"`）；`response` 要么含 `result`，要么含 `error`（`code` 为整数、`message` 为非空字符串、`data` 为对象）。
+- **通知用例**（`frame` 只有 `method`、无 `id`）：不带 `response`。通知 `params` 含公共字段 `sessionId`、`seq`、`ts` 与事件额外字段；`request/cancel` 的 `params` 为 `{ "id": <被取消请求 id>, "reason?": "..." }`。
+- **解析错误用例**（`errors.json` 的 `parse_error`）：`frame` 用 `rawFrame` 字符串表示半截非法 JSON，`response.id` 为 `null`。
+- **方向**：`bridge->core` 表示 Bridge 发起；`core->bridge` 表示 Core 发起的反向请求或通知。
+- 所有样例中的 `apiKey` 均为占位符（`<redacted-api-key>`），不是真实凭据；路径、ID、时间戳为示例值。
+- 一致性基线：`session` 对象字段与 01 §4.2 一致；`Usage` 为会话累计（`totalTokens = inputTokens + outputTokens`）；`Goal` 统一为 `{status, objective, createdAt, updatedAt}`；持久化 `Event` 统一为 `{seq, ts, sessionId, method, data}`。
+
+## 覆盖校验
+
+`08-mbp-contract-review.md` 的「统一校验」要求：
+
+- 31 个方法（Bridge→Core 28 个含 `initialize` + Core→Host 3 个反向方法）在 fixtures 的 `frame.method` 中全部出现；
+- 15 个通知/取消方法全部出现；
+- 18 个错误码全部出现在某个 `response.error.code` 中；
+- 所有 fixtures 为合法 JSON，信封字段与请求/响应配对自洽；`workflow.json` 含 `toolPolicy` 与 `sessionToolPolicy` 声明。
+
+后续接口变更须同时更新 01 文档、08 评审记录与本目录 fixtures。

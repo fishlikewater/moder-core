@@ -1,0 +1,5 @@
+import {
+  "moder/core/platform",
+}
+
+options("allow-experimental-packages": true)

@@ -1,0 +1,252 @@
+{
+  "fixture": "initialize",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "initialize_ok",
+      "direction": "bridge->core",
+      "method": "initialize",
+      "notes": "握手成功；Core 声明 agentProfile 与 sessionToolPolicy 能力，未传入 Profile 时 agentProfileApplied 为 false",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "mbp/1",
+          "clientInfo": {
+            "name": "moder-bridge",
+            "version": "0.1.0"
+          },
+          "workspace": {
+            "id": "ws_01",
+            "root": "E:/work/project"
+          },
+          "capabilities": {
+            "pluginTools": true,
+            "hostInteractions": true,
+            "product": "moder"
+          },
+          "config": {
+            "language": "zh-CN"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "mbp/1",
+          "serverInfo": {
+            "name": "moder-core",
+            "version": "0.1.0",
+            "platform": "win32",
+            "arch": "x64"
+          },
+          "capabilities": {
+            "streaming": true,
+            "cancellation": true,
+            "tools": true,
+            "mcp": true,
+            "skills": true,
+            "hooks": true,
+            "subagents": true,
+            "attachments": true,
+            "agentProfile": true,
+            "sessionToolPolicy": true
+          },
+          "agentProfileApplied": false,
+          "sessionStorage": {
+            "root": "C:/Users/<user>/.moder/sessions"
+          }
+        }
+      }
+    },
+    {
+      "name": "initialize_custom_agent_profile",
+      "direction": "bridge->core",
+      "method": "initialize",
+      "notes": "自定义 Agent；Core 必须确认应用身份与工具来源上限",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "mbp/1",
+          "clientInfo": {
+            "name": "example-app",
+            "version": "1.0.0"
+          },
+          "workspace": {
+            "id": "ws_reports",
+            "root": "/srv/example/reports"
+          },
+          "agentProfile": {
+            "systemPrompt": "You are a reporting assistant.",
+            "toolSources": ["host"]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "result": {
+          "protocolVersion": "mbp/1",
+          "serverInfo": {
+            "name": "moder-core",
+            "version": "0.1.0",
+            "platform": "win32",
+            "arch": "x64"
+          },
+          "capabilities": {
+            "streaming": true,
+            "cancellation": true,
+            "tools": true,
+            "mcp": true,
+            "skills": true,
+            "hooks": true,
+            "subagents": true,
+            "attachments": true,
+            "agentProfile": true,
+            "sessionToolPolicy": true
+          },
+          "agentProfileApplied": true,
+          "sessionStorage": {
+            "root": "C:/Users/<user>/AppData/Local/ExampleApp/sessions"
+          }
+        }
+      }
+    },
+    {
+      "name": "error_invalid_agent_profile",
+      "direction": "bridge->core",
+      "method": "initialize",
+      "notes": "无效 Profile 返回 -32602 且不初始化，不能降级到默认编程身份",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "mbp/1",
+          "agentProfile": {
+            "systemPrompt": "You are a reporting assistant.",
+            "toolSources": "host"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "error": {
+          "code": -32602,
+          "message": "invalid_params: agentProfile is invalid",
+          "data": {
+            "field": "agentProfile",
+            "reason": "expected a non-empty systemPrompt and toolSources containing only builtin|host|mcp"
+          }
+        }
+      }
+    },
+    {
+      "name": "error_not_initialized",
+      "direction": "bridge->core",
+      "method": "session/list",
+      "notes": "未完成 initialize 前调用其他方法返回 -32000 not_initialized",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "session/list",
+        "params": {
+          "workspaceId": "ws_01"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {
+          "code": -32000,
+          "message": "not_initialized: initialize must be the first frame",
+          "data": {
+            "method": "session/list"
+          }
+        }
+      }
+    },
+    {
+      "name": "error_unsupported_protocol_version",
+      "direction": "bridge->core",
+      "method": "initialize",
+      "notes": "protocolVersion 主版本不匹配返回 -32012 unsupported_protocol_version",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "mbp/2",
+          "clientInfo": {
+            "name": "moder-bridge",
+            "version": "0.1.0"
+          },
+          "workspace": {
+            "id": "ws_01",
+            "root": "E:/work/project"
+          },
+          "capabilities": {
+            "pluginTools": true,
+            "hostInteractions": true,
+            "product": "moder"
+          },
+          "config": {
+            "language": "zh-CN"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {
+          "code": -32012,
+          "message": "unsupported_protocol_version: only mbp/1 is supported",
+          "data": {
+            "requested": "mbp/2",
+            "supported": [
+              "mbp/1"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "error_unsupported_capability_session_tool_policy",
+      "direction": "bridge->core",
+      "method": "session/create",
+      "notes": "Core 未声明 sessionToolPolicy 能力时，Bridge 不得向派生会话传递 toolPolicy；若传递则返回 -32008 unsupported_capability",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/create",
+        "params": {
+          "workspaceId": "ws_01",
+          "kind": "background",
+          "parentSessionId": "sess_01HZY0000000001",
+          "toolPolicy": {
+            "allowlist": [
+              "read_file",
+              "grep"
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "error": {
+          "code": -32008,
+          "message": "unsupported_capability: sessionToolPolicy is not declared",
+          "data": {
+            "capability": "sessionToolPolicy"
+          }
+        }
+      }
+    }
+  ]
+}

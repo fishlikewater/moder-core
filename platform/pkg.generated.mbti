@@ -1,0 +1,39 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/platform"
+
+// Values
+pub fn base_name(String) -> String
+
+pub fn is_absolute_path(String) -> Bool
+
+pub fn is_windows() -> Bool
+
+pub fn is_within_workspace(String, String) -> Bool
+
+pub fn normalize_path(String) -> String
+
+pub fn normalize_slashes(String) -> String
+
+pub fn parent_dir(String) -> String
+
+pub fn path_join(String, String) -> String
+
+pub fn relative_to_workspace(String, String) -> String
+
+pub async fn resolve_shell() -> ShellSpec
+
+pub fn resolve_workspace_path(String, String) -> String
+
+pub async fn terminate_process_tree(Int32) -> Unit
+
+// Errors
+
+// Types and methods
+pub(all) struct ShellSpec {
+  program : String
+  args_prefix : Array[String]
+}
+
+// Type aliases
+
+// Traits

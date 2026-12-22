@@ -1,0 +1,11 @@
+import {
+  "moder/core/protocol",
+  "moder/core/agent",
+  "moder/core/platform",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/types",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/env",
+}
+
+options("allow-experimental-packages": true)

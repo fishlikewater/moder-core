@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/subagent"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn background_event_data(BackgroundJob, String) -> @json.Json
+
+pub async fn job_exit_code(BackgroundJob) -> Int32?
+
+pub async fn start_bash_job(String, String, String, String, String, UInt64, String) -> (BackgroundJob?, String?)
+
+// Errors
+
+// Types and methods
+pub(all) struct BackgroundJob {
+  id : String
+  session_id : String
+  generation : UInt64
+  parent_turn_id : String
+  kind : String
+  summary : String
+  artifact_path : String
+  marker_path : String
+  pid : Int32
+  actor_session_id : String
+  actor_turn_id : String
+  mut status : String
+}
+
+// Type aliases
+
+// Traits

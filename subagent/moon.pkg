@@ -1,0 +1,7 @@
+import {
+  "moder/core/platform",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+}
+
+options("allow-experimental-packages": true)

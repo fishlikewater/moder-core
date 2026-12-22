@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/context"
+
+import {
+  "moder/core/session",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn build_messages(Array[@session.SessionEvent], String) -> Array[@json.Json]
+
+pub fn build_system_prompt(String, String, Array[@session.SessionEvent]) -> String
+
+pub fn build_system_prompt_with_workspace(String, String, Array[@session.SessionEvent], String, String) -> String
+
+pub fn compact_prompt(Array[@session.SessionEvent], Int32) -> (String, Int32)
+
+pub fn estimate_tokens(String) -> Int32
+
+pub fn latest_summary(Array[@session.SessionEvent]) -> (String, Int32)?
+
+pub fn latest_turn_events(Array[@session.SessionEvent]) -> Array[@session.SessionEvent]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

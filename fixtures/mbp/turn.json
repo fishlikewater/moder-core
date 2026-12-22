@@ -1,0 +1,134 @@
+{
+  "fixture": "turn",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "turn_start",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "异步执行：立即返回 turnId；systemContext.memory 为 Bridge 注入的记忆片段（ADR-010）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "帮我把登录页的错误提示修一下",
+            "attachments": [
+              {
+                "kind": "file",
+                "path": "E:/work/project/error.png",
+                "mime": "image/png",
+                "name": "error.png"
+              }
+            ]
+          },
+          "model": {
+            "providerId": "p1",
+            "modelId": "m1"
+          },
+          "mode": "build",
+          "systemContext": {
+            "instructions": "可选的额外系统上下文（如记忆摘要）",
+            "skillsCatalog": [
+              "可选技能条目"
+            ],
+            "memory": "可选记忆片段"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "turnId": "turn_01HZY0000000002",
+          "sessionId": "sess_01HZY0000000001",
+          "accepted": true
+        }
+      }
+    },
+    {
+      "name": "turn_interrupt",
+      "direction": "bridge->core",
+      "method": "turn/interrupt",
+      "notes": "取消该回合 TaskGroup 与派生的工具/MCP/反向请求，随后发出 turn/completed(cancelled)；无活动回合时幂等返回 interrupted:false",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "turn/interrupt",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000002"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "interrupted": true
+        }
+      }
+    },
+    {
+      "name": "turn_retry",
+      "direction": "bridge->core",
+      "method": "turn/retry",
+      "notes": "以该回合的用户输入重新发起新回合（历史截断由 Core 处理）；可选覆盖 model/mode",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "turn/retry",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000001",
+          "model": {
+            "providerId": "p1",
+            "modelId": "m1"
+          },
+          "mode": "build"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "turnId": "turn_01HZY0000000004",
+          "accepted": true
+        }
+      }
+    },
+    {
+      "name": "turn_edit",
+      "direction": "bridge->core",
+      "method": "turn/edit",
+      "notes": "从该回合的用户消息处截断历史并以 newText（可选新附件）重发",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "turn/edit",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000001",
+          "newText": "把登录页的错误提示改成中文并补充重试按钮",
+          "attachments": [
+            {
+              "kind": "file",
+              "path": "E:/work/project/error.png",
+              "mime": "image/png",
+              "name": "error.png"
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "turnId": "turn_01HZY0000000005",
+          "accepted": true
+        }
+      }
+    }
+  ]
+}

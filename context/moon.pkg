@@ -1,0 +1,9 @@
+import {
+  "moder/core/session",
+}
+
+import {
+  "moonbitlang/core/json",
+} for "test"
+
+options("allow-experimental-packages": true)

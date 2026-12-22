@@ -1,0 +1,28 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/permissions"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn evaluate_tool(String, String, @json.Json, String) -> PermissionDecision
+
+pub fn is_high_risk_command(String) -> Bool
+
+pub fn is_valid_permission_mode(String) -> Bool
+
+pub fn tool_category(String) -> String
+
+// Errors
+
+// Types and methods
+pub(all) enum PermissionDecision {
+  Allow
+  Deny(String)
+  Ask(String)
+}
+
+// Type aliases
+
+// Traits

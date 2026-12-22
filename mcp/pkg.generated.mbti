@@ -1,0 +1,122 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/mcp"
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn jsonrpc_error_message(@json.Json) -> String?
+
+pub fn jsonrpc_id_matches(@json.Json, Int32) -> Bool
+
+pub fn mcp_tool_name(String, String) -> String
+
+pub fn parse_json_option(String) -> @json.Json?
+
+pub fn parse_mcp_call_result(@json.Json) -> McpToolCallResult
+
+pub fn parse_mcp_tools(@json.Json, String) -> Array[McpTool]
+
+pub fn parse_sse_messages(String) -> Array[@json.Json]
+
+pub fn select_jsonrpc_response(Array[@json.Json], Int32) -> @json.Json?
+
+// Errors
+
+// Types and methods
+pub(all) struct HttpConnection {
+  url : String
+  headers : Map[String, String]
+  mut session_id : String
+  mut next_id : Int32
+  mut broken : Bool
+  closed : Bool
+  io_lock : @async.Mutex
+}
+
+pub(all) struct McpApplyResult {
+  connected : Array[String]
+  errors : Array[McpConnectError]
+}
+
+pub(all) struct McpConnectError {
+  name : String
+  message : String
+}
+
+pub(all) struct McpEntry {
+  config : McpServerConfig
+  tools : Array[McpTool]
+  stdio : StdioConnection?
+  http : HttpConnection?
+  mut broken : Bool
+}
+
+pub struct McpManager {
+  mut entries : Map[String, McpEntry]
+  mut statuses : Map[String, McpServerStatus]
+}
+pub async fn McpManager::apply(Self, Array[McpServerConfig], String) -> McpApplyResult
+pub async fn McpManager::call_tool(Self, String, @json.Json, Int32, () -> Bool) -> McpToolCallResult
+pub async fn McpManager::close_all(Self) -> Unit
+pub fn McpManager::has_tool(Self, String) -> Bool
+pub fn McpManager::new() -> Self
+pub fn McpManager::status_snapshots(Self) -> Array[McpServerStatus]
+pub fn McpManager::tool_schema(Self, String) -> @json.Json?
+pub fn McpManager::tool_specs(Self) -> Array[@json.Json]
+
+pub(all) struct McpServerConfig {
+  name : String
+  transport : String
+  command : String
+  args : Array[String]
+  env : Map[String, String]
+  cwd : String
+  timeout_ms : Int32
+  url : String
+  headers : Map[String, String]
+  enabled : Bool
+}
+pub fn McpServerConfig::equals(Self, Self) -> Bool
+
+pub(all) struct McpServerStatus {
+  name : String
+  status : String
+  transport : String
+  tool_count : Int32
+  error_message : String?
+  failure_kind : String?
+}
+
+pub(all) struct McpTool {
+  name : String
+  server : String
+  original_name : String
+  description : String
+  input_schema : @json.Json
+  timeout_ms : Int32
+}
+
+pub(all) struct McpToolCallResult {
+  ok : Bool
+  output : String
+  error_code : String?
+  error_message : String?
+}
+pub fn McpToolCallResult::failure(String, String) -> Self
+pub fn McpToolCallResult::success(String) -> Self
+
+pub(all) struct StdioConnection {
+  process : @process.OrphanProcess
+  mut next_id : Int32
+  mut broken : Bool
+  mut closed : Bool
+  io_lock : @async.Mutex
+}
+
+// Type aliases
+
+// Traits

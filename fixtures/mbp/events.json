@@ -1,0 +1,350 @@
+{
+  "fixture": "events",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "session_updated",
+      "direction": "core->bridge",
+      "method": "session/updated",
+      "notes": "会话标题、模型、模式、状态、goal 等元数据变化",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 1,
+          "ts": 1765760000100,
+          "session": {
+            "sessionId": "sess_01HZY0000000001",
+            "workspaceId": "ws_01",
+            "title": "修复登录页",
+            "status": "busy",
+            "mode": "build",
+            "model": {
+              "providerId": "p1",
+              "modelId": "m1"
+            },
+            "parentSessionId": null,
+            "kind": "root",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760000100,
+            "lastSeq": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "turn_started",
+      "direction": "core->bridge",
+      "method": "turn/started",
+      "notes": "回合开始，会话状态 busy",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "turn/started",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 2,
+          "ts": 1765760000200,
+          "turnId": "turn_01HZY0000000002",
+          "startedAt": 1765760000200
+        }
+      }
+    },
+    {
+      "name": "message_delta_text",
+      "direction": "core->bridge",
+      "method": "message/delta",
+      "notes": "流式文本增量；channel 缺省为 text，推理内容用 reasoning",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "message/delta",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 3,
+          "ts": 1765760000300,
+          "turnId": "turn_01HZY0000000002",
+          "partId": "part_01",
+          "channel": "text",
+          "delta": "好的，"
+        }
+      }
+    },
+    {
+      "name": "message_completed",
+      "direction": "core->bridge",
+      "method": "message/completed",
+      "notes": "一条助手消息完成；parts 元素为 text/reasoning/tool_call",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "message/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 4,
+          "ts": 1765760000400,
+          "turnId": "turn_01HZY0000000002",
+          "message": {
+            "messageId": "msg_02",
+            "role": "assistant",
+            "parts": [
+              {
+                "type": "reasoning",
+                "text": "先查看当前工作区的改动状态。"
+              },
+              {
+                "type": "text",
+                "text": "我先检查一下仓库状态。"
+              },
+              {
+                "type": "tool_call",
+                "callId": "call_01",
+                "tool": "shell",
+                "input": {
+                  "command": "git status"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "tool_started",
+      "direction": "core->bridge",
+      "method": "tool/started",
+      "notes": "工具调用开始；source 为 builtin|mcp|plugin|bridge|subagent",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "tool/started",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 5,
+          "ts": 1765760000410,
+          "turnId": "turn_01HZY0000000002",
+          "callId": "call_01",
+          "tool": "shell",
+          "source": "builtin",
+          "input": {
+            "command": "git status"
+          }
+        }
+      }
+    },
+    {
+      "name": "tool_progress",
+      "direction": "core->bridge",
+      "method": "tool/progress",
+      "notes": "可选的过程输出（限流发送）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "tool/progress",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 6,
+          "ts": 1765760000420,
+          "turnId": "turn_01HZY0000000002",
+          "callId": "call_01",
+          "outputDelta": "On branch main\n"
+        }
+      }
+    },
+    {
+      "name": "tool_completed",
+      "direction": "core->bridge",
+      "method": "tool/completed",
+      "notes": "工具调用结束；output 超限时截断并给出 artifactPath",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "tool/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 7,
+          "ts": 1765760000430,
+          "turnId": "turn_01HZY0000000002",
+          "callId": "call_01",
+          "ok": true,
+          "output": "On branch main\nnothing to commit, working tree clean",
+          "durationMs": 120
+        }
+      }
+    },
+    {
+      "name": "usage_updated",
+      "direction": "core->bridge",
+      "method": "usage/updated",
+      "notes": "usage 为会话累计，turnUsage 为该回合累计；totalTokens = inputTokens + outputTokens",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "usage/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 8,
+          "ts": 1765760000700,
+          "turnId": "turn_01HZY0000000002",
+          "usage": {
+            "inputTokens": 1200,
+            "outputTokens": 340,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "totalTokens": 1540
+          },
+          "turnUsage": {
+            "inputTokens": 900,
+            "outputTokens": 120,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "totalTokens": 1020
+          }
+        }
+      }
+    },
+    {
+      "name": "goal_updated",
+      "direction": "core->bridge",
+      "method": "goal/updated",
+      "notes": "目标状态变化统一使用 Goal 对象",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "goal/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 9,
+          "ts": 1765760000800,
+          "goal": {
+            "status": "paused",
+            "objective": "完成登录页错误提示修复并验证",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760000800
+          }
+        }
+      }
+    },
+    {
+      "name": "background_updated_bash",
+      "direction": "core->bridge",
+      "method": "background/updated",
+      "notes": "Core 只发 bash|subagent；workflow 为保留值（工作流 run 归 Bridge 投影）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "background/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 10,
+          "ts": 1765760000900,
+          "kind": "bash",
+          "id": "bg_01",
+          "status": "running",
+          "parentTurnId": "turn_01HZY0000000002",
+          "summary": "npm test -- --watch=false"
+        }
+      }
+    },
+    {
+      "name": "turn_completed_end_turn",
+      "direction": "core->bridge",
+      "method": "turn/completed",
+      "notes": "回合结束，会话回到 idle",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "turn/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 11,
+          "ts": 1765760001000,
+          "turnId": "turn_01HZY0000000002",
+          "stopReason": "end_turn",
+          "messageId": "msg_02"
+        }
+      }
+    },
+    {
+      "name": "interaction_requested",
+      "direction": "core->bridge",
+      "method": "interaction/requested",
+      "notes": "等待宿主权限决定；事件也写入会话日志供恢复与审计",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "interaction/requested",
+        "params": {
+          "sessionId": "sess_report_01",
+          "seq": 1,
+          "ts": 1765760001100,
+          "turnId": "turn_report_01",
+          "callId": "call_report_01",
+          "tool": "host__report__run",
+          "input": {
+            "period": "2026-12"
+          },
+          "reason": "生成当前月报需要访问已授权报表数据"
+        }
+      }
+    },
+    {
+      "name": "interaction_resolved",
+      "direction": "core->bridge",
+      "method": "interaction/resolved",
+      "notes": "记录权限请求结算结果；自定义 Profile 的 allow 是本次授权",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "interaction/resolved",
+        "params": {
+          "sessionId": "sess_report_01",
+          "seq": 2,
+          "ts": 1765760001200,
+          "turnId": "turn_report_01",
+          "callId": "call_report_01",
+          "tool": "host__report__run",
+          "decision": "allow"
+        }
+      }
+    },
+    {
+      "name": "hook_audited",
+      "direction": "core->bridge",
+      "method": "hook/audited",
+      "notes": "Hooks 执行的审计摘要；不包含 stdout/stderr 原始输出",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "hook/audited",
+        "params": {
+          "sessionId": "sess_report_01",
+          "seq": 3,
+          "ts": 1765760001300,
+          "turnId": "turn_report_01",
+          "event": "PreToolUse",
+          "index": 0,
+          "status": "allowed",
+          "exitCode": 0,
+          "durationMs": 12
+        }
+      }
+    },
+    {
+      "name": "request_cancel_bridge_to_core",
+      "direction": "bridge->core",
+      "method": "request/cancel",
+      "notes": "Bridge 取消在途的反向请求（id 为 Core 反向请求的字符串 id）；被取消方返回 -32003 cancelled，未知 id 静默忽略",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "request/cancel",
+        "params": {
+          "id": "m-1",
+          "reason": "turn_interrupted"
+        }
+      }
+    },
+    {
+      "name": "request_cancel_core_to_bridge",
+      "direction": "core->bridge",
+      "method": "request/cancel",
+      "notes": "Core 取消在途的正向请求（id 为 Bridge 请求的整数 id）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "request/cancel",
+        "params": {
+          "id": 7,
+          "reason": "turn_interrupted"
+        }
+      }
+    }
+  ]
+}

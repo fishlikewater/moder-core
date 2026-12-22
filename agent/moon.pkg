@@ -1,0 +1,22 @@
+import {
+  "moder/core/protocol",
+  "moder/core/session",
+  "moder/core/model",
+  "moder/core/tools",
+  "moder/core/permissions",
+  "moder/core/context",
+  "moder/core/workspace",
+  "moder/core/skills",
+  "moonbitlang/core/json",
+  "moonbitlang/core/env",
+}
+
+import {
+  "moder/core/platform",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
+} for "test"
+
+options("allow-experimental-packages": true)

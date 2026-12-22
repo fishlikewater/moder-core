@@ -1,0 +1,81 @@
+{
+  "fixture": "server",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "server_ping",
+      "direction": "bridge->core",
+      "method": "server/ping",
+      "notes": "任意时刻可用（initialize 前后均可）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/ping",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "now": 1765760000000
+        }
+      }
+    },
+    {
+      "name": "server_info",
+      "direction": "bridge->core",
+      "method": "server/info",
+      "notes": "initialize 后可用；返回 serverInfo、capabilities 与 uptimeMs",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "server/info",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "serverInfo": {
+            "name": "moder-core",
+            "version": "0.1.0",
+            "platform": "win32",
+            "arch": "x64"
+          },
+          "capabilities": {
+            "streaming": true,
+            "cancellation": true,
+            "tools": true,
+            "mcp": true,
+            "skills": true,
+            "hooks": true,
+            "subagents": true,
+            "attachments": true,
+            "agentProfile": true,
+            "sessionToolPolicy": true
+          },
+          "uptimeMs": 1234
+        }
+      }
+    },
+    {
+      "name": "server_shutdown",
+      "direction": "bridge->core",
+      "method": "server/shutdown",
+      "notes": "响应后按 01 第 8 节优雅退出，退出码 0",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "server/shutdown",
+        "params": {
+          "reason": "bridge_exit"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    }
+  ]
+}

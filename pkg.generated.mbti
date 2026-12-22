@@ -1,0 +1,13 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core"
+
+// Values
+pub async fn run_cli(Array[String]) -> Int32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

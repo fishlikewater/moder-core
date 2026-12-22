@@ -1,0 +1,246 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/protocol"
+
+import {
+  "moder/core/hooks",
+  "moder/core/mcp",
+  "moder/core/model",
+  "moder/core/session",
+  "moder/core/subagent",
+  "moder/core/workspace",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub let err_busy : Int32
+
+pub let err_cancelled : Int32
+
+pub let err_hook_blocked : Int32
+
+pub let err_internal_error : Int32
+
+pub let err_invalid_params : Int32
+
+pub let err_invalid_request : Int32
+
+pub let err_method_not_found : Int32
+
+pub let err_model_config_invalid : Int32
+
+pub let err_not_initialized : Int32
+
+pub let err_parse_error : Int32
+
+pub let err_payload_too_large : Int32
+
+pub let err_permission_denied : Int32
+
+pub let err_provider_error : Int32
+
+pub let err_session_not_found : Int32
+
+pub let err_tool_failed : Int32
+
+pub let err_turn_conflict : Int32
+
+pub let err_unsupported_capability : Int32
+
+pub let err_unsupported_protocol_version : Int32
+
+pub fn error_response(@json.Json, Int32, String, @json.Json) -> @json.Json
+
+pub let frame_limit_bytes : Int32
+
+pub fn json_int(Int32) -> @json.Json
+
+pub fn json_uint(UInt64) -> @json.Json
+
+pub let protocol_version : String
+
+pub async fn run_title_generation(Server, TitleJob) -> Unit
+
+pub fn sanitize_generated_title(String) -> String?
+
+pub fn success_response(@json.Json, @json.Json) -> @json.Json
+
+// Errors
+
+// Types and methods
+pub(all) struct ActiveTurn {
+  turn_id : String
+  generation : UInt64
+  mut cancelled : Bool
+  goal_continuation : Bool
+}
+
+pub(all) struct AgentProfile {
+  system_prompt : String
+  tool_sources : Array[String]
+}
+
+pub(all) enum ReverseOutcome {
+  ReverseResult(@json.Json)
+  ReverseFailed(Int32, String, @json.Json)
+  ReverseCancelled(String)
+  ReverseTimedOut
+}
+
+pub(all) struct ReversePending {
+  id : String
+  session_id : String
+  turn_id : String
+  mut cancelled : Bool
+  mut cancel_reason : String
+  mut settled : Bool
+}
+
+pub struct Server {
+  mut initialized : Bool
+  mut shutdown_requested : Bool
+  version : String
+  platform : String
+  arch : String
+  session_root : String
+  session_tool_policy : Bool
+  mut agent_profile : AgentProfile?
+  mut session_root_lock_enabled : Bool
+  mut session_root_explicit : Bool
+  mut session_root_lock : @fs.File?
+  started_ms : UInt64
+  store : @session.SessionStore
+  mut providers : Map[String, @model.ProviderConfig]
+  active_turns : Map[String, ActiveTurn]
+  pending_jobs : Array[TurnJob]
+  pending_title_jobs : Array[TitleJob]
+  background_jobs : Map[String, @subagent.BackgroundJob]
+  mut pending_notifications : Array[@json.Json]
+  mut pending_raw_notifications : Array[@json.Json]
+  mut workspace_root : String
+  workspace_config : @workspace.WorkspaceConfig
+  mcp_manager : @mcp.McpManager
+  hook_contexts : Map[String, Array[String]]
+  mut reverse_counter : Int32
+  mut client_plugin_tools : Bool
+  mut client_host_interactions : Bool
+  reverse_pending : Map[String, ReversePending]
+  reverse_results : Map[String, @json.Json]
+  allow_always : Map[String, Array[String]]
+  output_lock : @async.Mutex
+  frame_sink : (async (String) -> Unit)?
+  mut id_counter : Int32
+  mut generation_counter : UInt64
+  session_generations : Map[String, UInt64]
+}
+pub fn Server::agent_profile(Self) -> AgentProfile?
+pub async fn Server::append_notified_event(Self, String, String, @json.Json) -> @session.SessionEvent?
+pub async fn Server::apply_generated_title(Self, String, UInt64, String) -> Bool
+pub async fn Server::begin_derived_turn_background(Self, String, String, UInt64) -> Unit
+pub async fn Server::call_host_interaction(Self, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json
+pub async fn Server::call_host_tool_invoke(Self, String, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json
+pub async fn Server::call_host_tool_list(Self, String, () -> Bool) -> Array[@json.Json]
+pub async fn Server::call_mcp_tool(Self, String, @json.Json, Int32, () -> Bool) -> @mcp.McpToolCallResult
+pub fn Server::cancel_all_turns(Self) -> Unit
+pub async fn Server::cancel_background_job(Self, String, String) -> Bool
+pub async fn Server::cancel_background_jobs_for_parent_turn(Self, String, String, String) -> Unit
+pub async fn Server::cancel_background_jobs_for_session(Self, String, String) -> Unit
+pub fn Server::cancel_reverse_for_turn(Self, String, String, String) -> Unit
+pub fn Server::cancel_reverse_request(Self, String, String) -> Bool
+pub fn Server::client_supports_host_interactions(Self) -> Bool
+pub fn Server::client_supports_plugin_tools(Self) -> Bool
+pub async fn Server::close_mcp(Self) -> Unit
+pub fn Server::close_session_root_lock(Self) -> Unit
+pub async fn Server::complete_turn(Self, String, String) -> Unit
+pub async fn Server::complete_turn_for(Self, String, String, UInt64) -> Unit
+pub fn Server::consume_hook_contexts(Self, String) -> Array[String]
+pub async fn Server::create_subagent_turn(Self, String, UInt64, String, String, String, Array[String], Array[String], Array[String]?, String, String) -> (TurnJob?, String?)
+pub async fn Server::current_hook_runner(Self) -> @hooks.HookRunner
+pub async fn Server::emit_event(Self, String, UInt64, String, @json.Json) -> Unit
+pub async fn Server::emit_interaction_event(Self, String, UInt64, String, @json.Json) -> Unit
+pub async fn Server::emit_session_updated(Self, String, UInt64) -> Unit
+pub fn Server::enable_session_root_lock(Self, Bool) -> Unit
+pub fn Server::events(Self, String) -> Array[@session.SessionEvent]
+pub async fn Server::finish_derived_turn_background(Self, String, String) -> Unit
+pub async fn Server::handle_frame(Self, @json.Json) -> @json.Json?
+pub async fn Server::handle_line(Self, String) -> String?
+pub async fn Server::handle_mcp_set(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::handle_mcp_status(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub async fn Server::handle_request_cancel(Self, Map[String, @json.Json]) -> Unit
+pub async fn Server::handle_session_compact(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub async fn Server::handle_session_rewind_files(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::handle_workspace_configure(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::is_allow_always(Self, String, String) -> Bool
+pub fn Server::is_custom_agent(Self) -> Bool
+pub fn Server::is_initialized(Self) -> Bool
+pub fn Server::is_shutdown_requested(Self) -> Bool
+pub fn Server::is_turn_cancelled(Self, String, String) -> Bool
+pub fn Server::maybe_enqueue_title_generation(Self, String, UInt64, String, String, @model.ProviderConfig) -> Unit
+pub fn Server::mcp_has_tool(Self, String) -> Bool
+pub fn Server::mcp_tool_schema(Self, String) -> @json.Json?
+pub fn Server::mcp_tool_specs(Self) -> Array[@json.Json]
+pub fn Server::new(String, String, String, String, Bool) -> Self
+pub fn Server::next_id(Self, String) -> String
+pub async fn Server::poll_background_jobs(Self) -> Unit
+pub async fn Server::process_line(Self, String) -> Unit
+pub fn Server::remember_allow_always(Self, String, String) -> Unit
+pub async fn Server::reverse_call(Self, String, String, String, @json.Json, Int32, () -> Bool) -> ReverseOutcome
+pub async fn Server::run_post_tool_hook(Self, String, UInt64, String, String, String, @json.Json, Bool, String, String, String, () -> Bool) -> @hooks.HookOutcome
+pub async fn Server::run_pre_tool_hook(Self, String, UInt64, String, String, String, @json.Json, String, () -> Bool) -> @hooks.HookOutcome
+pub async fn Server::run_session_start_hook(Self, String, () -> Bool) -> @hooks.HookOutcome
+pub async fn Server::run_stop_hook(Self, String, UInt64, String, String, String, () -> Bool) -> @hooks.HookOutcome
+pub async fn Server::run_user_prompt_hook(Self, String, String, String, () -> Bool) -> @hooks.HookOutcome
+pub async fn Server::schedule_goal_continuation(Self, String, UInt64) -> Unit
+pub fn Server::session_directory(Self, String) -> String
+pub fn Server::session_json(Self, String) -> @json.Json?
+pub fn Server::session_tool_source_enabled(Self, Array[String]?, String) -> Bool
+pub fn Server::session_usage(Self, String) -> @session.Usage
+pub async fn Server::set_status(Self, String, UInt64, String) -> Unit
+pub fn Server::settle_reverse_response(Self, String, @json.Json) -> Bool
+pub fn Server::should_generate_title(Self, String, UInt64) -> Bool
+pub async fn Server::start_background_shell(Self, String, UInt64, String, String) -> (String?, String?)
+pub fn Server::store_hook_contexts(Self, String, Array[String]) -> Unit
+pub fn Server::take_pending_notifications(Self) -> Array[@json.Json]
+pub fn Server::take_pending_raw_notifications(Self) -> Array[@json.Json]
+pub fn Server::take_pending_title(Self) -> TitleJob?
+pub fn Server::take_pending_turn(Self) -> TurnJob?
+pub fn Server::tool_source_enabled(Self, String) -> Bool
+pub fn Server::with_sink(String, String, String, String, Bool, async (String) -> Unit) -> Self
+pub fn Server::workspace_default_mode(Self) -> String
+pub fn Server::workspace_hooks_file(Self) -> String
+pub fn Server::workspace_hooks_trusted(Self) -> Bool
+pub fn Server::workspace_instruction_files(Self) -> Array[String]
+pub fn Server::workspace_root(Self) -> String
+pub fn Server::workspace_root_path(Self) -> String
+pub fn Server::workspace_skills_dirs(Self) -> Array[String]
+
+pub(all) struct TitleJob {
+  session_id : String
+  session_generation : UInt64
+  user_text : String
+  model_id : String
+  provider : @model.ProviderConfig
+}
+
+pub(all) struct TurnJob {
+  session_id : String
+  session_generation : UInt64
+  turn_id : String
+  message_id : String
+  text : String
+  model_id : String
+  mode : String
+  system_text : String
+  provider : @model.ProviderConfig
+  tool_allowlist : Array[String]
+  tool_denylist : Array[String]
+  tool_sources : Array[String]?
+  attachments : Array[@session.Attachment]
+  goal_continuation : Bool
+}
+
+// Type aliases
+pub type FrameSink = async (String) -> Unit
+
+// Traits

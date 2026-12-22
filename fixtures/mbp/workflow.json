@@ -1,0 +1,236 @@
+{
+  "fixture": "workflow",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "session_create_actor_background",
+      "direction": "bridge->core",
+      "method": "session/create",
+      "notes": "工作流 actor 派生会话：kind=background + parentSessionId + toolPolicy（依赖 initialize 声明的 sessionToolPolicy 能力；denylist 优先于 allowlist）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "session/create",
+        "params": {
+          "workspaceId": "ws_01",
+          "sessionId": "sess_01HZY0000000002",
+          "title": "工作流 actor: 审计登录页",
+          "model": {
+            "providerId": "p1",
+            "modelId": "m1"
+          },
+          "mode": "build",
+          "kind": "background",
+          "parentSessionId": "sess_01HZY0000000001",
+          "toolPolicy": {
+            "allowlist": [
+              "read_file",
+              "grep",
+              "glob",
+              "shell",
+              "host__plugin__browser__open"
+            ],
+            "denylist": [
+              "write_file",
+              "edit_file"
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "session": {
+            "sessionId": "sess_01HZY0000000002",
+            "workspaceId": "ws_01",
+            "title": "工作流 actor: 审计登录页",
+            "status": "idle",
+            "mode": "build",
+            "model": {
+              "providerId": "p1",
+              "modelId": "m1"
+            },
+            "parentSessionId": "sess_01HZY0000000001",
+            "kind": "background",
+            "createdAt": 1765760002000,
+            "updatedAt": 1765760002000,
+            "lastSeq": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "session_create_actor_subagent",
+      "direction": "bridge->core",
+      "method": "session/create",
+      "notes": "kind=subagent 派生会话同样可携带 toolPolicy；sessionId 省略时由 Core 生成",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/create",
+        "params": {
+          "workspaceId": "ws_01",
+          "title": "子代理: 汇总审计结果",
+          "model": {
+            "providerId": "p1",
+            "modelId": "m1"
+          },
+          "mode": "plan",
+          "kind": "subagent",
+          "parentSessionId": "sess_01HZY0000000001",
+          "toolPolicy": {
+            "allowlist": [
+              "read_file",
+              "grep"
+            ],
+            "denylist": [
+              "write_file",
+              "edit_file",
+              "shell"
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "session": {
+            "sessionId": "sess_01HZY0000000004",
+            "workspaceId": "ws_01",
+            "title": "子代理: 汇总审计结果",
+            "status": "idle",
+            "mode": "plan",
+            "model": {
+              "providerId": "p1",
+              "modelId": "m1"
+            },
+            "parentSessionId": "sess_01HZY0000000001",
+            "kind": "subagent",
+            "createdAt": 1765760002100,
+            "updatedAt": 1765760002100,
+            "lastSeq": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "turn_start_actor",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "Bridge 以 turn/start 驱动 actor 会话执行模型回合；工作流 DSL 编排留在 Bridge，不进入 MBP",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000002",
+          "input": {
+            "text": "审计 src/login.ts 的错误提示处理，输出问题清单"
+          },
+          "mode": "build"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "turnId": "turn_01HZY0000000003",
+          "sessionId": "sess_01HZY0000000002",
+          "accepted": true
+        }
+      }
+    },
+    {
+      "name": "workflow_tool_started_event",
+      "direction": "core->bridge",
+      "method": "tool/started",
+      "notes": "Bridge 注册的工作流工具在 Core 回合内被调用：source=bridge",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "tool/started",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 12,
+          "ts": 1765760003000,
+          "turnId": "turn_01HZY0000000002",
+          "callId": "call_02",
+          "tool": "bridge__workflow__create_workflow",
+          "source": "bridge",
+          "input": {
+            "spec": "workflow audit_login { step audit { prompt: \"审计登录页错误处理\" } }"
+          }
+        }
+      }
+    },
+    {
+      "name": "host_tool_invoke_workflow_tool",
+      "direction": "core->bridge",
+      "method": "host/tool/invoke",
+      "notes": "Core 经反向请求调用 Bridge 工作流工具并回传结果",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "method": "host/tool/invoke",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000002",
+          "callId": "call_02",
+          "tool": "bridge__workflow__create_workflow",
+          "input": {
+            "spec": "workflow audit_login { step audit { prompt: \"审计登录页错误处理\" } }"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "result": {
+          "ok": true,
+          "output": "{\"workflowId\":\"wf_01\",\"status\":\"saved\"}",
+          "isError": false
+        }
+      }
+    },
+    {
+      "name": "turn_interrupt_actor",
+      "direction": "bridge->core",
+      "method": "turn/interrupt",
+      "notes": "取消工作流 run 时 Bridge 对 actor 会话调用 turn/interrupt，并更新自身 workflow journal/投影",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "turn/interrupt",
+        "params": {
+          "sessionId": "sess_01HZY0000000002",
+          "turnId": "turn_01HZY0000000003"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "interrupted": true
+        }
+      }
+    },
+    {
+      "name": "turn_completed_actor_cancelled",
+      "direction": "core->bridge",
+      "method": "turn/completed",
+      "notes": "actor 会话被中断后发出 turn/completed(cancelled)；Bridge 据此更新 run 状态，不依赖 Core 发出 background/updated(kind=workflow)",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "turn/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000002",
+          "seq": 1,
+          "ts": 1765760003200,
+          "turnId": "turn_01HZY0000000003",
+          "stopReason": "cancelled"
+        }
+      }
+    }
+  ]
+}

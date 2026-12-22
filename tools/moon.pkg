@@ -1,0 +1,17 @@
+import {
+  "moder/core/platform",
+  "moder/core/skills",
+  "moonbitlang/core/json",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/async/http",
+}
+
+import {
+  "moonbitlang/core/async/socket",
+} for "test"
+
+options("allow-experimental-packages": true)

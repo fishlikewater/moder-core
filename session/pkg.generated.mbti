@@ -1,0 +1,121 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/session"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn is_safe_session_id(String) -> Bool
+
+pub fn json_int(Int32) -> @json.Json
+
+pub fn json_uint(UInt64) -> @json.Json
+
+pub fn make_json_object(Array[(String, @json.Json)]) -> @json.Json
+
+pub fn parse_goal(@json.Json) -> Goal?
+
+pub fn parse_json_string_array(@json.Json) -> Array[String]?
+
+pub fn parse_session_event(String) -> SessionEvent?
+
+pub fn parse_session_meta(String) -> SessionMeta?
+
+pub fn usage_from_events(Array[SessionEvent]) -> Usage
+
+// Errors
+
+// Types and methods
+pub(all) struct Attachment {
+  kind : String
+  path : String
+  mime : String
+  name : String
+}
+pub fn Attachment::from_json(@json.Json) -> Self?
+pub fn Attachment::to_json(Self) -> @json.Json
+
+pub(all) struct Goal {
+  status : String
+  objective : String
+  created_at : UInt64
+  updated_at : UInt64
+}
+pub fn Goal::to_json(Self) -> @json.Json
+
+pub(all) struct ReplayResult {
+  meta : SessionMeta
+  events : Array[SessionEvent]
+  status : String
+  last_seq : Int32
+}
+
+pub(all) struct SessionEvent {
+  seq : Int32
+  ts : UInt64
+  session_id : String
+  method_name : String
+  data : @json.Json
+}
+pub fn SessionEvent::to_json(Self) -> @json.Json
+
+pub(all) struct SessionMeta {
+  session_id : String
+  workspace_id : String
+  mut title : String
+  mut title_source : String
+  title_generation_enabled : Bool
+  mut status : String
+  mut mode : String
+  mut provider_id : String
+  mut model_id : String
+  parent_session_id : String?
+  kind : String
+  created_at : UInt64
+  mut updated_at : UInt64
+  mut last_seq : Int32
+  mut goal : Goal?
+  tool_allowlist : Array[String]
+  tool_denylist : Array[String]
+  tool_sources : Array[String]?
+}
+pub fn SessionMeta::to_json(Self) -> @json.Json
+
+pub(all) struct SessionStore {
+  root : String
+  mut loaded : Bool
+  mut sessions : Map[String, SessionMeta]
+  mut events_cache : Map[String, Array[SessionEvent]]
+}
+pub async fn SessionStore::append_event(Self, String, String, @json.Json) -> SessionEvent?
+pub async fn SessionStore::append_session_updated(Self, String) -> SessionEvent?
+pub async fn SessionStore::create(Self, SessionMeta) -> Bool
+pub async fn SessionStore::delete(Self, String) -> Bool
+pub async fn SessionStore::ensure_loaded(Self) -> Unit
+pub fn SessionStore::events(Self, String) -> Array[SessionEvent]
+pub fn SessionStore::exists(Self, String) -> Bool
+pub async fn SessionStore::fork(Self, SessionMeta, Array[SessionEvent]) -> Bool
+pub fn SessionStore::get_meta(Self, String) -> SessionMeta?
+pub async fn SessionStore::list(Self, String?, Int32) -> Array[SessionMeta]
+pub async fn SessionStore::load(Self, String) -> ReplayResult?
+pub fn SessionStore::new(String) -> Self
+pub async fn SessionStore::replace_events(Self, String, Array[SessionEvent]) -> Bool
+pub fn SessionStore::session_dir_path(Self, String) -> String
+pub async fn SessionStore::update_meta(Self, String) -> Bool
+pub fn SessionStore::usage(Self, String) -> Usage
+
+pub(all) struct Usage {
+  input_tokens : Int32
+  output_tokens : Int32
+  cache_read_tokens : Int32
+  cache_write_tokens : Int32
+}
+pub fn Usage::add(Self, Self) -> Self
+pub fn Usage::to_json(Self) -> @json.Json
+pub fn Usage::total(Self) -> Int32
+pub fn Usage::zero() -> Self
+
+// Type aliases
+
+// Traits

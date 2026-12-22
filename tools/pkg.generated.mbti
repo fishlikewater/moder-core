@@ -1,0 +1,83 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/tools"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn builtin_tool_definitions() -> Array[ToolDefinition]
+
+pub fn checkpoint_manifest_path(String, String) -> String
+
+pub fn checkpoint_root(String, String) -> String
+
+pub async fn execute_builtin(ToolContext, String, @json.Json, () -> Bool) -> ToolResult
+
+pub fn find_builtin_definition(String) -> ToolDefinition?
+
+pub fn glob_match(String, String) -> Bool
+
+pub fn json_bool_field(Map[String, @json.Json], String) -> Bool?
+
+pub fn json_int_field(Map[String, @json.Json], String) -> Int32?
+
+pub fn json_string_field(Map[String, @json.Json], String) -> String?
+
+pub fn make_object(Array[(String, @json.Json)]) -> @json.Json
+
+pub async fn restore_checkpoints(String, String, String) -> (Array[String], Array[String])
+
+pub async fn snapshot_file(ToolContext, String) -> Unit
+
+pub fn todo_normalized_text(@json.Json) -> String?
+
+pub async fn truncate_tool_output(String, String, String) -> TruncatedOutput
+
+pub fn validate_tool_input(@json.Json, @json.Json) -> String?
+
+// Errors
+
+// Types and methods
+pub(all) struct CheckpointEntry {
+  path : String
+  existed : Bool
+}
+
+pub(all) struct ToolContext {
+  session_id : String
+  turn_id : String
+  call_id : String
+  workspace_root : String
+  session_dir : String
+  skills_dirs : Array[String]
+}
+
+pub(all) struct ToolDefinition {
+  name : String
+  description : String
+  input_schema : @json.Json
+  source : String
+  category : String
+}
+
+pub(all) struct ToolResult {
+  ok : Bool
+  output : String
+  error_code : String?
+  error_message : String?
+  artifact_path : String?
+  truncated : Bool
+}
+pub fn ToolResult::failure(String, String) -> Self
+pub fn ToolResult::success(String) -> Self
+
+pub(all) struct TruncatedOutput {
+  text : String
+  artifact_path : String?
+  truncated : Bool
+}
+
+// Type aliases
+
+// Traits

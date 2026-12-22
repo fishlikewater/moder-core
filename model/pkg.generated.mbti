@@ -1,0 +1,93 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/model"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn anthropic_parse_data(String) -> SseDelta
+
+pub fn json_int(Int32) -> @json.Json
+
+pub fn make_json_object(Array[(String, @json.Json)]) -> @json.Json
+
+pub fn openai_parse_data(String) -> SseDelta
+
+pub fn parse_retry_after_ms(String) -> Int32
+
+pub fn retry_delay_ms(Int32, Int32) -> Int32
+
+pub async fn stream_agent(ProviderConfig, String, Array[@json.Json], Array[@json.Json], String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
+
+pub async fn stream_chat(ProviderConfig, String, String, String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
+
+// Errors
+
+// Types and methods
+pub(all) enum ModelOutcome {
+  Ok(StreamResult)
+  Cancelled
+  Failed(ProviderFailure)
+}
+
+pub(all) struct ModelToolCall {
+  id : String
+  name : String
+  arguments : String
+}
+
+pub(all) struct ProviderConfig {
+  id : String
+  kind : String
+  base_url : String
+  api_key : String
+  models : Array[ProviderModel]
+  headers : Map[String, String]
+}
+pub fn ProviderConfig::find_model(Self, String) -> ProviderModel?
+
+pub(all) struct ProviderFailure {
+  message : String
+  status : Int32
+  retryable : Bool
+}
+
+pub(all) struct ProviderModel {
+  id : String
+  context_window : Int32
+  max_output : Int32
+}
+
+pub(all) enum SseDelta {
+  TextDelta(String)
+  ReasoningDelta(String)
+  ToolCallDelta(Int32, String?, String?, String)
+  ToolCallsDelta(Array[ToolCallDeltaItem])
+  UsageDelta(Int32?, Int32?, Int32?, Int32?)
+  Done
+  Noop
+  ErrorDelta(String)
+}
+
+pub(all) struct StreamResult {
+  text : String
+  reasoning : String
+  input_tokens : Int32
+  output_tokens : Int32
+  cache_read_tokens : Int32
+  cache_write_tokens : Int32
+  status : Int32
+  tool_calls : Array[ModelToolCall]
+}
+
+pub(all) struct ToolCallDeltaItem {
+  index : Int32
+  id : String?
+  name : String?
+  arguments : String
+}
+
+// Type aliases
+
+// Traits

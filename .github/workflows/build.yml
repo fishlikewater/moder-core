@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Setup MoonBit
+        uses: hustcer/setup-moonbit@v1
+        with:
+          version: latest
+          core-version: latest
+          setup-core: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show tool versions
+        run: |
+          node --version
+          moon version --all
+
+      - name: Check
+        run: moon check --target native --deny-warn
+
+      - name: Build package
+        run: node scripts/build.mjs --json
+
+      - name: Test build scripts
+        run: node --test scripts/test/build.test.mjs
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: moder-core-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

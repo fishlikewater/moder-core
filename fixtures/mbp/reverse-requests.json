@@ -1,0 +1,231 @@
+{
+  "fixture": "reverse-requests",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "host_tool_list",
+      "direction": "core->bridge",
+      "method": "host/tool/list",
+      "notes": "Core 获取 Bridge/插件宿主工具目录；工具名含 plugin/bridge 来源前缀",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "method": "host/tool/list",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "result": {
+          "tools": [
+            {
+              "name": "plugin__browser__open",
+              "description": "在浏览器中打开 URL",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ]
+              },
+              "source": "plugin",
+              "timeoutMs": 60000
+            },
+            {
+              "name": "bridge__workflow__create_workflow",
+              "description": "创建动态工作流定义",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "spec": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "spec"
+                ]
+              },
+              "source": "bridge",
+              "timeoutMs": 30000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "host_tool_invoke_ok",
+      "direction": "core->bridge",
+      "method": "host/tool/invoke",
+      "notes": "Bridge 在插件宿主执行工具并回传成功结果",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-2",
+        "method": "host/tool/invoke",
+        "params": {
+          "sessionId": "sess_01HZY0000000002",
+          "turnId": "turn_01HZY0000000003",
+          "callId": "call_02",
+          "tool": "plugin__browser__open",
+          "input": {
+            "url": "https://example.local"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-2",
+        "result": {
+          "ok": true,
+          "output": "opened https://example.local",
+          "isError": false,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "name": "host_tool_invoke_failure_result",
+      "direction": "core->bridge",
+      "method": "host/tool/invoke",
+      "notes": "工具执行失败（含超时）以 ok:false 成功响应回传，不抛协议错误；仅 request/cancel 取消时返回 -32003",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-3",
+        "method": "host/tool/invoke",
+        "params": {
+          "sessionId": "sess_01HZY0000000002",
+          "turnId": "turn_01HZY0000000003",
+          "callId": "call_03",
+          "tool": "plugin__browser__open",
+          "input": {
+            "url": "about:blank"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-3",
+        "result": {
+          "ok": false,
+          "isError": true,
+          "error": {
+            "message": "browser host unavailable",
+            "code": "plugin_host_unavailable"
+          }
+        }
+      }
+    },
+    {
+      "name": "host_interaction_request_permission",
+      "direction": "core->bridge",
+      "method": "host/interaction/request",
+      "notes": "默认 Moder Profile 的权限审批允许 allow_always 会话级缓存；自定义 Profile 不接受该决定",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-4",
+        "method": "host/interaction/request",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000002",
+          "kind": "permission",
+          "payload": {
+            "tool": "shell",
+            "callId": "call_01",
+            "input": {
+              "command": "git status"
+            },
+            "reason": "在 build 模式下执行命令需审批"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-4",
+        "result": {
+          "decision": "allow_always"
+        }
+      }
+    },
+    {
+      "name": "host_interaction_request_custom_allow_once",
+      "direction": "core->bridge",
+      "method": "host/interaction/request",
+      "notes": "自定义 Profile 只接受 allow 单次授权；Core 不缓存后续同名调用",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-6",
+        "method": "host/interaction/request",
+        "params": {
+          "sessionId": "sess_report_01",
+          "turnId": "turn_report_01",
+          "kind": "permission",
+          "payload": {
+            "tool": "host__report__run",
+            "callId": "call_report_01",
+            "input": {
+              "period": "2026-12"
+            },
+            "reason": "生成当前月报需要访问已授权报表数据"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-6",
+        "result": {
+          "decision": "allow"
+        }
+      }
+    },
+    {
+      "name": "host_interaction_request_user_input",
+      "direction": "core->bridge",
+      "method": "host/interaction/request",
+      "notes": "用户问答：answers 以 question id 为键，单选/自由输入为字符串，multiSelect=true 时为字符串数组",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-5",
+        "method": "host/interaction/request",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000002",
+          "kind": "userInput",
+          "payload": {
+            "questions": [
+              {
+                "id": "q1",
+                "prompt": "选择要使用的包管理器",
+                "options": [
+                  {
+                    "id": "pnpm",
+                    "label": "pnpm"
+                  },
+                  {
+                    "id": "npm",
+                    "label": "npm"
+                  }
+                ],
+                "multiSelect": false
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-5",
+        "result": {
+          "decision": "allow",
+          "answers": {
+            "q1": "pnpm"
+          }
+        }
+      }
+    }
+  ]
+}

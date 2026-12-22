@@ -1,0 +1,107 @@
+{
+  "fixture": "goal",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "goal_set",
+      "direction": "bridge->core",
+      "method": "goal/set",
+      "notes": "设置会话目标；已有 active/paused 目标且 replace=false 时返回 -32002 turn_conflict（reason: goal_exists）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "goal/set",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "objective": "完成登录页错误提示修复并验证",
+          "replace": false
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "goal": {
+            "status": "active",
+            "objective": "完成登录页错误提示修复并验证",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760000000
+          }
+        }
+      }
+    },
+    {
+      "name": "goal_pause",
+      "direction": "bridge->core",
+      "method": "goal/pause",
+      "notes": "暂停自动推进；无目标时返回 -32002 turn_conflict（reason: no_goal）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "goal/pause",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "goal": {
+            "status": "paused",
+            "objective": "完成登录页错误提示修复并验证",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760002000
+          }
+        }
+      }
+    },
+    {
+      "name": "goal_resume",
+      "direction": "bridge->core",
+      "method": "goal/resume",
+      "notes": "恢复自动推进；无目标时返回 -32002 turn_conflict（reason: no_goal）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "goal/resume",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "goal": {
+            "status": "active",
+            "objective": "完成登录页错误提示修复并验证",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760003000
+          }
+        }
+      }
+    },
+    {
+      "name": "goal_clear",
+      "direction": "bridge->core",
+      "method": "goal/clear",
+      "notes": "清除目标并发出 goal/updated(status=cancelled)；无目标时幂等返回 cleared:false",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "goal/clear",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "cleared": true
+        }
+      }
+    }
+  ]
+}

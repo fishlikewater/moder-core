@@ -1,0 +1,162 @@
+{
+  "fixture": "config",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "config_providers_set",
+      "direction": "bridge->core",
+      "method": "config/providers/set",
+      "notes": "覆盖式设置 Provider；apiKey 为占位符，仅存内存不落盘/不写日志",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "config/providers/set",
+        "params": {
+          "providers": [
+            {
+              "id": "p1",
+              "kind": "anthropic",
+              "baseUrl": "https://api.anthropic.com",
+              "apiKey": "<redacted-api-key>",
+              "models": [
+                {
+                  "id": "m1",
+                  "contextWindow": 200000,
+                  "maxOutput": 8192
+                }
+              ],
+              "headers": {
+                "x-client": "moder"
+              }
+            },
+            {
+              "id": "p2",
+              "kind": "openai-compatible",
+              "baseUrl": "http://127.0.0.1:8080/v1",
+              "apiKey": "<redacted-api-key>",
+              "models": [
+                {
+                  "id": "m2",
+                  "contextWindow": 128000,
+                  "maxOutput": 4096
+                }
+              ],
+              "headers": {}
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "applied": true,
+          "providers": [
+            "p1",
+            "p2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "config_mcp_set",
+      "direction": "bridge->core",
+      "method": "config/mcp/set",
+      "notes": "重连/断开差异项；连接失败不阻塞其他 server",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "config/mcp/set",
+        "params": {
+          "servers": [
+            {
+              "name": "fs",
+              "transport": "stdio",
+              "command": "npx",
+              "args": [
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "E:/work/project"
+              ],
+              "env": {},
+              "enabled": true
+            },
+            {
+              "name": "docs",
+              "transport": "http",
+              "url": "https://mcp.example.local/mcp",
+              "headers": {},
+              "enabled": false
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "applied": true,
+          "connected": [
+            "fs"
+          ],
+          "errors": []
+        }
+      }
+    },
+    {
+      "name": "mcp_status",
+      "direction": "bridge->core",
+      "method": "mcp/status",
+      "notes": "列出当前 MCP 连接状态；空配置返回空 statuses",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "mcp/status",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "statuses": []
+        }
+      }
+    },
+    {
+      "name": "workspace_configure",
+      "direction": "bridge->core",
+      "method": "workspace/configure",
+      "notes": "工作区级配置；permissionMode 取值为 plan|build|edit|yolo|guarded",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "workspace/configure",
+        "params": {
+          "workspaceId": "ws_01",
+          "root": "E:/work/project",
+          "additionalDirs": [
+            "E:/shared"
+          ],
+          "instructionsFiles": [
+            "AGENTS.md"
+          ],
+          "skillsDirs": [
+            ".moder/skills"
+          ],
+          "hooksFile": ".moder/hooks.json",
+          "permissionMode": "build",
+          "shell": {
+            "program": "auto"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "applied": true
+        }
+      }
+    }
+  ]
+}

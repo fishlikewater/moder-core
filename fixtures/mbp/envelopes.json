@@ -1,0 +1,104 @@
+{
+  "fixture": "envelopes",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "forward_request_and_result_response",
+      "direction": "bridge->core",
+      "method": "server/ping",
+      "notes": "Bridge→Core 正向请求使用整数 id；成功响应回显同 id 并携带 result",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/ping",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "now": 1765760000000
+        }
+      }
+    },
+    {
+      "name": "reverse_request_and_result_response",
+      "direction": "core->bridge",
+      "method": "host/tool/list",
+      "notes": "Core→Bridge 反向请求使用字符串 id \"m-<n>\"；Bridge 以同 id 响应",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "method": "host/tool/list",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": "m-1",
+        "result": {
+          "tools": []
+        }
+      }
+    },
+    {
+      "name": "notification_without_id",
+      "direction": "core->bridge",
+      "method": "session/updated",
+      "notes": "通知无 id、无 response；params 含公共字段 sessionId/seq/ts",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "session/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 1,
+          "ts": 1765760000000,
+          "session": {
+            "sessionId": "sess_01HZY0000000001",
+            "workspaceId": "ws_01",
+            "title": "修复登录页",
+            "status": "idle",
+            "mode": "build",
+            "model": {
+              "providerId": "p1",
+              "modelId": "m1"
+            },
+            "parentSessionId": null,
+            "kind": "root",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760000000,
+            "lastSeq": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "error_response_envelope",
+      "direction": "bridge->core",
+      "method": "session/create",
+      "notes": "错误响应回显原 id，error 含整数 code、可读 message 与对象 data",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/create",
+        "params": {
+          "workspaceId": "ws_01",
+          "mode": "turbo"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "error": {
+          "code": -32602,
+          "message": "invalid_params: mode must be one of plan|build|edit|yolo|guarded",
+          "data": {
+            "field": "mode",
+            "reason": "expected one of plan|build|edit|yolo|guarded"
+          }
+        }
+      }
+    }
+  ]
+}

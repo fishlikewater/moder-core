@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/skills"
+
+// Values
+pub async fn load_body(Skill) -> String
+
+pub async fn render_skill(SkillCatalog, String) -> String?
+
+pub fn render_skill_text(Skill, String) -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct Skill {
+  name : String
+  description : String
+  allowed_tools : Array[String]
+  path : String
+  directory : String
+}
+
+pub(all) struct SkillCatalog {
+  skills : Array[Skill]
+}
+pub async fn SkillCatalog::discover(String, Array[String]) -> Self
+pub fn SkillCatalog::find(Self, String) -> Skill?
+pub fn SkillCatalog::is_empty(Self) -> Bool
+pub fn SkillCatalog::prompt(Self) -> String
+
+// Type aliases
+
+// Traits

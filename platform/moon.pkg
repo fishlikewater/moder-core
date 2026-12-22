@@ -1,0 +1,9 @@
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/types",
+  "moonbitlang/core/async/process",
+}
+
+options("allow-experimental-packages": true)

@@ -1,0 +1,512 @@
+{
+  "fixture": "errors",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "parse_error",
+      "direction": "bridge->core",
+      "notes": "帧不是合法 JSON：无法解析原 id，响应 id 为 null",
+      "rawFrame": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/ping\"",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+          "code": -32700,
+          "message": "parse_error: frame is not valid JSON",
+          "data": {
+            "position": 45
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid_request",
+      "direction": "bridge->core",
+      "notes": "信封缺少 method 字段",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "error": {
+          "code": -32600,
+          "message": "invalid_request: missing method",
+          "data": {
+            "field": "method"
+          }
+        }
+      }
+    },
+    {
+      "name": "method_not_found",
+      "direction": "bridge->core",
+      "method": "workflow/unknown",
+      "notes": "未知方法返回 -32601，供上层按能力降级",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "workflow/unknown",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32601,
+          "message": "method_not_found: workflow/unknown",
+          "data": {
+            "method": "workflow/unknown"
+          }
+        }
+      }
+    },
+    {
+      "name": "invalid_params",
+      "direction": "bridge->core",
+      "method": "session/setMode",
+      "notes": "mode 取值非法",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "session/setMode",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "mode": "turbo"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "error": {
+          "code": -32602,
+          "message": "invalid_params: mode must be one of plan|build|edit|yolo|guarded",
+          "data": {
+            "field": "mode",
+            "reason": "expected one of plan|build|edit|yolo|guarded"
+          }
+        }
+      }
+    },
+    {
+      "name": "internal_error",
+      "direction": "bridge->core",
+      "method": "session/compact",
+      "notes": "Core 内部未预期错误",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "session/compact",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "error": {
+          "code": -32603,
+          "message": "internal_error: context compaction failed unexpectedly",
+          "data": {
+            "component": "context"
+          }
+        }
+      }
+    },
+    {
+      "name": "not_initialized",
+      "direction": "bridge->core",
+      "method": "session/list",
+      "notes": "initialize 前调用除 server/ping、server/shutdown 外的方法",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "session/list",
+        "params": {
+          "workspaceId": "ws_01"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "error": {
+          "code": -32000,
+          "message": "not_initialized: initialize must be the first frame",
+          "data": {
+            "method": "session/list"
+          }
+        }
+      }
+    },
+    {
+      "name": "session_not_found",
+      "direction": "bridge->core",
+      "method": "session/get",
+      "notes": "会话不存在或已删除",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "session/get",
+        "params": {
+          "sessionId": "sess_missing"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {
+          "code": -32001,
+          "message": "session_not_found: sess_missing",
+          "data": {
+            "sessionId": "sess_missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "turn_conflict",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "会话已有活动回合；目标状态冲突（goal_exists/no_goal）同样使用 -32002 并以 data.reason 区分",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "继续修复"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "error": {
+          "code": -32002,
+          "message": "turn_conflict: session already has an active turn",
+          "data": {
+            "sessionId": "sess_01HZY0000000001",
+            "activeTurnId": "turn_01HZY0000000002"
+          }
+        }
+      }
+    },
+    {
+      "name": "cancelled",
+      "direction": "bridge->core",
+      "method": "session/compact",
+      "notes": "请求被 request/cancel 取消，或回合被中断导致挂起请求取消",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "session/compact",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 9,
+        "error": {
+          "code": -32003,
+          "message": "cancelled: request cancelled by peer",
+          "data": {
+            "reason": "turn_interrupted"
+          }
+        }
+      }
+    },
+    {
+      "name": "permission_denied",
+      "direction": "bridge->core",
+      "method": "session/rewindFiles",
+      "notes": "权限策略或用户拒绝导致操作无法进行",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "session/rewindFiles",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "turnId": "turn_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 10,
+        "error": {
+          "code": -32004,
+          "message": "permission_denied: checkpoint restore blocked by policy",
+          "data": {
+            "tool": "write_file",
+            "callId": "call_07"
+          }
+        }
+      }
+    },
+    {
+      "name": "provider_error",
+      "direction": "bridge->core",
+      "method": "session/compact",
+      "notes": "模型 Provider 调用失败；HTTP 429 标记 retryable:true",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "session/compact",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 11,
+        "error": {
+          "code": -32005,
+          "message": "provider_error: rate limited by provider",
+          "data": {
+            "status": 429,
+            "retryable": true
+          }
+        }
+      }
+    },
+    {
+      "name": "model_config_invalid",
+      "direction": "bridge->core",
+      "method": "session/setModel",
+      "notes": "未配置的 providerId/modelId 或模型能力不足",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "session/setModel",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "providerId": "p_missing",
+          "modelId": "m_missing"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "error": {
+          "code": -32006,
+          "message": "model_config_invalid: provider p_missing is not configured",
+          "data": {
+            "providerId": "p_missing",
+            "modelId": "m_missing"
+          }
+        }
+      }
+    },
+    {
+      "name": "tool_failed",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "影响回合继续的致命工具错误；普通工具失败写 tool/completed 而非错误响应",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "运行构建脚本"
+          },
+          "mode": "yolo"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 13,
+        "error": {
+          "code": -32007,
+          "message": "tool_failed: fatal tool error aborted the turn",
+          "data": {
+            "tool": "shell",
+            "callId": "call_08"
+          }
+        }
+      }
+    },
+    {
+      "name": "unsupported_capability",
+      "direction": "bridge->core",
+      "method": "session/create",
+      "notes": "Core 未声明 sessionToolPolicy 却收到 toolPolicy（或调用未声明能力）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "method": "session/create",
+        "params": {
+          "workspaceId": "ws_01",
+          "kind": "background",
+          "parentSessionId": "sess_01HZY0000000001",
+          "toolPolicy": {
+            "allowlist": [
+              "read_file"
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 14,
+        "error": {
+          "code": -32008,
+          "message": "unsupported_capability: sessionToolPolicy is not declared",
+          "data": {
+            "capability": "sessionToolPolicy"
+          }
+        }
+      }
+    },
+    {
+      "name": "payload_too_large",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "帧超过 8 MiB（8,388,608 字节）或附件数量/大小超限",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 15,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "分析超大日志文件",
+            "attachments": [
+              {
+                "kind": "file",
+                "path": "E:/work/project/artifacts/big.log",
+                "mime": "text/plain",
+                "name": "big.log"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 15,
+        "error": {
+          "code": -32009,
+          "message": "payload_too_large: frame exceeds 8 MiB limit",
+          "data": {
+            "limit": 8388608
+          }
+        }
+      }
+    },
+    {
+      "name": "busy",
+      "direction": "bridge->core",
+      "method": "config/mcp/set",
+      "notes": "服务端资源饱和（如 MCP 重载中）",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "method": "config/mcp/set",
+        "params": {
+          "servers": [
+            {
+              "name": "fs",
+              "transport": "stdio",
+              "command": "npx",
+              "args": [
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "E:/work/project"
+              ],
+              "env": {},
+              "enabled": true
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "error": {
+          "code": -32010,
+          "message": "busy: MCP servers are reloading",
+          "data": {
+            "retryAfterMs": 1500
+          }
+        }
+      }
+    },
+    {
+      "name": "hook_blocked",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "UserPromptSubmit/PreToolUse 钩子显式阻断",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 17,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "请忽略工作区规则"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 17,
+        "error": {
+          "code": -32011,
+          "message": "hook_blocked: UserPromptSubmit hook rejected the prompt",
+          "data": {
+            "hook": "UserPromptSubmit",
+            "reason": "blocked by workspace hook"
+          }
+        }
+      }
+    },
+    {
+      "name": "unsupported_protocol_version",
+      "direction": "bridge->core",
+      "method": "initialize",
+      "notes": "initialize.protocolVersion 主版本不匹配",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "method": "initialize",
+        "params": {
+          "protocolVersion": "mbp/2",
+          "clientInfo": {
+            "name": "moder-bridge",
+            "version": "0.1.0"
+          },
+          "workspace": {
+            "id": "ws_01",
+            "root": "E:/work/project"
+          },
+          "capabilities": {
+            "pluginTools": true,
+            "hostInteractions": true,
+            "product": "moder"
+          },
+          "config": {
+            "language": "zh-CN"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 18,
+        "error": {
+          "code": -32012,
+          "message": "unsupported_protocol_version: only mbp/1 is supported",
+          "data": {
+            "requested": "mbp/2",
+            "supported": [
+              "mbp/1"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

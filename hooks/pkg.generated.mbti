@@ -1,0 +1,81 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/hooks"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn matcher_matches(String, String) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) struct HookAudit {
+  event_name : String
+  index : Int32
+  status : String
+  exit_code : Int32
+  duration_ms : Int32
+  reason : String
+}
+pub fn HookAudit::to_json(Self) -> @json.Json
+
+pub(all) struct HookCommand {
+  command : String
+  args : Array[String]
+  kind : String
+  timeout_ms : Int32
+  matcher : String
+  enabled : Bool
+  on_error : String
+}
+
+pub(all) struct HookConfig {
+  enabled : Bool
+  default_timeout_ms : Int32
+  total_timeout_ms : Int32
+  events : Map[String, Array[HookCommand]]
+}
+pub fn HookConfig::default_config() -> Self
+pub fn HookConfig::empty() -> Self
+
+pub(all) struct HookEvent {
+  event_name : String
+  session_id : String
+  turn_id : String?
+  tool_name : String?
+  call_id : String?
+  tool_input : @json.Json?
+  tool_output : String?
+  error : String?
+  prompt : String?
+  response_text : String?
+  mode : String?
+  workspace_root : String
+}
+pub fn HookEvent::new(String, String, String) -> Self
+pub fn HookEvent::to_json(Self) -> @json.Json
+
+pub(all) struct HookOutcome {
+  mut blocked : Bool
+  mut reason : String
+  mut contexts : Array[String]
+  mut audits : Array[HookAudit]
+  mut timed_out : Bool
+  mut cancelled : Bool
+}
+pub fn HookOutcome::empty() -> Self
+
+pub(all) struct HookRunner {
+  root : String
+  config : HookConfig
+  trusted : Bool
+}
+pub fn HookRunner::is_active(Self) -> Bool
+pub async fn HookRunner::load(String, String, Bool) -> Self
+pub async fn HookRunner::run(Self, HookEvent, () -> Bool) -> HookOutcome
+
+// Type aliases
+
+// Traits

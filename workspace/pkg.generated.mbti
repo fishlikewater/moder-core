@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/workspace"
+
+// Values
+pub fn default_workspace_config(String) -> WorkspaceConfig
+
+pub fn is_valid_permission_mode(String) -> Bool
+
+pub async fn load_instructions(String, Array[String]) -> String
+
+pub fn resolve_workspace_file(String, String) -> String?
+
+// Errors
+
+// Types and methods
+pub(all) struct WorkspaceConfig {
+  mut workspace_id : String
+  mut root : String
+  mut additional_dirs : Array[String]
+  mut instructions_files : Array[String]
+  mut skills_dirs : Array[String]
+  mut hooks_file : String
+  mut hooks_trusted : Bool
+  mut permission_mode : String
+  mut shell_program : String
+}
+
+// Type aliases
+
+// Traits
