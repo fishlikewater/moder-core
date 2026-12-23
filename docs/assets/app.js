@@ -85,7 +85,7 @@
     });
     if (themeMeta) {
       const background = getComputedStyle(root).getPropertyValue("--bg").trim();
-      themeMeta.setAttribute("content", background || (theme === "light" ? "#eef2f0" : "#0c0f12"));
+      themeMeta.setAttribute("content", background || (theme === "light" ? "#e8ede9" : "#121614"));
     }
   };
 
@@ -164,8 +164,10 @@
 
   const copyText = async (text) => {
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return;
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {}
     }
     const area = document.createElement("textarea");
     area.value = text;
