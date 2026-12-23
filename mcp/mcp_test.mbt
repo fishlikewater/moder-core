@@ -62,6 +62,7 @@ fn fake_stdio_mcp_script() -> String {
   builder.to_string()
 }
 
+#cfg(platform="windows")
 fn fake_windows_batch_mcp_script() -> String {
   let lines : Array[String] = [
     "const fs = require('node:fs');",
@@ -94,6 +95,7 @@ fn fake_windows_batch_mcp_script() -> String {
   builder.to_string()
 }
 
+#cfg(platform="windows")
 fn first_non_empty_line(text : String) -> String {
   for raw in text.split("\n") {
     let line = raw.trim().to_owned()
@@ -104,10 +106,12 @@ fn first_non_empty_line(text : String) -> String {
   ""
 }
 
+#cfg(platform="windows")
 fn windows_batch_shim(node_exe : String, script : String) -> String {
   "@echo off\r\n\"" + node_exe + "\" \"" + script + "\" %*\r\n"
 }
 
+#cfg(platform="windows")
 fn windows_batch_test_config(
   name : String,
   command : String,
@@ -130,6 +134,7 @@ fn windows_batch_test_config(
   }
 }
 
+#cfg(platform="windows")
 async fn assert_windows_batch_receipt(
   receipt_path : String,
   expected_cwd : String,
