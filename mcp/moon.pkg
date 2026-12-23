@@ -2,6 +2,7 @@ import {
   "moonbitlang/core/json",
   "moonbitlang/core/async",
   "moonbitlang/core/async/process",
+  "moonbitlang/core/async/fs",
   "moonbitlang/core/async/http",
   "moonbitlang/core/env",
   "moder/core/platform",
@@ -9,7 +10,6 @@ import {
 
 import {
   "moonbitlang/core/test",
-  "moonbitlang/core/async/fs",
   "moonbitlang/core/async/socket",
 } for "test"
 

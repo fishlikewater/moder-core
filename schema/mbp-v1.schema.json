@@ -86,7 +86,7 @@
       "type": "object", "required": ["name", "transport"],
       "properties": {
         "name": { "$ref": "#/$defs/nonBlank" }, "transport": { "$ref": "#/$defs/transport" }, "enabled": { "type": "boolean" },
-        "command": { "$ref": "#/$defs/nonBlank" }, "args": { "$ref": "#/$defs/strings" }, "env": { "$ref": "#/$defs/stringMap" },
+        "command": { "$ref": "#/$defs/nonBlank" }, "args": { "$ref": "#/$defs/strings" }, "env": { "$ref": "#/$defs/stringMap" }, "cwd": { "$ref": "#/$defs/nonBlank" },
         "url": { "$ref": "#/$defs/nonBlank" }, "headers": { "$ref": "#/$defs/stringMap" }, "timeoutMs": { "$ref": "#/$defs/timeout" }
       },
       "if": { "properties": { "transport": { "const": "stdio" } } },

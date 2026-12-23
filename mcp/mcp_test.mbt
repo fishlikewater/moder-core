@@ -62,6 +62,129 @@ fn fake_stdio_mcp_script() -> String {
   builder.to_string()
 }
 
+fn fake_windows_batch_mcp_script() -> String {
+  let lines : Array[String] = [
+    "const fs = require('node:fs');",
+    "const readline = require('node:readline');",
+    "const { execFileSync } = require('node:child_process');",
+    "let parent = '';",
+    "try {",
+    "  const listing = execFileSync('tasklist', ['/FI', 'PID eq ' + process.ppid, '/FO', 'CSV', '/NH'], { encoding: 'utf8' });",
+    "  parent = (listing.trim().split(',')[0] || '').replaceAll('\"', '');",
+    "} catch {}",
+    "fs.writeFileSync(process.env.MCP_RECEIPT_PATH, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), parent }), 'utf8');",
+    "const rl = readline.createInterface({ input: process.stdin });",
+    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+    "process.stdout.on('error', () => process.exit(0));",
+    "setInterval(() => {}, 1000);",
+    "rl.on('line', (line) => {",
+    "  if (!line.trim()) return;",
+    "  let msg;",
+    "  try { msg = JSON.parse(line); } catch { return; }",
+    "  if (msg.method === 'initialize') send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'batch-fixture', version: '1.0' } } });",
+    "  else if (msg.method === 'notifications/initialized') send({ jsonrpc: '2.0', method: 'notifications/initialized' });",
+    "  else if (msg.method === 'tools/list') send({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'probe', description: 'Probe', inputSchema: { type: 'object' } }] } });",
+    "});",
+  ]
+  let builder = StringBuilder()
+  for line in lines {
+    builder.write_string(line)
+    builder.write_string("\n")
+  }
+  builder.to_string()
+}
+
+fn first_non_empty_line(text : String) -> String {
+  for raw in text.split("\n") {
+    let line = raw.trim().to_owned()
+    if !line.is_empty() {
+      return line
+    }
+  }
+  ""
+}
+
+fn windows_batch_shim(node_exe : String, script : String) -> String {
+  "@echo off\r\n\"" + node_exe + "\" \"" + script + "\" %*\r\n"
+}
+
+fn windows_batch_test_config(
+  name : String,
+  command : String,
+  args : Array[String],
+  receipt_path : String,
+) -> @mcp.McpServerConfig {
+  let env : Map[String, String] = Map([])
+  env.set("MCP_RECEIPT_PATH", receipt_path)
+  {
+    name: name,
+    transport: "stdio",
+    command: command,
+    args: args,
+    env: env,
+    cwd: "",
+    timeout_ms: 30000,
+    url: "",
+    headers: Map([]),
+    enabled: true,
+  }
+}
+
+async fn assert_windows_batch_receipt(
+  receipt_path : String,
+  expected_cwd : String,
+  expected_args : Array[String],
+  native : Bool,
+) -> Unit {
+  let text = @fs.read_text(receipt_path)
+  let doc = @json.parse(text)
+  match doc {
+    Object(map) => {
+      let mut cwd_matched = false
+      match map.get("cwd") {
+        Some(String(value)) =>
+          if @platform.normalize_path(value) == @platform.normalize_path(expected_cwd) {
+            cwd_matched = true
+          }
+        _ => ()
+      }
+      @test.assert_eq(cwd_matched, true)
+      let mut args_matched = false
+      match map.get("args") {
+        Some(Array(items)) => {
+          let mut equal = items.length() == expected_args.length()
+          let mut index = 0
+          while equal && index < items.length() {
+            match items[index] {
+              String(value) =>
+                if value != expected_args[index] {
+                  equal = false
+                }
+              _ => equal = false
+            }
+            index = index + 1
+          }
+          args_matched = equal
+        }
+        _ => ()
+      }
+      @test.assert_eq(args_matched, true)
+      if native {
+        let mut native_parent = false
+        match map.get("parent") {
+          Some(String(value)) =>
+            if value.to_lower() != "cmd.exe" {
+              native_parent = true
+            }
+          _ => ()
+        }
+        @test.assert_eq(native_parent, true)
+      }
+    }
+    _ => @test.fail("expected receipt object")
+  }
+}
+
 test "mcp helpers parse tools call results and sse messages" {
   @test.assert_eq(@mcp.mcp_tool_name("fs", "echo"), "mcp__fs__echo")
   let tools = @mcp.parse_mcp_tools(
@@ -351,6 +474,153 @@ async test "stdio manager applies diff isolates failures and calls tools" {
   @test.assert_eq(echo_again.output, "echo:again")
   manager.close_all()
   @test.assert_eq(test_pid_alive(pid3), false)
+}
+
+#cfg(platform="windows")
+async test "windows stdio mcp launches cmd bat shims and native exe" {
+  let root = @fs.tmpdir(prefix="moder-mcp-win-batch-")
+  let root_norm = @platform.normalize_path(root)
+  let workspace = @platform.path_join(root_norm, "workspace with space")
+  let nested = @platform.path_join(workspace, "nested")
+  let bin_dir = @platform.path_join(root_norm, "bin with space")
+  @fs.mkdir(workspace, recursive=true, allow_existing=true)
+  @fs.mkdir(nested, recursive=true, allow_existing=true)
+  @fs.mkdir(bin_dir, recursive=true, allow_existing=true)
+  let original_path = @env.get_env_var("PATH")
+  let original_pathext = @env.get_env_var("PATHEXT")
+  let manager = @mcp.McpManager::new()
+  defer {
+    @async.protect_from_cancel(async fn() {
+      manager.close_all()
+      match original_path {
+        Some(value) => @env.set_env_var("PATH", value)
+        None => @env.unset_env_var("PATH")
+      }
+      match original_pathext {
+        Some(value) => @env.set_env_var("PATHEXT", value)
+        None => @env.unset_env_var("PATHEXT")
+      }
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch {
+        _ => ()
+      }
+    })
+  }
+  let where_result = @process.run(
+    "where",
+    ["node"],
+    stdout=@process.ProcessOutput::Collect,
+    stderr=@process.ProcessOutput::Discard,
+  )
+  let where_text = try where_result.stdout_text() catch { _ => "" }
+  let node_exe = @platform.normalize_path(first_non_empty_line(where_text))
+  @test.assert_eq(node_exe.is_empty(), false)
+  let script = @platform.path_join(root_norm, "fake batch mcp.cjs")
+  @fs.write_text(script, fake_windows_batch_mcp_script())
+  let shim = windows_batch_shim(node_exe, script)
+  let explicit_bat = @platform.path_join(bin_dir, "explicit tool.bat")
+  let path_cmd = @platform.path_join(bin_dir, "batch-cmd.cmd")
+  let path_bat = @platform.path_join(bin_dir, "batch-bat.bat")
+  let relative_cmd = @platform.path_join(nested, "relative.cmd")
+  @fs.write_text(explicit_bat, shim)
+  @fs.write_text(path_cmd, shim)
+  @fs.write_text(path_bat, shim)
+  @fs.write_text(relative_cmd, shim)
+  let path_value = match original_path {
+    Some(value) => bin_dir + ";" + value
+    None => bin_dir
+  }
+  @env.set_env_var("PATH", path_value)
+  @env.set_env_var("PATHEXT", ".CMD;.BAT;.EXE;.COM")
+  let expected_args : Array[String] = [
+    "space value",
+    "a&b",
+    "q\"q",
+    "%PATH%",
+    "trail\\",
+  ]
+  let explicit_receipt = @platform.path_join(root_norm, "explicit receipt.json")
+  let path_cmd_receipt = @platform.path_join(root_norm, "path cmd receipt.json")
+  let path_bat_receipt = @platform.path_join(root_norm, "path bat receipt.json")
+  let relative_receipt = @platform.path_join(root_norm, "relative receipt.json")
+  let native_receipt = @platform.path_join(root_norm, "native receipt.json")
+  let explicit_args : Array[String] = expected_args.copy()
+  let path_cmd_args : Array[String] = expected_args.copy()
+  let path_bat_args : Array[String] = expected_args.copy()
+  let relative_args : Array[String] = expected_args.copy()
+  let native_args : Array[String] = [script]
+  for arg in expected_args {
+    native_args.push(arg)
+  }
+  let configs : Array[@mcp.McpServerConfig] = [
+    windows_batch_test_config(
+      "explicit_bat",
+      explicit_bat,
+      explicit_args,
+      explicit_receipt,
+    ),
+    windows_batch_test_config(
+      "path_cmd",
+      "batch-cmd",
+      path_cmd_args,
+      path_cmd_receipt,
+    ),
+    windows_batch_test_config(
+      "path_bat",
+      "batch-bat",
+      path_bat_args,
+      path_bat_receipt,
+    ),
+    windows_batch_test_config(
+      "relative_cmd",
+      "nested/relative.cmd",
+      relative_args,
+      relative_receipt,
+    ),
+    windows_batch_test_config(
+      "native_exe",
+      node_exe,
+      native_args,
+      native_receipt,
+    ),
+  ]
+  let applied = manager.apply(configs, workspace)
+  @test.assert_eq(applied.errors.length(), 0)
+  @test.assert_eq(applied.connected.length(), 5)
+  @test.assert_eq(manager.has_tool("mcp__explicit_bat__probe"), true)
+  @test.assert_eq(manager.has_tool("mcp__path_cmd__probe"), true)
+  @test.assert_eq(manager.has_tool("mcp__path_bat__probe"), true)
+  @test.assert_eq(manager.has_tool("mcp__relative_cmd__probe"), true)
+  @test.assert_eq(manager.has_tool("mcp__native_exe__probe"), true)
+  assert_windows_batch_receipt(
+    explicit_receipt,
+    workspace,
+    expected_args,
+    false,
+  )
+  assert_windows_batch_receipt(
+    path_cmd_receipt,
+    workspace,
+    expected_args,
+    false,
+  )
+  assert_windows_batch_receipt(
+    path_bat_receipt,
+    workspace,
+    expected_args,
+    false,
+  )
+  assert_windows_batch_receipt(
+    relative_receipt,
+    workspace,
+    expected_args,
+    false,
+  )
+  assert_windows_batch_receipt(
+    native_receipt,
+    workspace,
+    expected_args,
+    true,
+  )
 }
 
 async fn test_http_respond(

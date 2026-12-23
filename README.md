@@ -7,7 +7,7 @@
 
 **Moder 的可复用 Agent 内核。** 使用 [MoonBit](https://www.moonbitlang.com/) 编写，默认构建为原生 CLI，通过 **MBP v1** 的 stdio NDJSON 协议向 Host 提供服务。项目自带 Core 源码、测试、MBP golden fixtures、JSON Schema 与发布构建脚本，不依赖 Moder 主仓库目录。
 
-[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.2](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
+[文档站点](https://fishlikewater.github.io/moder-core/) · [下载 v0.1.3](https://github.com/fishlikewater/moder-core/releases/tag/v0.1.3) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [问题反馈](https://github.com/fishlikewater/moder-core/issues)
 
 ## 特性
 
@@ -18,7 +18,7 @@
 - **分层可替换系统提示词**：`PromptPlan` 将默认英文提示词拆分为核心块（身份、规划、工具、工程、沟通）、强制不变式（安全与信任边界）以及上下文块（Host、Workspace、Skills、Hooks）。`turn/start` 的 `systemContext.systemPrompt` 非空时只替换核心层，`AGENTS.md`、Skills 目录、显式 `instructions`/`memory` 与 Hook 上下文仍按原语义补充注入。
 - **工具与权限控制**：11 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批与高风险命令检测。
 - **Windows 路径兼容**：接受 `\\?\C:\...`、`\\?\UNC\...` 等 verbatim 路径并归一化为规范路径；超长路径与保留设备名自动使用扩展路径访问，设备/卷命名空间会被明确拒绝。
-- **可扩展能力**：MCP（stdio / HTTP）客户端、Skills 自动发现、Hooks 生命周期与审计记录。
+- **可扩展能力**：MCP（stdio / HTTP）客户端、Skills 自动发现、Hooks 生命周期与审计记录；Windows 下 stdio MCP 可直接解析并启动 `.cmd` / `.bat`，支持 `PATH` / `PATHEXT`、可选非空 `cwd` 与安全参数传递。
 - **可识别的出站请求**：模型 Provider、MCP HTTP 与 `fetch_url` 默认发送 `User-Agent: Moder/<version>`，在 Magpie 等代理分析工具中显示为 `Moder`；Provider/MCP 自定义 headers 可覆盖默认值。
 - **事件溯源会话**：JSONL 事件存储、会话分叉、附件校验、文件检查点/回滚以及会话根目录锁。
 - **可校验发布物**：每个平台产物附带 `manifest.json`、二进制 SHA-256、Schema/fixtures 摘要，并在打包后自检归档完整性。
@@ -29,15 +29,15 @@
 
 | 平台 | 架构 | 下载文件 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.2-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.2-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.2-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.2/moder-core-0.1.2-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.3-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.3/moder-core-0.1.3-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.3-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.3/moder-core-0.1.3-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.3-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.3/moder-core-0.1.3-darwin-arm64.tar.gz) |
 
 ### Windows（PowerShell）
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.2-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.3-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -46,7 +46,7 @@ tar -xzf moder-core-0.1.2-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.2-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.3-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -63,7 +63,7 @@ sha256sum -c SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 
 # Windows PowerShell：与 SHA256SUMS 中的值逐项比对
-Get-FileHash .\moder-core-0.1.2-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.3-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 启动 MBP stdio 服务：
@@ -77,7 +77,7 @@ moder-core serve --stdio
 | 命令 | 说明 |
 | --- | --- |
 | `moder-core serve --stdio` | 以 stdin/stdout 上的 NDJSON 帧提供 MBP v1 服务，日志写入 stderr |
-| `moder-core version` | 输出版本，例如 `moder-core 0.1.2` |
+| `moder-core version` | 输出版本，例如 `moder-core 0.1.3` |
 | `moder-core doctor` | 输出可直接解析的 JSON 诊断信息，包括 `serverInfo`、`buildInfo` 与 `sessionStorage` |
 
 `doctor` 输出示例：
@@ -86,7 +86,7 @@ moder-core serve --stdio
 {
   "ok": true,
   "protocolVersion": "mbp/1",
-  "serverInfo": { "name": "moder-core", "version": "0.1.2", "platform": "win32", "arch": "x64" },
+  "serverInfo": { "name": "moder-core", "version": "0.1.3", "platform": "win32", "arch": "x64" },
   "buildInfo": { "commit": "<commit>", "platform": "win32-x64", "builtAt": "<iso-time>" },
   "sessionStorage": { "root": "C:/Users/<user>/.moder/sessions" }
 }
@@ -102,6 +102,7 @@ MBP（Moder Bridge Protocol）v1 是 Host 与 Core 之间的双向契约：
 - **取消与事件**：支持 `request/cancel`、15 类通知/取消事件，以及稳定的 JSON-RPC 风格错误码。
 - **提示词与上下文**：`turn/start.systemContext` 支持 `systemPrompt`（替换基础提示词）、`instructions`、`memory` 与 `skillsCatalog`，均按声明语义注入。
 - **契约快照**：[schema/mbp-v1.schema.json](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md) 随 Core 版本冻结，覆盖 31 个方法与反向请求、15 个通知/取消、18 个错误码和 11 份 golden fixtures。
+- **MCP 配置**：`config/mcp/set` 的 `mcpServer` 支持可选非空 `cwd`，与 Schema 声明一致；Windows 下 `.cmd` / `.bat` stdio server 由 Core 直接启动。
 
 主要方法分组：
 
@@ -230,7 +231,7 @@ dist/
 {
   "schemaVersion": 1,
   "name": "moder-core",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "mbpVersion": "mbp/1",
   "platform": "win32-x64",
   "binary": "moder-core.exe",
@@ -266,7 +267,7 @@ dist/
 
 ### Tag 与 GitHub Release
 
-推送 `v*` tag（例如 `v0.1.2`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
+推送 `v*` tag（例如 `v0.1.3`）时，同一工作流在三平台构建完成后会自动创建 GitHub Release，并附加：
 
 - `moder-core-<version>-win32-x64.tar.gz`
 - `moder-core-<version>-linux-x64.tar.gz`

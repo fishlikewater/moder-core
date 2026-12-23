@@ -259,16 +259,24 @@ async fn stdio_connect(
   cwd : String,
   timeout_ms : Int,
 ) -> (StdioConnection?, Array[McpTool], String) {
+  let working_dir = if cwd.is_empty() { "." } else { cwd }
+  let (launch_command, launch_args, launch_env) = resolve_windows_mcp_launch(
+    config.command,
+    config.args,
+    working_dir,
+  )
   let extra_env : Map[String, String] = Map([])
   for key, value in config.env {
     extra_env.set(key, value)
   }
-  let working_dir = if cwd.is_empty() { "." } else { cwd }
+  for key, value in launch_env {
+    extra_env.set(key, value)
+  }
   let spawned = try {
     Some(
       @process.spawn_orphan(
-        @platform.to_os_path(config.command),
-        config.args,
+        @platform.to_os_path(launch_command),
+        launch_args,
         extra_env=extra_env,
         inherit_env=true,
         stdin=@process.ProcessInput::FeedFromParent,

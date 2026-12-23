@@ -2,6 +2,20 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.3] - 2026-12-23
+
+支持 Windows 下直接启动 `.cmd` / `.bat` MCP server，并同步 MBP 的可选 `mcpServer.cwd` 声明。
+
+### Added
+
+- Windows stdio MCP 启动层按显式路径、相对路径与 `PATH` / `PATHEXT` 解析 `.cmd` / `.bat`，通过 `cmd.exe /d /s /c` 与单次环境变量展开传递含空格、`&`、引号、`%` 与尾随反斜杠的参数，并保持 workspace 工作目录。
+- MBP v1 Schema 的 `mcpServer` 显式声明可选非空 `cwd`。
+
+### Fixed
+
+- 修复 Windows 上 Core 直接 spawn `.cmd` / `.bat` MCP server 失败的问题；`.exe` / `.com` 与非 Windows 命令保持原启动方式。
+- 含 CR/LF/NUL 的命令或参数不会被批处理包装，避免命令行注入。
+
 ## [v0.1.2] - 2026-12-22
 
 统一所有出站 HTTP 请求的客户端标识为 `Moder/<version>`，并集中管理构建版本信息。
@@ -60,3 +74,4 @@
 [v0.1.0]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.0
 [v0.1.1]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1
 [v0.1.2]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2
+[v0.1.3]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.3
