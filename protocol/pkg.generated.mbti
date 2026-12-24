@@ -60,6 +60,8 @@ pub fn json_uint(UInt64) -> @json.Json
 
 pub let protocol_version : String
 
+pub fn provider_error_data(@model.ProviderFailure) -> Map[String, @json.Json]
+
 pub async fn run_title_generation(Server, TitleJob) -> Unit
 
 pub fn sanitize_generated_title(String) -> String?

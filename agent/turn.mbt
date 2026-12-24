@@ -194,12 +194,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         is_cancelled,
       )
     } catch {
-      _ =>
-        @model.ModelOutcome::Failed({
-          message: "provider request failed",
-          status: 0,
-          retryable: true,
-        })
+      _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
     }
     match outcome {
       @model.ModelOutcome::Ok(result) => {
@@ -326,6 +321,9 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   match failure {
     Some(failed) => {
       server.complete_turn_for(session_id, turn_id, generation)
+      let error = @protocol.provider_error_data(failed)
+      error.set("code", Json::string("provider_error"))
+      error.set("message", Json::string(failed.message))
       server.emit_event(
         session_id,
         generation,
@@ -333,14 +331,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         make_obj([
           ("turnId", Json::string(turn_id)),
           ("stopReason", Json::string("error")),
-          (
-            "error",
-            make_obj([
-              ("code", Json::string("provider_error")),
-              ("message", Json::string(failed.message)),
-              ("retryable", Json::boolean(failed.retryable)),
-            ]),
-          ),
+          ("error", Json::object(error)),
         ]),
       )
       server.emit_session_updated(session_id, generation)

@@ -60,6 +60,8 @@ pub(all) struct ProviderFailure {
   message : String
   status : Int
   retryable : Bool
+  category : String
+  provider_code : String?
 }
 
 pub(all) enum ModelOutcome {

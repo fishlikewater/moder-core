@@ -2,6 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.4] - 2026-12-24
+
+模型 Provider 调用失败时，Core 会向 Host 返回可读且脱敏的错误提示与结构化分类，而不是笼统的 `provider request failed`。
+
+### Added
+
+- `turn/completed` 的 `error` 与 `session/compact` 的 `error.data` 新增 `category`、`status` 和可选 `providerCode`，保留 `retryable` 与可读的 `message`；MBP v1 Schema 与 Provider 错误样例同步声明这些可选字段。
+- 统一从 OpenAI Chat Completions、OpenAI Responses 与 Anthropic 的 HTTP 错误正文、SSE 错误事件（含纯文本 `data:`）以及 HTTP 200 中携带的错误体提取服务商提示。
+
+### Fixed
+
+- 余额或额度不足（如 `insufficient_quota`、`insufficient_user_quota`、HTTP 402 或“余额不足”提示）不再按临时限流自动重试；普通 429 限流与 5xx 仍按退避策略重试。
+- 对进入 UI 与会话日志的服务商错误进行凭据脱敏、长度限制与 HTML／畸形正文过滤，避免泄露 API Key 或敏感请求头。
+- 模型调用失败通过 `turn/completed(stopReason="error")` 正常结束回合并持久化，前端可通过 `session/events` 回放，同一会话仍可继续调用与压缩。
+
 ## [v0.1.3] - 2026-12-23
 
 支持 Windows 下直接启动 `.cmd` / `.bat` MCP server，并同步 MBP 的可选 `mcpServer.cwd` 声明。
@@ -75,3 +90,4 @@
 [v0.1.1]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.1
 [v0.1.2]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2
 [v0.1.3]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.3
+[v0.1.4]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.4

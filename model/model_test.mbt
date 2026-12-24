@@ -16,7 +16,7 @@ test "openai SSE data parses text reasoning usage done and error" {
     _ => @test.fail("expected done")
   }
   match @model.openai_parse_data("{\"error\":{\"message\":\"boom\"}}") {
-    ErrorDelta(_) => ()
+    ErrorDelta(message) => @test.assert_eq(message, "boom")
     _ => @test.fail("expected error delta")
   }
   match @model.openai_parse_data("not json") {
@@ -726,7 +726,7 @@ test "anthropic SSE data parses text usage stop and error" {
     _ => @test.fail("expected done")
   }
   match @model.anthropic_parse_data("{\"type\":\"error\",\"error\":{\"message\":\"bad\"}}") {
-    ErrorDelta(_) => ()
+    ErrorDelta(message) => @test.assert_eq(message, "bad")
     _ => @test.fail("expected error delta")
   }
 }
@@ -834,6 +834,7 @@ async test "stream_chat stops after retry exhaustion with retryable failure" {
     match outcome {
       Failed(failure) => {
         @test.assert_eq(failure.status, 429)
+        @test.assert_eq(failure.category, "rate_limit")
         @test.assert_eq(failure.retryable, true)
       }
       _ => @test.fail("expected retryable failure after exhaustion")
@@ -956,7 +957,11 @@ async test "stream_chat does not retry after streamed delta or stream error" {
       fn() { false },
     )
     match outcome {
-      Failed(failure) => @test.assert_eq(failure.status, 200)
+      Failed(failure) => {
+        @test.assert_eq(failure.status, 200)
+        @test.assert_eq(failure.message.contains("stream broke"), true)
+        @test.assert_eq(failure.retryable, false)
+      }
       _ => @test.fail("expected stream error failure")
     }
     @test.assert_eq(deltas.length(), 1)

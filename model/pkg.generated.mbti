@@ -53,7 +53,10 @@ pub(all) struct ProviderFailure {
   message : String
   status : Int32
   retryable : Bool
+  category : String
+  provider_code : String?
 }
+pub fn ProviderFailure::network(message? : String, status? : Int32) -> Self
 
 pub(all) struct ProviderModel {
   id : String

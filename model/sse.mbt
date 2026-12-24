@@ -23,9 +23,8 @@ pub fn openai_parse_data(data : String) -> SseDelta {
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
   match doc {
     Object(obj) => {
-      match obj.get("error") {
-        Some(_) => return ErrorDelta("provider stream error")
-        None => ()
+      if stream_error(obj) is Some(error) {
+        return error
       }
       let mut text_delta : String? = None
       let mut reasoning_delta : String? = None
@@ -155,6 +154,9 @@ pub fn anthropic_parse_data(data : String) -> SseDelta {
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
   match doc {
     Object(obj) => {
+      if stream_error(obj) is Some(error) {
+        return error
+      }
       let event_type = match string_field(obj, "type") {
         Some(value) => value
         None => ""
@@ -258,9 +260,6 @@ pub fn anthropic_parse_data(data : String) -> SseDelta {
       if event_type == "message_stop" {
         return Done
       }
-      if event_type == "error" {
-        return ErrorDelta("provider stream error")
-      }
       Noop
     }
     _ => Noop
@@ -282,30 +281,6 @@ fn int_field_or(obj : Map[String, Json], key : String, fallback : Int) -> Int {
   match int_field(obj, key) {
     Some(value) => value
     None => fallback
-  }
-}
-
-fn responses_error_message(obj : Map[String, Json]) -> String {
-  let direct = string_field_or(obj, "message", "")
-  if !direct.is_empty() {
-    return direct
-  }
-  match obj.get("error") {
-    Some(Object(error_obj)) => {
-      let nested = string_field_or(error_obj, "message", "")
-      if !nested.is_empty() {
-        nested
-      } else {
-        "provider stream error"
-      }
-    }
-    Some(String(text)) =>
-      if !text.is_empty() {
-        text
-      } else {
-        "provider stream error"
-      }
-    _ => "provider stream error"
   }
 }
 
@@ -413,6 +388,9 @@ pub fn responses_parse_data(data : String) -> SseDelta {
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
   match doc {
     Object(obj) => {
+      if stream_error(obj) is Some(error) {
+        return error
+      }
       let event_type = string_field_or(obj, "type", "")
       if event_type == "response.output_text.delta" ||
         event_type == "response.refusal.delta" {
@@ -543,21 +521,6 @@ pub fn responses_parse_data(data : String) -> SseDelta {
           Some(Object(response_obj)) => return responses_usage_delta(response_obj)
           _ => return Noop
         }
-      }
-      if event_type == "response.failed" {
-        match obj.get("response") {
-          Some(Object(response_obj)) =>
-            match response_obj.get("error") {
-              Some(Object(error_obj)) => return ErrorDelta(
-                responses_error_message(error_obj),
-              )
-              _ => return ErrorDelta("provider stream error")
-            }
-          _ => return ErrorDelta("provider stream error")
-        }
-      }
-      if event_type == "error" || obj.contains("error") {
-        return ErrorDelta(responses_error_message(obj))
       }
       Noop
     }

@@ -56,6 +56,18 @@ pub fn json_int(value : Int) -> Json {
   Json::number(value.to_double(), repr=value.to_string())
 }
 
+pub fn provider_error_data(failure : @model.ProviderFailure) -> Map[String, Json] {
+  let data : Map[String, Json] = Map([
+    ("status", json_int(failure.status)),
+    ("category", Json::string(failure.category)),
+    ("retryable", Json::boolean(failure.retryable)),
+  ])
+  if failure.provider_code is Some(code) {
+    data.set("providerCode", Json::string(code))
+  }
+  data
+}
+
 pub fn success_response(id : Json, result : Json) -> Json {
   make_object([
     ("jsonrpc", Json::string("2.0")),

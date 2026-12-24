@@ -1,20 +1,3 @@
-fn compact_error_provider(
-  id : Json,
-  status : Int,
-  retryable : Bool,
-  message : String,
-) -> Json {
-  error_response(
-    id,
-    err_provider_error,
-    message,
-    make_object([
-      ("status", json_int(status)),
-      ("retryable", Json::boolean(retryable)),
-    ]),
-  )
-}
-
 pub async fn Server::handle_session_compact(
   self : Server,
   id : Json,
@@ -76,12 +59,7 @@ pub async fn Server::handle_session_compact(
       never_cancelled,
     )
   } catch {
-    _ =>
-      @model.ModelOutcome::Failed({
-        message: "provider request failed",
-        status: 0,
-        retryable: true,
-      })
+    _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
   }
   match outcome {
     @model.ModelOutcome::Ok(result) => {
@@ -124,18 +102,18 @@ pub async fn Server::handle_session_compact(
       )
     }
     @model.ModelOutcome::Cancelled =>
-      compact_error_provider(
+      error_response(
         id,
-        0,
-        false,
+        err_provider_error,
         "provider_error: compaction cancelled",
+        make_object([("status", json_int(0)), ("retryable", Json::boolean(false))]),
       )
     @model.ModelOutcome::Failed(failure) =>
-      compact_error_provider(
+      error_response(
         id,
-        failure.status,
-        failure.retryable,
+        err_provider_error,
         "provider_error: " + failure.message,
+        Json::object(provider_error_data(failure)),
       )
   }
 }

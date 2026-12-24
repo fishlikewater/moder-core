@@ -249,7 +249,7 @@
       "name": "provider_error",
       "direction": "bridge->core",
       "method": "session/compact",
-      "notes": "模型 Provider 调用失败；HTTP 429 标记 retryable:true",
+      "notes": "模型服务暂时限流，可重试。同为 HTTP 429 的 insufficient_quota 则不可重试。",
       "frame": {
         "jsonrpc": "2.0",
         "id": 11,
@@ -263,9 +263,11 @@
         "id": 11,
         "error": {
           "code": -32005,
-          "message": "provider_error: rate limited by provider",
+          "message": "provider_error: 模型服务请求过于频繁，请稍后重试。服务商提示（HTTP 429）：rate limited by provider",
           "data": {
             "status": 429,
+            "category": "rate_limit",
+            "providerCode": "rate_limit_exceeded",
             "retryable": true
           }
         }

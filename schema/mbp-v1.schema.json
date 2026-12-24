@@ -204,6 +204,15 @@
     "failure": { "type": "object", "required": ["message"], "properties": {
       "message": { "type": "string" }, "code": { "type": "string" }
     } },
+    "providerFailureData": {
+      "type": "object", "required": ["retryable"],
+      "properties": {
+        "retryable": { "type": "boolean" },
+        "status": { "type": "integer", "description": "实际 HTTP 状态码；未收到响应为 0，流内报错可能为 200。" },
+        "category": { "$ref": "#/$defs/nonBlank", "description": "Core 归一化的错误类别，如 insufficient_quota 或 rate_limit。" },
+        "providerCode": { "$ref": "#/$defs/nonBlank", "description": "可安全展示的上游错误码。" }
+      }
+    },
     "toolResult": {
       "type": "object", "required": ["ok", "isError"],
       "oneOf": [
@@ -313,7 +322,7 @@
         "message": { "$ref": "#/$defs/text" }, "data": { "type": "object" }
       },
       "if": { "properties": { "code": { "const": -32005 } } },
-      "then": { "properties": { "data": { "type": "object", "required": ["retryable"], "properties": { "retryable": { "type": "boolean" }, "status": { "type": "integer" } } } } }
+      "then": { "properties": { "data": { "$ref": "#/$defs/providerFailureData" } } }
     },
     "response": {
       "type": "object", "required": ["jsonrpc", "id"],
@@ -373,7 +382,7 @@
       "$ref": "#/$defs/turnId", "type": "object", "required": ["stopReason"],
       "properties": {
         "stopReason": { "enum": ["end_turn", "cancelled", "max_steps", "error"] }, "messageId": { "type": "string" },
-        "error": { "$ref": "#/$defs/failure", "type": "object", "required": ["code", "retryable"], "properties": { "retryable": { "type": "boolean" } } }
+        "error": { "allOf": [{ "$ref": "#/$defs/failure" }, { "$ref": "#/$defs/providerFailureData" }], "type": "object", "required": ["code"] }
       },
       "if": { "required": ["error"] }, "then": { "properties": { "stopReason": { "enum": ["error", "cancelled"] } } }
     },

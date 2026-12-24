@@ -1,6 +1,6 @@
 name = "moder/core"
 
-version = "0.1.3"
+version = "0.1.4"
 
 preferred_target = "native"
 

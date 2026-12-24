@@ -518,14 +518,6 @@ fn apply_usage(
   }
 }
 
-fn failed_outcome(
-  message : String,
-  status : Int,
-  retryable : Bool,
-) -> ModelOutcome {
-  Failed({ message: message, status: status, retryable: retryable })
-}
-
 pub fn parse_retry_after_ms(value : String) -> Int {
   let trimmed = value.trim()
   if trimmed.is_empty() {
@@ -741,18 +733,18 @@ fn ordered_tool_calls(pending : Array[PendingToolCall]) -> Array[ModelToolCall] 
 
 async fn run_sse_stream(
   url : String,
-  headers : Map[@http.CaseInsensitiveString, String],
+  config : ProviderConfig,
   body : String,
   parse : (String) -> SseDelta,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
 ) -> (ModelOutcome, Int) {
-  let conn = try @http.post_stream(url, headers=headers) catch {
+  let conn = try @http.post_stream(url, headers=build_headers(config)) catch {
     _ =>
       return if @async.is_being_cancelled() || is_cancelled() {
         (Cancelled, 0)
       } else {
-        (failed_outcome("provider connection failed", 0, true), 0)
+        (Failed(ProviderFailure::network(message="无法连接模型服务，请检查网络、代理和服务地址。")), 0)
       }
   }
   defer conn.close()
@@ -766,7 +758,7 @@ async fn run_sse_stream(
     return if @async.is_being_cancelled() || is_cancelled() {
       (Cancelled, 0)
     } else {
-      (failed_outcome("provider request write failed", 0, true), 0)
+      (Failed(ProviderFailure::network(message="向模型服务发送请求失败，请检查网络后重试。")), 0)
     }
   }
   let resp = try conn.end_request() catch {
@@ -774,7 +766,7 @@ async fn run_sse_stream(
       return if @async.is_being_cancelled() || is_cancelled() {
         (Cancelled, 0)
       } else {
-        (failed_outcome("provider request failed", 0, true), 0)
+        (Failed(ProviderFailure::network()), 0)
       }
   }
   let status = resp.code.to_int()
@@ -783,14 +775,11 @@ async fn run_sse_stream(
       Some(value) => parse_retry_after_ms(value)
       None => 0
     }
-    return (
-      failed_outcome(
-        "provider returned HTTP " + status.to_string(),
-        status,
-        status == 429 || status >= 500,
-      ),
-      retry_after_ms,
-    )
+    let detail = http_error_detail(read_error_body(conn))
+    if @async.is_being_cancelled() || is_cancelled() {
+      return (Cancelled, 0)
+    }
+    return (Failed(provider_failure(status, detail, config)), retry_after_ms)
   }
   let text_buf = StringBuilder()
   let reasoning_buf = StringBuilder()
@@ -800,6 +789,9 @@ async fn run_sse_stream(
   let mut output_tokens = 0
   let mut cache_read = 0
   let mut cache_write = 0
+  let mut error_event = false
+  let mut saw_data = false
+  let mut plain_error : String? = None
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
       return (Cancelled, 0)
@@ -809,15 +801,44 @@ async fn run_sse_stream(
         return if @async.is_being_cancelled() || is_cancelled() {
           (Cancelled, 0)
         } else {
-          (failed_outcome("provider stream read failed", status, true), 0)
+          (Failed(ProviderFailure::network(message="模型响应中断，请检查网络后重试。", status~)), 0)
         }
     }
     match line_opt {
       None => break
       Some(line) => {
         match sse_payload(line) {
-          None => ()
+          None => {
+            let trimmed = line.trim()
+            if trimmed.has_prefix("event:") {
+              let event = trimmed[6:].trim()
+              error_event = event == "error" || event == "response.failed"
+            } else if trimmed.is_empty() {
+              error_event = false
+            } else if !saw_data && trimmed.has_prefix("{") {
+              let json = if trimmed.has_suffix("}") {
+                line
+              } else {
+                line + "\n" + read_error_body(conn)
+              }
+              if @async.is_being_cancelled() || is_cancelled() {
+                return (Cancelled, 0)
+              }
+              return (Failed(provider_failure(status, response_detail(json), config)), 0)
+            } else if !saw_data && !trimmed.has_prefix(":") &&
+              !trimmed.has_prefix("id:") && !trimmed.has_prefix("retry:") {
+              plain_error = if plain_error is None && line.length() <= 16384 {
+                Some(line)
+              } else {
+                Some("")
+              }
+            }
+          }
           Some(payload) => {
+            saw_data = true
+            if error_event {
+              return (Failed(provider_failure(status, response_detail(payload), config)), 0)
+            }
             let delta = parse(payload)
             match delta {
               TextDelta(text) => {
@@ -902,19 +923,8 @@ async fn run_sse_stream(
                 cache_write = next_write
               }
               Done => break
-              ErrorDelta(message) =>
-                return (
-                  failed_outcome(
-                    if message.is_empty() {
-                      "provider stream error"
-                    } else {
-                      message
-                    },
-                    status,
-                    false,
-                  ),
-                  0,
-                )
+              ErrorDelta(_) =>
+                return (Failed(provider_failure(status, response_detail(payload), config)), 0)
               Noop => ()
             }
           }
@@ -924,6 +934,10 @@ async fn run_sse_stream(
   }
   if @async.is_being_cancelled() || is_cancelled() {
     return (Cancelled, 0)
+  }
+  if !saw_data {
+    let detail = response_detail(plain_error.unwrap_or(""))
+    return (Failed(provider_failure(status, detail, config)), 0)
   }
   (
     Ok({
@@ -959,7 +973,7 @@ async fn sleep_cancelable(ms : Int, is_cancelled : () -> Bool) -> Unit {
 
 async fn run_sse_with_retries(
   url : String,
-  headers : Map[@http.CaseInsensitiveString, String],
+  config : ProviderConfig,
   body : String,
   parse : (String) -> SseDelta,
   on_delta : async (String, String) -> Unit,
@@ -981,7 +995,7 @@ async fn run_sse_with_retries(
     }
     let (outcome, retry_after_ms) = run_sse_stream(
       url,
-      headers,
+      config,
       body,
       parse,
       tracked_on_delta,
@@ -1009,7 +1023,7 @@ async fn run_sse_with_retries(
 
 async fn stream_sse(
   url : String,
-  headers : Map[@http.CaseInsensitiveString, String],
+  config : ProviderConfig,
   body : String,
   parse : (String) -> SseDelta,
   on_delta : async (String, String) -> Unit,
@@ -1028,7 +1042,7 @@ async fn stream_sse(
         group.return_immediately()
       })
       result = Some(
-        run_sse_with_retries(url, headers, body, parse, on_delta, is_cancelled),
+        run_sse_with_retries(url, config, body, parse, on_delta, is_cancelled),
       )
     })
   })
@@ -1047,7 +1061,6 @@ pub async fn stream_agent(
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
 ) -> ModelOutcome {
-  let headers = build_headers(config)
   let max_tokens = match config.find_model(model_id) {
     Some(model) => model.max_output
     None => 1024
@@ -1055,7 +1068,7 @@ pub async fn stream_agent(
   if config.kind == "anthropic" {
     stream_sse(
       anthropic_url(config.base_url),
-      headers,
+      config,
       anthropic_body_from_messages(
         model_id,
         messages,
@@ -1070,7 +1083,7 @@ pub async fn stream_agent(
   } else if config.kind == "openai-compatible" {
     stream_sse(
       openai_url(config.base_url),
-      headers,
+      config,
       openai_body_from_messages(model_id, messages, tools, system_text).stringify(),
       openai_parse_data,
       on_delta,
@@ -1079,7 +1092,7 @@ pub async fn stream_agent(
   } else if config.kind == "openai-responses" {
     stream_sse(
       openai_responses_url(config.base_url),
-      headers,
+      config,
       openai_responses_body_from_messages(
         model_id,
         messages,
@@ -1092,7 +1105,13 @@ pub async fn stream_agent(
       is_cancelled,
     )
   } else {
-    failed_outcome("unsupported provider kind: " + config.kind, 0, false)
+    Failed({
+      message: "不支持当前模型服务协议，请检查 Provider 配置。",
+      status: 0,
+      retryable: false,
+      category: "invalid_request",
+      provider_code: None,
+    })
   }
 }
 
