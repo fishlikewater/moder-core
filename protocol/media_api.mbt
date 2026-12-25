@@ -4,9 +4,9 @@ pub(all) enum ImageGenerationTarget {
   Unavailable(String, String, String)
 }
 
-pub struct MediaJob {
-  priv provider : @model.ProviderConfig
-  priv state : MediaState
+struct MediaJob {
+  provider : @model.ProviderConfig
+  state : MediaState
 }
 
 struct MediaState {
