@@ -9,15 +9,16 @@
 
 [文档站点](https://fishlikewater.github.io/moder-core/) · [Releases](https://github.com/fishlikewater/moder-core/releases) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [CHANGELOG](CHANGELOG.md) · [Issues](https://github.com/fishlikewater/moder-core/issues)
 
-当前版本 `v0.1.5`（2026-12-25），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
+当前版本 `v0.1.6`（2026-12-25），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
 
 ## 包含什么
 
 - **Agent 回合**：Anthropic、OpenAI Chat Completions、OpenAI Responses；支持图片输入、上下文预算、流式调用、工具循环、重试/编辑/打断、上下文压缩、目标调度、后台任务与子 Agent。
 - **模型错误处理**：余额不足、认证失败、限流等模型服务错误返回脱敏的可读提示与结构化 `category`／`status`／`providerCode`，余额不足不自动重试。
-- **工具与权限**：11 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批和高风险命令检测。
+- **图片生成**：[MBP 异步媒体任务](#图片生成)和 `image_generate` 工具共用图片服务；生成文件保存在会话目录 artifacts，协议只返回图片元数据。
+- **工具与权限**：12 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批和高风险命令检测。
 - **扩展与会话**：MCP（stdio / HTTP）、Skills、Hooks；JSONL 事件日志、会话分叉、检查点/回滚与会话根锁。
-- **协议与发布**：MBP v1 Schema 与 11 份 golden fixtures；三平台原生归档，附带 `manifest.json` 和 SHA-256。
+- **协议与发布**：MBP v1 Schema 与 12 份 golden fixtures；三平台原生归档，附带 `manifest.json` 和 SHA-256。
 - **实现约定**：`PromptPlan` 分层装配系统提示词；Responses 使用 `instructions`；出站 HTTP 默认 `User-Agent: Moder/<version>`。
 
 ## 快速开始
@@ -26,15 +27,15 @@
 
 | 平台 | 架构 | 下载 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.5-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.5/moder-core-0.1.5-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.5-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.5/moder-core-0.1.5-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.5-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.5/moder-core-0.1.5-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.6-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.6-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.6-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-darwin-arm64.tar.gz) |
 
 **Windows（PowerShell）**
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.5-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.6-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -43,7 +44,7 @@ tar -xzf moder-core-0.1.5-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.5-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.6-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -52,7 +53,7 @@ tar -xzf moder-core-0.1.5-linux-x64.tar.gz -C moder-core-linux-x64
 
 ```bash
 mkdir -p moder-core-darwin-arm64
-tar -xzf moder-core-0.1.5-darwin-arm64.tar.gz -C moder-core-darwin-arm64
+tar -xzf moder-core-0.1.6-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
 ./moder-core-darwin-arm64/moder-core doctor
 ```
@@ -70,7 +71,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\moder-core-0.1.5-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.6-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 ```text
@@ -89,7 +90,7 @@ moder-core serve --stdio
 
 MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initialize` 必须为首帧。Host 可发起常规请求，Core 可通过 `host/tool/*` 与 `host/interaction/request` 反向调用 Host，并支持 `request/cancel`。
 
-当前契约覆盖 31 个方法与反向请求、15 个通知/取消、18 个错误码和 11 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
+当前源码契约覆盖 34 个方法与反向请求、17 个通知/取消、19 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
 
 **协议演进规则**
 
@@ -128,7 +129,29 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 
 Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安全校验；这是传输层保护，不代表所有 Provider 的图片限制或计费规则。下游可以根据具体模型配置更严格地预检。
 
-`usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。`context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示用本次 Provider 返回的 `input_tokens` 校准；`unknown` 表示模型没有配置 `contextWindow`。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责图片/视频生成。
+`usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。`context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示用本次 Provider 返回的 `input_tokens` 校准；`unknown` 表示模型没有配置 `contextWindow`。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责视频生成。
+
+### 图片生成
+
+**先检查能力，再配置模型。** `initialize` 或 `server/info` 返回 `result.capabilities.media: true` 表示 Core 支持媒体任务，不代表上游已开通生图。Host 在 `config/providers/set` 的 `openai-compatible` 或 `openai-responses` Provider 中增加 `"imageModels":[{"id":"img-1"}]`，使用上游实际支持的 ID。数组不可为空，ID 在同一 Provider 内不可重复。聊天模型仍由 `models` 声明。
+
+**Host 直接生图。** 对已有会话发送以下 NDJSON 请求。第一条响应只表示受理；使用实际返回的 `jobId` 查询或取消，不要重复提交。完整帧见 [media.json](fixtures/mbp/media.json)。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"media/generate","params":{"sessionId":"s1","prompt":"雪地里的一只红狐","model":{"providerId":"p1","modelId":"img-1"},"count":1,"size":"1024x1024"}}
+{"jsonrpc":"2.0","id":1,"result":{"accepted":true,"jobId":"media_123_1","sessionId":"s1","model":{"providerId":"p1","modelId":"img-1"},"status":"queued"}}
+{"jsonrpc":"2.0","id":2,"method":"media/status","params":{"jobId":"media_123_1"}}
+{"jsonrpc":"2.0","id":3,"method":"media/cancel","params":{"jobId":"media_123_1"}}
+```
+
+- **选模**：省略 `model.providerId` 使用会话 Provider；省略 `model.modelId` 时优先用已列入该 Provider `imageModels` 的当前会话模型，否则用列表第一项。不自动切换 Provider。参数错误返回 `-32602`，未配置目标返回 `-32006`，均不发起请求。
+- **状态**：任务进入 `running` 时发送 `media/started`，终态统一发 `media/completed`。按 `status` 区分 `completed`、`failed` 和 `cancelled`，排队时取消可跳过 `running`。`media/status` 可查询当前进程的活动任务及最近 256 个终态；找不到时返回 `-32013`。进程重启后用 `session/events` 回放已持久化的事件，不会自动重新提交。
+- **结果**：`images[]` 只有 `artifactPath`、`mimeType`、`sizeBytes`。PNG、JPEG、WebP 文件写入会话目录 `artifacts/images/`，不将图片字节、下载链接或 Provider 凭据送入工具输出或会话事件。快照会记录 `prompt`，请勿在提示词中放置密钥。失败时直接展示 `error.message`，并按 `code`、`category`、`retryable`、`status` 和可选 `providerCode` 处理。
+- **取消**：`media/cancel` 返回 `cancelled:true` 表示已接受取消，最终以终态事件为准；终态后再取消返回 `false`。也可发送 `request/cancel` 通知，令 `params.id` 等于 **jobId**。删除会话或关闭 Core 会取消关联任务。停止本地请求不保证上游停止生成或免于计费。
+
+**模型工具调用。** 配置图片模型后，`image_generate` 通过既有工具循环执行；`providerId`、`modelId` 为顶层可选参数。工具受 `toolPolicy`、Hooks 和 `network` 权限约束：`plan` 拒绝，`build`、`edit`、`guarded` 需审批，`yolo` 允许。监听 `tool/started` 和 `tool/completed`，首张图片路径在 `artifactPath`，通过 `turn/interrupt` 取消。工具不额外创建 `media/*` 任务。Host 直接调用 `media/generate` 不走工具审批，应由 Host 确认用户意图。
+
+**上游与限制。** Core 调用 `POST {baseUrl}/images/generations`，接受 `b64_json` 或 HTTP(S) 下载地址，下载不携带 Provider 凭据。`prompt` 最长 16000 字符，`count` 默认 1、最多 4，`size` 和 `quality` 分别最多 64、32 字符，具体可用值由上游决定。单图最多 12 MiB、合计 32 MiB、响应体 64 MiB。单次尝试超时 180 秒，仅对可重试的限流或服务端错误最多重试两次；余额不足、超时、连接中断、图片解析和落盘失败不自动重试。当前支持文生图，不含编辑、变体及视频生成。
 
 ## 环境变量
 

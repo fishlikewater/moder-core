@@ -28,7 +28,7 @@ test "schema validation rejects missing fields and wrong types" {
     }
     None => fail("todo_write definition missing")
   }
-  assert_eq(@tools.builtin_tool_definitions().length(), 11)
+  assert_eq(@tools.builtin_tool_definitions().length(), 12)
   match @tools.find_builtin_definition("task") {
     Some(definition) => {
       let missing = @json.parse("{\"description\":\"x\"}")
@@ -46,6 +46,33 @@ test "schema validation rejects missing fields and wrong types" {
       assert_true(@tools.validate_tool_input(definition.input_schema, bad) is Some(_))
     }
     None => fail("shell definition missing")
+  }
+  match @tools.find_builtin_definition("image_generate") {
+    Some(definition) => {
+      let good = @json.parse("{\"prompt\":\"draw a cat\",\"count\":2,\"size\":\"1024x1024\"}")
+      assert_eq(@tools.validate_tool_input(definition.input_schema, good), None)
+      let missing_prompt = @json.parse("{\"providerId\":\"p1\"}")
+      assert_true(
+        @tools.validate_tool_input(definition.input_schema, missing_prompt) is Some(_),
+      )
+      let bad_count = @json.parse("{\"prompt\":\"draw a cat\",\"count\":1.5}")
+      assert_true(
+        @tools.validate_tool_input(definition.input_schema, bad_count) is Some(_),
+      )
+      let zero_count = @json.parse("{\"prompt\":\"draw a cat\",\"count\":0}")
+      assert_true(
+        @tools.validate_tool_input(definition.input_schema, zero_count) is Some(_),
+      )
+      let high_count = @json.parse("{\"prompt\":\"draw a cat\",\"count\":5}")
+      assert_true(
+        @tools.validate_tool_input(definition.input_schema, high_count) is Some(_),
+      )
+      let empty_prompt = @json.parse("{\"prompt\":\"\"}")
+      assert_true(
+        @tools.validate_tool_input(definition.input_schema, empty_prompt) is Some(_),
+      )
+    }
+    None => fail("image_generate definition missing")
   }
 }
 

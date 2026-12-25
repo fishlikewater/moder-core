@@ -195,6 +195,35 @@ fn read_session_id_param(
   }
 }
 
+fn parse_image_models(kind : String, value : Json?) -> Result[Array[String], String] {
+  let items = match value {
+    None => return Ok([])
+    Some(Array(items)) if !items.is_empty() => items
+    _ => return Err("imageModels must be a non-empty array")
+  }
+  if kind != "openai-compatible" && kind != "openai-responses" {
+    return Err("imageModels requires openai-compatible or openai-responses")
+  }
+  let models : Array[String] = []
+  let seen : Map[String, Bool] = Map([])
+  for item in items {
+    let fields = match item {
+      Object(fields) => fields
+      _ => return Err("imageModels entries must be objects")
+    }
+    let name = match fields.get("id") {
+      Some(String(name)) if !name.trim().is_empty() => name.trim().to_owned()
+      _ => return Err("image model id must be a non-empty string")
+    }
+    if seen.contains(name) {
+      return Err("image model id must be unique per provider")
+    }
+    seen.set(name, true)
+    models.push(name)
+  }
+  Ok(models)
+}
+
 fn Server::handle_provider_set(
   self : Server,
   id : Json,
@@ -211,6 +240,7 @@ fn Server::handle_provider_set(
       )
   }
   let parsed : Map[String, @model.ProviderConfig] = Map([])
+  let parsed_image_models : Map[String, Array[String]] = Map([])
   let ids : Array[String] = []
   for item in items {
     let obj = match item {
@@ -256,6 +286,11 @@ fn Server::handle_provider_set(
         "expected anthropic|openai-compatible|openai-responses",
         "invalid_params: provider kind must be anthropic|openai-compatible|openai-responses",
       )
+    }
+    let image_models = match parse_image_models(kind, obj.get("imageModels")) {
+      Ok(values) => values
+      Err(reason) =>
+        return invalid_params_response(id, "providers", reason, "invalid_params: " + reason)
     }
     let base_url = match obj.get("baseUrl") {
       Some(String(value)) =>
@@ -405,9 +440,13 @@ fn Server::handle_provider_set(
       models: models,
       headers: headers,
     })
+    if !image_models.is_empty() {
+      parsed_image_models.set(provider_id, image_models)
+    }
     ids.push(provider_id)
   }
   self.providers = parsed
+  self.image_models = parsed_image_models
   let provider_ids : Array[Json] = []
   for provider_id in ids {
     provider_ids.push(Json::string(provider_id))
@@ -1123,6 +1162,7 @@ async fn Server::handle_session_delete(
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  self.cancel_media_jobs_for_session(session_id)
   self.cancel_background_jobs_for_session(session_id, "session_deleted")
   match self.active_turns.get(session_id) {
     Some(active) => {

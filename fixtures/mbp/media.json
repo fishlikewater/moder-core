@@ -1,0 +1,351 @@
+{
+  "fixture": "media",
+  "protocolVersion": "mbp/1",
+  "cases": [
+    {
+      "name": "config_providers_set_image_models",
+      "direction": "bridge->core",
+      "method": "config/providers/set",
+      "notes": "Provider 声明图片模型；聊天模型仍由 models 声明",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "config/providers/set",
+        "params": {
+          "providers": [
+            {
+              "id": "p1",
+              "kind": "openai-compatible",
+              "baseUrl": "https://api.example.invalid/v1",
+              "apiKey": "<redacted-api-key>",
+              "models": [
+                {
+                  "id": "m1",
+                  "contextWindow": 128000,
+                  "maxOutput": 8192
+                }
+              ],
+              "imageModels": [
+                {
+                  "id": "img-1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "applied": true,
+          "providers": [
+            "p1"
+          ]
+        }
+      }
+    },
+    {
+      "name": "media_generate_queued",
+      "direction": "bridge->core",
+      "method": "media/generate",
+      "notes": "提交图片生成任务并立即返回 accepted；任务状态为 queued",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "media/generate",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "prompt": "a red fox in snow",
+          "count": 1,
+          "size": "1024x1024",
+          "quality": "high",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "accepted": true,
+          "jobId": "media_01HZY0000000001",
+          "sessionId": "sess_01HZY0000000001",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "status": "queued"
+        }
+      }
+    },
+    {
+      "name": "media_status_running",
+      "direction": "bridge->core",
+      "method": "media/status",
+      "notes": "任务运行中；图片只以 artifacts 元数据返回",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "media/status",
+        "params": {
+          "jobId": "media_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "jobId": "media_01HZY0000000001",
+          "sessionId": "sess_01HZY0000000001",
+          "status": "running",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "prompt": "a red fox in snow",
+          "count": 1,
+          "size": "1024x1024",
+          "quality": "high",
+          "createdAt": 1765760001000,
+          "startedAt": 1765760001010,
+          "images": []
+        }
+      }
+    },
+    {
+      "name": "media_status_completed",
+      "direction": "bridge->core",
+      "method": "media/status",
+      "notes": "任务成功；artifactPath 位于会话 artifacts/images 下",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "media/status",
+        "params": {
+          "jobId": "media_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {
+          "jobId": "media_01HZY0000000001",
+          "sessionId": "sess_01HZY0000000001",
+          "status": "completed",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "prompt": "a red fox in snow",
+          "count": 1,
+          "size": "1024x1024",
+          "quality": "high",
+          "createdAt": 1765760001000,
+          "startedAt": 1765760001010,
+          "completedAt": 1765760002000,
+          "images": [
+            {
+              "artifactPath": "C:/Users/<user>/.moder/sessions/sess_01HZY0000000001/artifacts/images/media_01HZY0000000001-1.png",
+              "mimeType": "image/png",
+              "sizeBytes": 123456
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "media_status_failed_quota",
+      "direction": "bridge->core",
+      "method": "media/status",
+      "notes": "余额不足只返回脱敏后的可读错误与结构化字段",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "media/status",
+        "params": {
+          "jobId": "media_01HZY0000000002"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "jobId": "media_01HZY0000000002",
+          "sessionId": "sess_01HZY0000000001",
+          "status": "failed",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "prompt": "quota test",
+          "count": 1,
+          "createdAt": 1765760003000,
+          "startedAt": 1765760003010,
+          "completedAt": 1765760003100,
+          "images": [],
+          "error": {
+            "code": "provider_error",
+            "message": "模型服务余额或额度不足，请检查账户额度、充值或更换 API Key。服务商提示（HTTP 429）：quota exhausted",
+            "retryable": false,
+            "status": 429,
+            "category": "insufficient_quota",
+            "providerCode": "insufficient_quota"
+          }
+        }
+      }
+    },
+    {
+      "name": "media_cancel",
+      "direction": "bridge->core",
+      "method": "media/cancel",
+      "notes": "取消请求被接受，最终状态由 media/completed 确认；终态后再次取消返回 cancelled:false",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "method": "media/cancel",
+        "params": {
+          "jobId": "media_01HZY0000000003",
+          "reason": "cancelled_by_client"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "result": {
+          "jobId": "media_01HZY0000000003",
+          "cancelled": true,
+          "status": "running"
+        }
+      }
+    },
+    {
+      "name": "media_started",
+      "direction": "core->bridge",
+      "method": "media/started",
+      "notes": "任务开始执行；媒体事件会被持久化并可通过 session/events 回放",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "media/started",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 20,
+          "ts": 1765760001010,
+          "jobId": "media_01HZY0000000001",
+          "status": "running",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "prompt": "a red fox in snow",
+          "count": 1,
+          "size": "1024x1024",
+          "quality": "high",
+          "createdAt": 1765760001000,
+          "startedAt": 1765760001010,
+          "images": []
+        }
+      }
+    },
+    {
+      "name": "media_completed",
+      "direction": "core->bridge",
+      "method": "media/completed",
+      "notes": "成功终态只携带图片文件元数据",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "media/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 21,
+          "ts": 1765760002000,
+          "jobId": "media_01HZY0000000001",
+          "status": "completed",
+          "model": {
+            "providerId": "p1",
+            "modelId": "img-1"
+          },
+          "prompt": "a red fox in snow",
+          "count": 1,
+          "size": "1024x1024",
+          "quality": "high",
+          "createdAt": 1765760001000,
+          "startedAt": 1765760001010,
+          "completedAt": 1765760002000,
+          "images": [
+            {
+              "artifactPath": "C:/Users/<user>/.moder/sessions/sess_01HZY0000000001/artifacts/images/media_01HZY0000000001-1.png",
+              "mimeType": "image/png",
+              "sizeBytes": 123456
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "media_failed",
+      "direction": "core->bridge",
+      "method": "media/completed",
+      "notes": "余额不足时错误可直接呈现，不自动重试",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "media/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 23,
+          "ts": 1765760003100,
+          "jobId": "media_01HZY0000000002",
+          "status": "failed",
+          "model": { "providerId": "p1", "modelId": "img-1" },
+          "prompt": "quota test",
+          "count": 1,
+          "createdAt": 1765760003000,
+          "startedAt": 1765760003010,
+          "completedAt": 1765760003100,
+          "images": [],
+          "error": {
+            "code": "provider_error",
+            "message": "模型服务余额或额度不足，请检查账户额度、充值或更换 API Key。服务商提示（HTTP 429）：quota exhausted",
+            "retryable": false,
+            "status": 429,
+            "category": "insufficient_quota",
+            "providerCode": "insufficient_quota"
+          }
+        }
+      }
+    },
+    {
+      "name": "media_cancelled",
+      "direction": "core->bridge",
+      "method": "media/completed",
+      "notes": "运行中取消，若排队时已取消则省略 startedAt",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "media/completed",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 25,
+          "ts": 1765760004300,
+          "jobId": "media_01HZY0000000003",
+          "status": "cancelled",
+          "model": { "providerId": "p1", "modelId": "img-1" },
+          "prompt": "a blue bird",
+          "count": 1,
+          "createdAt": 1765760004000,
+          "startedAt": 1765760004010,
+          "completedAt": 1765760004300,
+          "images": [],
+          "error": {
+            "code": "cancelled",
+            "message": "图片生成已取消。",
+            "retryable": false,
+            "status": 0,
+            "category": "cancelled"
+          }
+        }
+      }
+    }
+  ]
+}

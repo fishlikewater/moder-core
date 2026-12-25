@@ -24,10 +24,11 @@ fn model_tool_spec(
   ])
 }
 
-fn builtin_tool_specs(include_skill : Bool) -> Array[Json] {
+fn builtin_tool_specs(server : @protocol.Server, include_skill : Bool) -> Array[Json] {
   let specs : Array[Json] = []
   for definition in @tools.builtin_tool_definitions() {
-    if definition.name == "Skill" && !include_skill {
+    if (definition.name == "Skill" && !include_skill) ||
+      (definition.name == "image_generate" && !server.has_image_models()) {
       continue
     }
     specs.push(
@@ -421,7 +422,11 @@ pub async fn execute_tool_call(
   let call_id = call.id
   let tool_name = call.name
   let input = parse_tool_arguments(call.arguments)
-  let builtin_definition = @tools.find_builtin_definition(tool_name)
+  let builtin_definition = if tool_name == "image_generate" && !server.has_image_models() {
+    None
+  } else {
+    @tools.find_builtin_definition(tool_name)
+  }
   let builtin_enabled = server.session_tool_source_enabled(job.tool_sources, "builtin")
   let builtin_def = if builtin_enabled { builtin_definition } else { None }
   let mcp_definition = server.mcp_has_tool(tool_name)
@@ -786,6 +791,10 @@ pub async fn execute_tool_call(
   }
   if tool_name == "task" && builtin_def is Some(_) {
     handle_subagent_task(server, job, call_id, input, started_ms, is_cancelled)
+    return
+  }
+  if tool_name == "image_generate" && builtin_def is Some(_) {
+    handle_image_generate(server, job, call_id, input, started_ms, is_cancelled)
     return
   }
   match builtin_def {

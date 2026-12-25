@@ -51,6 +51,7 @@
             "hooks": true,
             "subagents": true,
             "attachments": true,
+            "media": true,
             "agentProfile": true,
             "sessionToolPolicy": true
           },

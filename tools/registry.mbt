@@ -48,6 +48,26 @@ fn validate_schema(schema : Map[String, Json], value : Json, path : String) -> S
       }
     _ => ()
   }
+  match value {
+    String(text) if schema.contains("minLength") || schema.contains("maxLength") => {
+      let length = text.char_length().to_double()
+      if schema.get("minLength") is Some(Number(minimum, ..)) && length < minimum {
+        return Some("string too short at " + path)
+      }
+      if schema.get("maxLength") is Some(Number(maximum, ..)) && length > maximum {
+        return Some("string too long at " + path)
+      }
+    }
+    Number(value_number, ..) => {
+      if schema.get("minimum") is Some(Number(minimum, ..)) && value_number < minimum {
+        return Some("number below minimum at " + path)
+      }
+      if schema.get("maximum") is Some(Number(maximum, ..)) && value_number > maximum {
+        return Some("number above maximum at " + path)
+      }
+    }
+    _ => ()
+  }
   match schema.get("enum") {
     Some(Array(options)) => {
       let mut matched = false
@@ -329,6 +349,41 @@ pub fn builtin_tool_definitions() -> Array[ToolDefinition] {
           ]),
         ),
         ("required", Json::array([Json::string("url")])),
+      ]),
+      source: "builtin",
+      category: "network",
+    },
+    {
+      name: "image_generate",
+      description: "Generate images with a configured image model and save them as session artifacts. Returns artifact metadata only.",
+      input_schema: make_object([
+        ("type", Json::string("object")),
+        (
+          "properties",
+          make_object([
+            (
+              "prompt",
+              make_object([
+                ("type", Json::string("string")),
+                ("minLength", Json::number(1.0)),
+                ("maxLength", Json::number(16000.0)),
+              ]),
+            ),
+            ("providerId", make_object([("type", Json::string("string"))])),
+            ("modelId", make_object([("type", Json::string("string"))])),
+            ("size", make_object([("type", Json::string("string")), ("minLength", Json::number(1.0)), ("maxLength", Json::number(64.0))])),
+            ("quality", make_object([("type", Json::string("string")), ("minLength", Json::number(1.0)), ("maxLength", Json::number(32.0))])),
+            (
+              "count",
+              make_object([
+                ("type", Json::string("integer")),
+                ("minimum", Json::number(1.0)),
+                ("maximum", Json::number(4.0)),
+              ]),
+            ),
+          ]),
+        ),
+        ("required", Json::array([Json::string("prompt")])),
       ]),
       source: "builtin",
       category: "network",

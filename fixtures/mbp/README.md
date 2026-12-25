@@ -16,9 +16,10 @@
 | `turn.json` | `turn/start`、`turn/interrupt`、`turn/retry`、`turn/edit` |
 | `goal.json` | `goal/set`、`goal/pause`、`goal/resume`、`goal/clear` |
 | `reverse-requests.json` | `host/tool/list`、`host/tool/invoke`（成功与 `ok:false` 失败）、`host/interaction/request`（单次 `allow`、兼容模式 `allow_always` 与 userInput） |
-| `events.json` | 15 个通知/取消：会话/回合/工具事件、`interaction/requested`、`interaction/resolved`、`hook/audited` 与双向 `request/cancel` |
-| `errors.json` | 全部 18 个错误码的错误响应样例 |
+| `events.json` | 15 类通用通知/取消：会话/回合/工具事件、`interaction/requested`、`interaction/resolved`、`hook/audited` 与双向 `request/cancel` |
+| `errors.json` | 全部 19 个错误码的错误响应样例 |
 | `workflow.json` | 动态工作流 actor 会话与工作流工具示例：`session/create`（`kind=background`/`subagent` + `parentSessionId` + `toolPolicy`）、actor `turn/start`、`host/tool/invoke` 调用 `bridge__workflow__create_workflow`、`tool/started(source:"bridge")`、actor 取消 |
+| `media.json` | `imageModels`、`media/generate`、`media/status`、`media/cancel`、`media/started` 与三种 `media/completed` 终态（成功、额度不足、已取消）；图片只返回文件元数据 |
 
 ## 文件与用例格式
 
@@ -54,9 +55,9 @@
 
 `08-mbp-contract-review.md` 的「统一校验」要求：
 
-- 31 个方法（Bridge→Core 28 个含 `initialize` + Core→Host 3 个反向方法）在 fixtures 的 `frame.method` 中全部出现；
-- 15 个通知/取消方法全部出现；
-- 18 个错误码全部出现在某个 `response.error.code` 中；
+- 34 个方法（Bridge→Core 31 个含 `initialize` + Core→Host 3 个反向方法）在 fixtures 的 `frame.method` 中全部出现；
+- 17 个通知/取消方法全部出现（`events.json` 15 类与 `media.json` 的 `media/started`、`media/completed`）；
+- 19 个错误码全部出现在某个 `response.error.code` 中；
 - 所有 fixtures 为合法 JSON，信封字段与请求/响应配对自洽；`workflow.json` 含 `toolPolicy` 与 `sessionToolPolicy` 声明。
 
 后续接口变更须同时更新 01 文档、08 评审记录与本目录 fixtures。

@@ -56,7 +56,7 @@
           "properties": {
             "streaming": { "type": "boolean" }, "cancellation": { "type": "boolean" }, "tools": { "type": "boolean" },
             "mcp": { "type": "boolean" }, "skills": { "type": "boolean" }, "hooks": { "type": "boolean" },
-            "subagents": { "type": "boolean" }, "attachments": { "type": "boolean" },
+            "subagents": { "type": "boolean" }, "attachments": { "type": "boolean" }, "media": { "type": "boolean" },
             "agentProfile": { "type": "boolean" }, "sessionToolPolicy": { "type": "boolean" }
           }
         }
@@ -71,13 +71,76 @@
     },
     "provider": {
       "type": "object", "required": ["id", "kind", "baseUrl", "models"],
+      "if": { "required": ["imageModels"] },
+      "then": { "properties": { "kind": { "enum": ["openai-compatible", "openai-responses"] } } },
       "properties": {
         "id": { "$ref": "#/$defs/text" }, "kind": { "enum": ["anthropic", "openai-compatible", "openai-responses"] },
         "baseUrl": { "$ref": "#/$defs/text" }, "apiKey": { "type": "string" }, "headers": { "$ref": "#/$defs/stringMap" },
+        "imageModels": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/mediaModel" }, "uniqueItems": true, "description": "同一 Provider 内的 id 去除首尾空白后须唯一；顺序决定默认图片模型。" },
         "models": { "type": "array", "items": { "type": "object", "required": ["id"], "properties": {
           "id": { "$ref": "#/$defs/text" }, "contextWindow": { "type": "integer" }, "maxOutput": { "type": "integer" }
         } } }
       }
+    },
+    "mediaModel": {
+      "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/nonBlank" } }
+    },
+    "mediaGenerate": {
+      "type": "object", "required": ["sessionId", "prompt"],
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/text" }, "prompt": { "$ref": "#/$defs/nonBlank", "maxLength": 16000 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "size": { "$ref": "#/$defs/nonBlank", "maxLength": 64 },
+        "quality": { "$ref": "#/$defs/nonBlank", "maxLength": 32 },
+        "model": { "type": "object", "properties": { "providerId": { "$ref": "#/$defs/nonBlank" }, "modelId": { "$ref": "#/$defs/nonBlank" } } }
+      }
+    },
+    "mediaAccepted": {
+      "type": "object", "required": ["accepted", "jobId", "sessionId", "model", "status"],
+      "properties": {
+        "accepted": { "const": true }, "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" },
+        "model": { "$ref": "#/$defs/model" }, "status": { "const": "queued" }
+      }
+    },
+    "mediaImage": {
+      "type": "object", "required": ["artifactPath", "mimeType", "sizeBytes"],
+      "properties": {
+        "artifactPath": { "$ref": "#/$defs/text" }, "mimeType": { "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "sizeBytes": { "$ref": "#/$defs/positive", "maximum": 12582912 }
+      }
+    },
+    "mediaError": {
+      "allOf": [{ "$ref": "#/$defs/failure" }, { "$ref": "#/$defs/providerFailureData" }],
+      "type": "object", "required": ["code", "message", "category", "retryable", "status"],
+      "properties": { "code": { "enum": ["provider_error", "media_error", "cancelled"] } }
+    },
+    "mediaJob": {
+      "type": "object", "required": ["jobId", "sessionId", "status", "model", "prompt", "count", "createdAt", "images"],
+      "properties": {
+        "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" },
+        "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] },
+        "model": { "$ref": "#/$defs/model" }, "prompt": { "$ref": "#/$defs/nonBlank", "maxLength": 16000 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "size": { "$ref": "#/$defs/nonBlank", "maxLength": 64 },
+        "quality": { "$ref": "#/$defs/nonBlank", "maxLength": 32 },
+        "createdAt": { "$ref": "#/$defs/count" },
+        "startedAt": { "$ref": "#/$defs/count" }, "completedAt": { "$ref": "#/$defs/count" },
+        "images": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/mediaImage" } },
+        "error": { "$ref": "#/$defs/mediaError" }
+      },
+      "oneOf": [
+        { "properties": { "status": { "const": "queued" }, "startedAt": false, "completedAt": false, "error": false, "images": { "maxItems": 0 } } },
+        { "required": ["startedAt"], "properties": { "status": { "const": "running" }, "completedAt": false, "error": false, "images": { "maxItems": 0 } } },
+        { "required": ["startedAt", "completedAt"], "properties": { "status": { "const": "completed" }, "error": false, "images": { "minItems": 1 } } },
+        { "required": ["startedAt", "completedAt", "error"], "properties": { "status": { "const": "failed" }, "images": { "maxItems": 0 }, "error": { "properties": { "code": { "enum": ["provider_error", "media_error"] } } } } },
+        { "required": ["completedAt", "error"], "properties": { "status": { "const": "cancelled" }, "images": { "maxItems": 0 }, "error": { "properties": { "code": { "const": "cancelled" }, "category": { "const": "cancelled" }, "retryable": { "const": false } } } } }
+      ]
+    },
+    "mediaStarted": {
+      "$ref": "#/$defs/mediaJob", "properties": { "status": { "const": "running" } }
+    },
+    "mediaCompleted": {
+      "$ref": "#/$defs/mediaJob", "properties": { "status": { "enum": ["completed", "failed", "cancelled"] } }
     },
     "applied": { "type": "object", "required": ["applied"], "properties": { "applied": { "const": true } } },
     "transport": { "enum": ["stdio", "http"] },
@@ -202,7 +265,9 @@
     } },
     "invoke": { "$ref": "#/$defs/call", "type": "object", "required": ["input"] },
     "failure": { "type": "object", "required": ["message"], "properties": {
-      "message": { "type": "string" }, "code": { "type": "string" }
+      "message": { "type": "string" }, "code": { "type": "string" },
+      "retryable": { "type": "boolean" }, "status": { "type": "integer" },
+      "category": { "$ref": "#/$defs/nonBlank" }, "providerCode": { "$ref": "#/$defs/nonBlank" }
     } },
     "providerFailureData": {
       "type": "object", "required": ["retryable"],
@@ -309,6 +374,10 @@
         { "properties": { "method": { "enum": ["goal/pause", "goal/resume"] }, "params": { "$ref": "#/$defs/sessionId" }, "result": { "$ref": "#/$defs/goalResult" } } },
         { "properties": { "method": { "const": "goal/clear" }, "params": { "$ref": "#/$defs/sessionId" },
           "result": { "type": "object", "required": ["cleared"], "properties": { "cleared": { "type": "boolean" } } } } },
+        { "properties": { "method": { "const": "media/generate" }, "params": { "$ref": "#/$defs/mediaGenerate" }, "result": { "$ref": "#/$defs/mediaAccepted" } } },
+        { "properties": { "method": { "const": "media/status" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" } } }, "result": { "$ref": "#/$defs/mediaJob" } } },
+        { "properties": { "method": { "const": "media/cancel" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" }, "reason": { "$ref": "#/$defs/nonBlank" } } },
+          "result": { "type": "object", "required": ["jobId", "cancelled", "status"], "properties": { "jobId": { "$ref": "#/$defs/text" }, "cancelled": { "type": "boolean" }, "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] } } } } },
         { "properties": { "method": { "const": "host/tool/list" }, "params": { "type": "object", "properties": { "sessionId": { "$ref": "#/$defs/text" } } },
           "result": { "type": "object", "required": ["tools"], "properties": { "tools": { "type": "array", "items": { "$ref": "#/$defs/tool" } } } } } },
         { "properties": { "method": { "const": "host/tool/invoke" }, "params": { "allOf": [{ "$ref": "#/$defs/turn" }, { "$ref": "#/$defs/invoke" }] }, "result": { "$ref": "#/$defs/toolResult" } } },
@@ -318,11 +387,15 @@
     "error": {
       "type": "object", "required": ["code", "message", "data"],
       "properties": {
-        "code": { "type": "integer", "enum": [-32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008, -32009, -32010, -32011, -32012] },
+        "code": { "type": "integer", "enum": [-32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008, -32009, -32010, -32011, -32012, -32013] },
         "message": { "$ref": "#/$defs/text" }, "data": { "type": "object" }
       },
       "if": { "properties": { "code": { "const": -32005 } } },
-      "then": { "properties": { "data": { "$ref": "#/$defs/providerFailureData" } } }
+      "then": { "properties": { "data": { "$ref": "#/$defs/providerFailureData" } } },
+      "else": {
+        "if": { "properties": { "code": { "const": -32013 } } },
+        "then": { "properties": { "data": { "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" } } } } }
+      }
     },
     "response": {
       "type": "object", "required": ["jsonrpc", "id"],
@@ -411,6 +484,8 @@
         { "properties": { "method": { "const": "interaction/requested" }, "params": { "$ref": "#/$defs/requested" }, "data": { "$ref": "#/$defs/requested" } } },
         { "properties": { "method": { "const": "interaction/resolved" }, "params": { "$ref": "#/$defs/resolved" }, "data": { "$ref": "#/$defs/resolved" } } },
         { "properties": { "method": { "const": "hook/audited" }, "params": { "$ref": "#/$defs/audit" }, "data": { "$ref": "#/$defs/audit" } } },
+        { "properties": { "method": { "const": "media/started" }, "params": { "$ref": "#/$defs/mediaStarted" }, "data": { "$ref": "#/$defs/mediaStarted" } } },
+        { "properties": { "method": { "const": "media/completed" }, "params": { "$ref": "#/$defs/mediaCompleted" }, "data": { "$ref": "#/$defs/mediaCompleted" } } },
         { "properties": { "method": { "const": "turn/completed" }, "params": { "$ref": "#/$defs/completed" }, "data": { "$ref": "#/$defs/completed" } } }
       ]
     },
@@ -431,6 +506,8 @@
         { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/requested" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/requested" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/resolved" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/resolved" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "hook/audited" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/audit" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "media/started" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/mediaStarted" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "media/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/mediaCompleted" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "turn/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/completed" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "summary" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/summary" } } } }
       ]
@@ -456,6 +533,8 @@
         { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/requested" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/requested" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/resolved" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/resolved" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "hook/audited" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/audit" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "media/started" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/mediaStarted" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "media/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/mediaCompleted" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "turn/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/completed" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "summary" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/summary" }] } } } }
       ]

@@ -23,7 +23,7 @@ pub fn tool_category(tool : String) -> String {
     "write"
   } else if tool == "shell" {
     "shell"
-  } else if tool == "fetch_url" {
+  } else if tool == "fetch_url" || tool == "image_generate" {
     "network"
   } else if tool == "todo_write" {
     "todo"

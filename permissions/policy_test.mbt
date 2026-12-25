@@ -48,6 +48,22 @@ test "permission matrix covers read write shell and todo across modes" {
   for mode in ["plan", "build", "edit", "yolo", "guarded"] {
     assert_eq(decision_text(@permissions.evaluate_tool(mode, "Skill", skill_input, root)), "allow")
   }
+  let image_input = input_json([("prompt", Json::string("draw a cat"))])
+  assert_eq(
+    decision_text(@permissions.evaluate_tool("plan", "image_generate", image_input, root)),
+    "deny:plan_mode_denied",
+  )
+  for mode in ["build", "edit", "guarded"] {
+    assert_true(
+      decision_text(@permissions.evaluate_tool(mode, "image_generate", image_input, root)).has_prefix(
+        "ask:",
+      ),
+    )
+  }
+  assert_eq(
+    decision_text(@permissions.evaluate_tool("yolo", "image_generate", image_input, root)),
+    "allow",
+  )
 }
 
 test "permission rejects workspace escape and guarded high risk commands" {

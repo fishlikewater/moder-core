@@ -2,6 +2,23 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.6] - 2026-12-25
+
+新增正式 MBP 图片生成协议与 `image_generate` 内置工具：生图任务通过异步媒体协议管理，图片安全落盘为会话 artifacts，协议只返回元数据；同时保持 `mbp/1` 既有聊天、压缩和错误处理行为兼容。
+
+### Added
+
+- 新增正式 MBP 方法 `media/generate`、`media/status`、`media/cancel`，以及持久化通知/事件 `media/started`、`media/completed`；任务按 `queued -> running -> completed|failed|cancelled` 状态流转，支持 `request/cancel`、会话删除与关闭时取消。
+- `config/providers/set` 的 `openai-compatible` 与 `openai-responses` Provider 新增可选 `imageModels` 配置（非空、同一 Provider 内 ID 唯一），`server/info` 与 `initialize` 的 capabilities 新增可选 `media`；省略 `model` 时按会话 Provider 的 `imageModels` 确定性解析生图目标。
+- 新增独立 `media` 包，调用 OpenAI 兼容的 `POST {baseUrl}/images/generations`，支持 `b64_json` 与受限 HTTP(S) URL 下载，校验 PNG/JPEG/WebP 魔数、数量、单图大小、任务总大小与响应体积；超时、解析、网络、额度不足与取消不自动重试，仅明确限流或服务端错误有限重试。
+- 注册 `image_generate` 内置工具并归入 `network` 权限类别：`plan` 拒绝，`build`/`edit`/`guarded` 走审批，`yolo` 允许；复用 media 适配器、pre/post hooks、`tool/started`、`tool/completed` 与 turn 取消语义，`ToolResult` 与事件只返回 artifacts 元数据。
+- MBP Schema 与 golden fixtures 同步到 34 个方法与反向请求、17 个通知/取消、19 个稳定错误码（新增 `-32013 media_job_not_found`）、12 份 fixtures；新增 `fixtures/mbp/media.json`。
+
+### Security
+
+- 图片字节、Base64/data URL、完整第三方响应、Provider API Key、配置 headers 与带签名的下载链接不会进入 MBP 帧、会话事件、工具输出、hooks 上下文或日志，只持久化 `artifactPath`、`mimeType` 与 `sizeBytes`。
+- 生成文件仅写入 `session_directory/artifacts/images/`，写入采用临时文件加原子改名并校验文件魔数；失败或取消时回滚本次已写入的文件。
+
 ## [v0.1.5] - 2026-12-25
 
 新增多模态图片输入与上下文窗口预算，并优化异步压缩、会话存储、工具消息配对与协议演进兼容性。
@@ -113,3 +130,4 @@
 [v0.1.3]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.3
 [v0.1.4]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.4
 [v0.1.5]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.5
+[v0.1.6]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.6

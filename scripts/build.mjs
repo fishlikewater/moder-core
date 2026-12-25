@@ -18,7 +18,7 @@ import { checkVersion } from "./version-check.mjs";
 import { packCorePackage, sha256Buffer, unpackCorePackage } from "./package-format.mjs";
 
 const MBP_VERSION = "mbp/1";
-const EXPECTED_FIXTURE_FILES = 11;
+const EXPECTED_FIXTURE_FILES = 12;
 
 export function platformKey(platform = process.platform, arch = process.arch) {
   return `${platform}-${arch}`;

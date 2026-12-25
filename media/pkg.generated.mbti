@@ -1,0 +1,56 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "moder/core/media"
+
+import {
+  "moder/core/model",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub async fn generate_image(@model.ProviderConfig, ImageGenerationRequest, String, String, () -> Bool, timeout_ms? : Int32) -> ImageGenerationOutcome
+
+pub let max_image_bytes : Int32
+
+pub let max_image_count : Int32
+
+pub let max_prompt_chars : Int32
+
+pub let max_quality_chars : Int32
+
+pub let max_response_bytes : Int32
+
+pub let max_size_chars : Int32
+
+pub let max_total_image_bytes : Int32
+
+pub fn media_failure(String, String, retryable? : Bool, status? : Int32) -> @model.ProviderFailure
+
+pub fn media_failure_code(@model.ProviderFailure) -> String
+
+// Errors
+
+// Types and methods
+pub(all) struct GeneratedImage {
+  artifact_path : String
+  mime_type : String
+  size_bytes : Int32
+}
+pub fn GeneratedImage::to_json(Self) -> @json.Json
+
+pub(all) enum ImageGenerationOutcome {
+  Ok(Array[GeneratedImage])
+  Cancelled
+  Failed(@model.ProviderFailure)
+}
+
+pub(all) struct ImageGenerationRequest {
+  model_id : String
+  prompt : String
+  count : Int32
+  size : String?
+  quality : String?
+}
+
+// Type aliases
+
+// Traits

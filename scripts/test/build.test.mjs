@@ -79,7 +79,7 @@ test("build manifest hashes the binary, schema and fixture corpus", () => {
   const root = temporaryRoot("moder-core-manifest-");
   try {
     writeText(root, "schema/mbp-v1.schema.json", '{"protocolVersion":"mbp/1"}\n');
-    for (let index = 0; index < 11; index += 1) {
+    for (let index = 0; index < 12; index += 1) {
       writeText(root, `fixtures/mbp/case-${index}.json`, `{"index":${index}}\n`);
     }
     const binaryPath = writeText(root, "fake-binary", "binary-content\n");
@@ -104,7 +104,7 @@ test("build manifest hashes the binary, schema and fixture corpus", () => {
     assert.equal(manifest.platform, platformKey("win32", "x64"));
     assert.equal(manifest.binary, "moder-core.exe");
     assert.equal(manifest.binarySha256, sha256Buffer(Buffer.from("binary-content\n")));
-    assert.equal(manifest.contract.fixtureCount, 11);
+    assert.equal(manifest.contract.fixtureCount, 12);
     assert.equal(manifest.contract.fixturesSha256, hashFixtureCorpus(root).sha256);
     assert.equal(manifest.commit, "unknown");
   } finally {

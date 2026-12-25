@@ -122,7 +122,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     )
   }
   let raw_tool_specs = if server.session_tool_source_enabled(job.tool_sources, "builtin") {
-    builtin_tool_specs(!skills_catalog.is_empty())
+    builtin_tool_specs(server, !skills_catalog.is_empty())
   } else {
     []
   }

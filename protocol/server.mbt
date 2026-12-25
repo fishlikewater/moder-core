@@ -20,12 +20,16 @@ pub struct Server {
   started_ms : UInt64
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
+  mut image_models : Map[String, Array[String]]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
   pending_compact_jobs : Array[CompactJob]
   active_compacts : Map[String, CompactJob]
   compact_requests : Map[String, CompactJob]
+  media_jobs : Map[String, MediaState]
+  completed_media_ids : Array[String]
+  pending_media_jobs : Array[MediaJob]
   mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
   mut pending_notifications : Array[Json]
@@ -86,12 +90,16 @@ fn create_server(
     started_ms: @env.now(),
     store: @session.SessionStore::new(normalized_session_root),
     providers: Map([]),
+    image_models: Map([]),
     active_turns: Map([]),
     pending_jobs: [],
     pending_title_jobs: [],
     pending_compact_jobs: [],
     active_compacts: Map([]),
     compact_requests: Map([]),
+    media_jobs: Map([]),
+    completed_media_ids: [],
+    pending_media_jobs: [],
     defer_response: false,
     background_jobs: Map([]),
     pending_notifications: [],
@@ -238,6 +246,7 @@ fn Server::capabilities(self : Server) -> Json {
     ("hooks", Json::boolean(true)),
     ("subagents", Json::boolean(true)),
     ("attachments", Json::boolean(true)),
+    ("media", Json::boolean(true)),
     ("agentProfile", Json::boolean(true)),
     ("sessionToolPolicy", Json::boolean(self.session_tool_policy)),
   ])
@@ -423,6 +432,14 @@ pub fn Server::take_pending_compact(self : Server) -> CompactJob? {
   }
 }
 
+pub fn Server::take_pending_media(self : Server) -> MediaJob? {
+  if self.pending_media_jobs.length() == 0 {
+    None
+  } else {
+    Some(self.pending_media_jobs.remove(0))
+  }
+}
+
 pub fn Server::session_json(self : Server, session_id : String) -> Json? {
   match self.store.get_meta(session_id) {
     Some(meta) => Some(meta.to_json())
@@ -451,6 +468,11 @@ pub fn Server::cancel_all_turns(self : Server) -> Unit {
   }
   for _session_id, job in self.active_compacts {
     job.cancelled = true
+  }
+  for _, state in self.media_jobs {
+    if state.completed_at is None {
+      state.cancel_reason = Some("shutdown")
+    }
   }
 }
 
@@ -734,7 +756,8 @@ async fn Server::dispatch(
   if self.session_root_lock_enabled &&
     (method_name.has_prefix("session/") ||
     method_name.has_prefix("turn/") ||
-    method_name.has_prefix("goal/")) {
+    method_name.has_prefix("goal/") ||
+    method_name.has_prefix("media/")) {
     match self.acquire_session_root_lock() {
       SessionRootLocked => ()
       SessionRootContended => {
@@ -800,6 +823,12 @@ async fn Server::dispatch(
   }
   if method_name.has_prefix("goal/") {
     match self.dispatch_goal(id, method_name, params) {
+      Some(response) => return response
+      None => ()
+    }
+  }
+  if method_name.has_prefix("media/") {
+    match self.dispatch_media(id, method_name, params) {
       Some(response) => return response
       None => ()
     }

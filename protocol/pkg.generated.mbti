@@ -4,6 +4,7 @@ package "moder/core/protocol"
 import {
   "moder/core/hooks",
   "moder/core/mcp",
+  "moder/core/media",
   "moder/core/model",
   "moder/core/session",
   "moder/core/subagent",
@@ -25,6 +26,8 @@ pub let err_internal_error : Int32
 pub let err_invalid_params : Int32
 
 pub let err_invalid_request : Int32
+
+pub let err_media_job_not_found : Int32
 
 pub let err_method_not_found : Int32
 
@@ -95,6 +98,18 @@ pub(all) struct CompactJob {
   mut cancelled : Bool
 }
 
+pub(all) enum ImageGenerationTarget {
+  Ready(@model.ProviderConfig, @media.ImageGenerationRequest)
+  InvalidParams(String, String)
+  Unavailable(String, String, String)
+}
+
+pub struct MediaJob {
+  // private fields
+}
+
+type MediaState
+
 pub(all) enum ReverseOutcome {
   ReverseResult(@json.Json)
   ReverseFailed(Int32, String, @json.Json)
@@ -126,12 +141,16 @@ pub struct Server {
   started_ms : UInt64
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
+  mut image_models : Map[String, Array[String]]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
   pending_compact_jobs : Array[CompactJob]
   active_compacts : Map[String, CompactJob]
   compact_requests : Map[String, CompactJob]
+  media_jobs : Map[String, MediaState]
+  completed_media_ids : Array[String]
+  pending_media_jobs : Array[MediaJob]
   mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
   mut pending_notifications : Array[@json.Json]
@@ -164,6 +183,7 @@ pub fn Server::cancel_all_turns(Self) -> Unit
 pub async fn Server::cancel_background_job(Self, String, String) -> Bool
 pub async fn Server::cancel_background_jobs_for_parent_turn(Self, String, String, String) -> Unit
 pub async fn Server::cancel_background_jobs_for_session(Self, String, String) -> Unit
+pub fn Server::cancel_media_job(Self, String, String) -> Bool
 pub fn Server::cancel_reverse_for_turn(Self, String, String, String) -> Unit
 pub fn Server::cancel_reverse_request(Self, String, String) -> Bool
 pub fn Server::client_supports_host_interactions(Self) -> Bool
@@ -171,6 +191,7 @@ pub fn Server::client_supports_plugin_tools(Self) -> Bool
 pub async fn Server::close_mcp(Self) -> Unit
 pub fn Server::close_session_root_lock(Self) -> Unit
 pub async fn Server::complete_compact_job(Self, CompactJob) -> @json.Json
+pub async fn Server::complete_media_job(Self, MediaJob) -> Unit
 pub async fn Server::complete_turn(Self, String, String) -> Unit
 pub async fn Server::complete_turn_for(Self, String, String, UInt64) -> Unit
 pub fn Server::consume_hook_contexts(Self, String) -> Array[String]
@@ -190,6 +211,8 @@ pub async fn Server::handle_request_cancel(Self, Map[String, @json.Json]) -> Uni
 pub async fn Server::handle_session_compact(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub async fn Server::handle_session_rewind_files(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub fn Server::handle_workspace_configure(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::has_image_models(Self) -> Bool
+pub fn Server::image_generation_target(Self, String, Map[String, @json.Json], @json.Json?) -> ImageGenerationTarget
 pub fn Server::is_allow_always(Self, String, String) -> Bool
 pub fn Server::is_custom_agent(Self) -> Bool
 pub fn Server::is_initialized(Self) -> Bool
@@ -221,6 +244,7 @@ pub fn Server::should_generate_title(Self, String, UInt64) -> Bool
 pub async fn Server::start_background_shell(Self, String, UInt64, String, String) -> (String?, String?)
 pub fn Server::store_hook_contexts(Self, String, Array[String]) -> Unit
 pub fn Server::take_pending_compact(Self) -> CompactJob?
+pub fn Server::take_pending_media(Self) -> MediaJob?
 pub fn Server::take_pending_notifications(Self) -> Array[@json.Json]
 pub fn Server::take_pending_raw_notifications(Self) -> Array[@json.Json]
 pub fn Server::take_pending_title(Self) -> TitleJob?

@@ -97,6 +97,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
     "events.json",
     "errors.json",
     "workflow.json",
+    "media.json",
   ]
   let mut total_cases = 0
   for file in files {
@@ -152,7 +153,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 85)
+  @test.assert_eq(total_cases, 96)
 }
 
 async test "protocol-level fixtures match Core responses" {
@@ -391,5 +392,18 @@ async test "protocol-level fixtures match Core responses" {
   @test.assert_eq(
     run_frame(version_server, json_field(version_case, "frame")),
     json_field(version_case, "response"),
+  )
+  let media_missing_case = find_case(errors_doc, "media_job_not_found")
+  let media_server = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    "C:/Users/<user>/.moder/sessions",
+    true,
+  )
+  let _ = run_frame(media_server, init_frame)
+  @test.assert_eq(
+    run_frame(media_server, json_field(media_missing_case, "frame")),
+    json_field(media_missing_case, "response"),
   )
 }

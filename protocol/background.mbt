@@ -228,6 +228,10 @@ pub async fn Server::handle_request_cancel(
   if self.cancel_reverse_request(cancel_id, reason) {
     return
   }
+  if self.media_jobs.contains(cancel_id) {
+    let _ = self.cancel_media_job(cancel_id, reason)
+    return
+  }
   if self.background_jobs.contains(cancel_id) {
     let _ = self.cancel_background_job(cancel_id, reason)
     return

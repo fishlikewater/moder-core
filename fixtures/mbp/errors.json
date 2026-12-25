@@ -467,6 +467,31 @@
       }
     },
     {
+      "name": "media_job_not_found",
+      "direction": "bridge->core",
+      "method": "media/status",
+      "notes": "media job 不存在或已过期",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 19,
+        "method": "media/status",
+        "params": {
+          "jobId": "media_missing"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 19,
+        "error": {
+          "code": -32013,
+          "message": "media_job_not_found: media_missing",
+          "data": {
+            "jobId": "media_missing"
+          }
+        }
+      }
+    },
+    {
       "name": "unsupported_protocol_version",
       "direction": "bridge->core",
       "method": "initialize",

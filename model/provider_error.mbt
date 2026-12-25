@@ -207,3 +207,21 @@ fn provider_failure(
     (category == "rate_limit" || category == "server_error")
   { message, status, retryable, category, provider_code }
 }
+
+pub fn provider_http_failure(
+  status : Int,
+  body : String,
+  config : ProviderConfig,
+) -> ProviderFailure {
+  let detail = http_error_detail(body)
+  let failure = provider_failure(status, detail, config)
+  let message = detail.message.to_lower()
+  if message.contains("base64") || message.contains("b64_json") ||
+    message.contains("data:image") || message.contains("://") ||
+    message.contains("ivborw0kggo") || message.contains("/9j/") ||
+    message.contains("uklgr") || detail.message.length() > 512 {
+    let (_, hint) = provider_category(status, detail)
+    return { ..failure, message: hint }
+  }
+  failure
+}

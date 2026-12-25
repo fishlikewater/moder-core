@@ -196,6 +196,17 @@ async fn serve_stdio() -> Int32 {
               None => has_compact = false
             }
           }
+          let mut has_media = true
+          while has_media {
+            match server.take_pending_media() {
+              Some(job) => {
+                group.spawn_bg(allow_failure=true, async fn() {
+                  server.complete_media_job(job)
+                })
+              }
+              None => has_media = false
+            }
+          }
           match server.take_pending_turn() {
             Some(job) => {
               group.spawn_bg(allow_failure=true, async fn() {

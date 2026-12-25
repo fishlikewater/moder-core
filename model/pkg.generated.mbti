@@ -16,6 +16,8 @@ pub fn openai_parse_data(String) -> SseDelta
 
 pub fn parse_retry_after_ms(String) -> Int32
 
+pub fn provider_http_failure(Int32, String, ProviderConfig) -> ProviderFailure
+
 pub fn responses_parse_data(String) -> SseDelta
 
 pub fn retry_delay_ms(Int32, Int32) -> Int32

@@ -1,6 +1,7 @@
 import {
   "moder/core/session",
   "moder/core/model",
+  "moder/core/media",
   "moder/core/tools",
   "moder/core/context",
   "moder/core/mcp",
