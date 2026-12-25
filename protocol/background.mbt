@@ -194,6 +194,29 @@ pub async fn Server::handle_request_cancel(
   self : Server,
   params : Map[String, Json],
 ) -> Unit {
+  match params.get("id") {
+    Some(raw_id) => {
+      match self.compact_requests.get(compact_request_key(raw_id)) {
+        Some(job) => {
+          job.cancelled = true
+          return
+        }
+        None => ()
+      }
+      match raw_id {
+        String(value) =>
+          match self.active_compacts.get(value) {
+            Some(job) => {
+              job.cancelled = true
+              return
+            }
+            None => ()
+          }
+        _ => ()
+      }
+    }
+    None => ()
+  }
   let cancel_id = match params.get("id") {
     Some(String(value)) if !value.is_empty() => value
     _ => return

@@ -17,7 +17,7 @@
     "count": { "type": "integer", "minimum": 0 },
     "positive": { "type": "integer", "minimum": 1 },
     "reverseId": { "type": "string", "pattern": "^m-[1-9][0-9]*$" },
-    "id": { "oneOf": [{ "$ref": "#/$defs/positive" }, { "$ref": "#/$defs/reverseId" }] },
+    "id": { "oneOf": [{ "type": "integer" }, { "type": "string", "minLength": 1 }] },
     "mode": { "enum": ["plan", "build", "edit", "yolo", "guarded"] },
     "kind": { "enum": ["root", "subagent", "background"] },
     "decision": { "enum": ["allow", "allow_always", "deny", "cancelled"] },
@@ -168,7 +168,7 @@
     "attachments": { "type": "array", "items": {
       "type": "object", "required": ["kind", "path"], "properties": {
         "kind": { "$ref": "#/$defs/nonBlank" }, "path": { "$ref": "#/$defs/nonBlank" },
-        "mime": { "type": "string" }, "name": { "$ref": "#/$defs/nonBlank" }
+        "mime": { "type": "string" }, "name": { "$ref": "#/$defs/nonBlank" }, "sizeBytes": { "$ref": "#/$defs/count" }
       }
     } },
     "turnId": { "type": "object", "required": ["turnId"], "properties": { "turnId": { "$ref": "#/$defs/text" } } },
@@ -257,7 +257,7 @@
       "$ref": "#/$defs/callEnvelope", "type": "object", "required": ["id"],
       "if": { "properties": { "method": { "type": "string", "pattern": "^host/" } } },
       "then": { "properties": { "id": { "$ref": "#/$defs/reverseId" } } },
-      "else": { "properties": { "id": { "$ref": "#/$defs/positive" } } },
+      "else": { "properties": { "id": { "$ref": "#/$defs/id" } } },
       "oneOf": [
         { "properties": { "method": { "const": "initialize" }, "params": { "$ref": "#/$defs/initialize" }, "result": { "$ref": "#/$defs/initialized" } } },
         { "properties": { "method": { "const": "server/ping" }, "result": { "type": "object", "required": ["now"], "properties": { "now": { "$ref": "#/$defs/count" } } } } },
@@ -278,7 +278,7 @@
         { "properties": { "method": { "const": "session/list" }, "params": { "$ref": "#/$defs/list" },
           "result": { "type": "object", "required": ["sessions"], "properties": { "sessions": { "type": "array", "items": { "$ref": "#/$defs/session" } }, "nextCursor": { "type": "string" } } } } },
         { "properties": { "method": { "const": "session/get" }, "params": { "$ref": "#/$defs/sessionId" },
-          "result": { "$ref": "#/$defs/sessionResult", "type": "object", "required": ["usage"], "properties": { "usage": { "$ref": "#/$defs/usage" }, "goal": { "$ref": "#/$defs/goal" } } } } },
+          "result": { "$ref": "#/$defs/sessionResult", "type": "object", "required": ["usage"], "properties": { "usage": { "$ref": "#/$defs/usage" }, "goal": { "$ref": "#/$defs/goal" }, "context": { "$ref": "#/$defs/contextBudget" } } } } },
         { "properties": { "method": { "const": "session/events" }, "params": { "$ref": "#/$defs/page" },
           "result": { "type": "object", "required": ["events", "nextSeq"], "properties": { "events": { "type": "array", "items": { "$ref": "#/$defs/event" } }, "nextSeq": { "$ref": "#/$defs/positive" } } } } },
         { "properties": { "method": { "const": "session/fork" },
@@ -364,8 +364,15 @@
       "ok": { "type": "boolean" }, "output": { "type": "string" }, "durationMs": { "$ref": "#/$defs/count" },
       "artifactPath": { "type": "string" }, "error": { "$ref": "#/$defs/failure", "type": "object", "required": ["code"] }
     } },
+    "contextBudget": { "type": "object", "required": ["windowTokens", "effectiveWindowTokens", "usedTokens", "remainingTokens", "imageTokens", "estimated", "source"], "properties": {
+      "windowTokens": { "$ref": "#/$defs/count" }, "effectiveWindowTokens": { "$ref": "#/$defs/count" },
+      "usedTokens": { "$ref": "#/$defs/count" }, "remainingTokens": { "$ref": "#/$defs/count" },
+      "systemTokens": { "$ref": "#/$defs/count" }, "toolTokens": { "$ref": "#/$defs/count" }, "historyTokens": { "$ref": "#/$defs/count" },
+      "imageTokens": { "$ref": "#/$defs/count" }, "reservedOutputTokens": { "$ref": "#/$defs/count" },
+      "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] }
+    } },
     "usageUpdated": { "type": "object", "required": ["usage"], "dependentRequired": { "turnId": ["turnUsage"] }, "properties": {
-      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }
+      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "context": { "$ref": "#/$defs/contextBudget" }
     } },
     "background": { "type": "object", "required": ["kind", "id", "status"], "properties": {
       "kind": { "enum": ["bash", "subagent"] }, "id": { "$ref": "#/$defs/text" }, "status": { "enum": ["running", "completed", "failed", "cancelled"] },
@@ -410,9 +417,22 @@
     "event": {
       "$ref": "#/$defs/eventHeader", "type": "object", "required": ["method", "data"],
       "properties": { "method": { "$ref": "#/$defs/text" }, "data": { "type": "object" } },
-      "oneOf": [
-        { "$ref": "#/$defs/eventBody" },
-        { "properties": { "method": { "const": "summary" }, "data": { "$ref": "#/$defs/summary" } } }
+      "allOf": [
+        { "if": { "required": ["method"], "properties": { "method": { "const": "session/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/sessionResult" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "turn/started" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/started" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "message/delta" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/delta" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "message/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/messageCompleted" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/started" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/toolStarted" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/progress" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/progress" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/toolCompleted" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "usage/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/usageUpdated" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "goal/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/goalResult" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "background/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/background" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/requested" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/requested" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/resolved" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/resolved" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "hook/audited" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/audit" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "turn/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/completed" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "summary" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/summary" } } } }
       ]
     },
     "summary": { "type": "object", "required": ["summary", "droppedBeforeSeq"], "properties": {
@@ -420,11 +440,24 @@
     } },
     "notification": {
       "$ref": "#/$defs/callEnvelope", "type": "object", "properties": { "id": false, "result": false },
-      "oneOf": [
-        { "$ref": "#/$defs/eventBody", "properties": { "params": { "$ref": "#/$defs/eventHeader" } } },
-        { "properties": { "method": { "const": "summary" }, "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/summary" }] } } },
-        { "properties": { "method": { "const": "request/cancel" }, "params": { "type": "object", "required": ["id"],
-          "properties": { "id": { "$ref": "#/$defs/id" }, "reason": { "type": "string" } } } } }
+      "allOf": [
+        { "if": { "required": ["method"], "properties": { "method": { "const": "request/cancel" } } },
+          "then": { "properties": { "params": { "type": "object", "required": ["id"], "properties": { "id": { "$ref": "#/$defs/id" }, "reason": { "type": "string" } } } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "session/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/sessionResult" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "turn/started" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/started" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "message/delta" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/delta" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "message/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/messageCompleted" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/started" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/toolStarted" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/progress" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/progress" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "tool/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/toolCompleted" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "usage/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/usageUpdated" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "goal/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/goalResult" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "background/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/background" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/requested" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/requested" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "interaction/resolved" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/resolved" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "hook/audited" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/audit" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "turn/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/completed" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "summary" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/summary" }] } } } }
       ]
     }
   }

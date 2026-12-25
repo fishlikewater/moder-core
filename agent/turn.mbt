@@ -176,13 +176,33 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let mut done = false
   let mut cancelled = false
   let mut failure : @model.ProviderFailure? = None
+  let mut current_context : @context.ContextBudget? = None
+  let messages = @context.build_messages(
+    server.events(session_id),
+    turn_system_text,
+  )
+  let system_tokens = @context.estimate_tokens(system_prompt)
+  let tool_tokens = @context.estimate_tokens(Json::array(tool_specs).stringify())
+  let context_meter = @context.ContextMeter::new()
+  context_meter.add_messages(messages)
+  let context_model = match job.provider.find_model(job.model_id) {
+    Some(model) => model
+    None => @model.ProviderModel::{
+      id: job.model_id,
+      context_window: 0,
+      max_output: 0,
+    }
+  }
   while step < max_steps && !done {
     if is_cancelled() {
       cancelled = true
       break
     }
-    let events = server.events(session_id)
-    let messages = @context.build_messages(events, turn_system_text)
+    let estimated_context = context_meter.budget(
+      system_tokens,
+      tool_tokens,
+      context_model,
+    )
     let outcome = try {
       @model.stream_agent(
         job.provider,
@@ -198,6 +218,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     }
     match outcome {
       @model.ModelOutcome::Ok(result) => {
+        current_context = Some(estimated_context.reconcile(result.input_tokens))
         let step_usage : @session.Usage = {
           input_tokens: result.input_tokens,
           output_tokens: result.output_tokens,
@@ -207,33 +228,87 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         turn_usage = turn_usage.add(step_usage)
         if result.tool_calls.length() > 0 {
           let intermediate_message_id = job.message_id + "_step_" + step.to_string()
+          let assistant_message = make_obj([
+            ("messageId", Json::string(intermediate_message_id)),
+            ("role", Json::string("assistant")),
+            (
+              "parts",
+              parts_json(
+                result.text,
+                result.reasoning,
+                result.reasoning_items,
+                result.tool_calls,
+              ),
+            ),
+          ])
           server.emit_event(
             session_id,
             generation,
             "message/completed",
             make_obj([
               ("turnId", Json::string(turn_id)),
-              (
-                "message",
-                make_obj([
-                  ("messageId", Json::string(intermediate_message_id)),
-                  ("role", Json::string("assistant")),
-                  (
-                    "parts",
-                    parts_json(
-                      result.text,
-                      result.reasoning,
-                      result.reasoning_items,
-                      result.tool_calls,
-                    ),
-                  ),
-                ]),
-              ),
+              ("message", assistant_message),
             ]),
           )
+          match @context.message_from_completed(assistant_message) {
+            Some(message) => {
+              messages.push(message)
+              context_meter.add_messages([message])
+            }
+            None => ()
+          }
+          let events_before_tools = server.events(session_id).length()
           for call in result.tool_calls {
-            if !is_cancelled() {
-              execute_tool_call(server, job, call, host_tools, is_cancelled)
+            if is_cancelled() {
+              finish_tool_event(
+                server,
+                job,
+                call.id,
+                call.name,
+                false,
+                "",
+                Some("cancelled"),
+                Some("turn cancelled"),
+                None,
+                @env.now(),
+              )
+            } else {
+              let executed = try {
+                execute_tool_call(server, job, call, host_tools, is_cancelled)
+                true
+              } catch {
+                _ => false
+              }
+              if !executed {
+                finish_tool_event(
+                  server,
+                  job,
+                  call.id,
+                  call.name,
+                  false,
+                  "",
+                  Some("internal_error"),
+                  Some("tool execution failed"),
+                  None,
+                  @env.now(),
+                )
+              }
+            }
+          }
+          let all_events = server.events(session_id)
+          if events_before_tools < all_events.length() {
+            let new_events : Array[@session.SessionEvent] = []
+            let mut event_index = events_before_tools
+            while event_index < all_events.length() {
+              new_events.push(all_events[event_index])
+              event_index = event_index + 1
+            }
+            let new_messages = @context.build_tool_messages(new_events)
+            if new_messages.length() > 0 {
+              for message in new_messages {
+                messages.push(message)
+              }
+              context_meter.add_messages(new_messages)
             }
           }
           step = step + 1
@@ -263,15 +338,20 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             ]),
           )
           let session_usage = server.session_usage(session_id).add(turn_usage)
+          let usage_entries : Array[(String, Json)] = [
+            ("turnId", Json::string(turn_id)),
+            ("usage", session_usage.to_json()),
+            ("turnUsage", turn_usage.to_json()),
+          ]
+          match current_context {
+            Some(context) => usage_entries.push(("context", context.to_json()))
+            None => ()
+          }
           server.emit_event(
             session_id,
             generation,
             "usage/updated",
-            make_obj([
-              ("turnId", Json::string(turn_id)),
-              ("usage", session_usage.to_json()),
-              ("turnUsage", turn_usage.to_json()),
-            ]),
+            make_obj(usage_entries),
           )
           let _ = server.run_stop_hook(
             session_id,
@@ -354,15 +434,26 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       } else {
         if turn_usage.total() > 0 {
           let session_usage = server.session_usage(session_id).add(turn_usage)
+          let usage_entries : Array[(String, Json)] = [
+            ("turnId", Json::string(turn_id)),
+            ("usage", session_usage.to_json()),
+            ("turnUsage", turn_usage.to_json()),
+          ]
+          usage_entries.push(
+            (
+              "context",
+              context_meter.budget(
+                system_tokens,
+                tool_tokens,
+                context_model,
+              ).to_json(),
+            ),
+          )
           server.emit_event(
             session_id,
             generation,
             "usage/updated",
-            make_obj([
-              ("turnId", Json::string(turn_id)),
-              ("usage", session_usage.to_json()),
-              ("turnUsage", turn_usage.to_json()),
-            ]),
+            make_obj(usage_entries),
           )
         }
         server.complete_turn_for(session_id, turn_id, generation)

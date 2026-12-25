@@ -185,6 +185,17 @@ async fn serve_stdio() -> Int32 {
       match line_opt {
         Some(raw) => {
           server.process_line(raw)
+          let mut has_compact = true
+          while has_compact {
+            match server.take_pending_compact() {
+              Some(job) => {
+                group.spawn_bg(allow_failure=true, async fn() {
+                  let _ = server.complete_compact_job(job)
+                })
+              }
+              None => has_compact = false
+            }
+          }
           match server.take_pending_turn() {
             Some(job) => {
               group.spawn_bg(allow_failure=true, async fn() {

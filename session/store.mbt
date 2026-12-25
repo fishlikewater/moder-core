@@ -3,6 +3,8 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
+  events_loaded : Map[String, Bool]
+  lock : @async.Mutex
 }
 
 pub fn SessionStore::new(root : String) -> SessionStore {
@@ -11,7 +13,13 @@ pub fn SessionStore::new(root : String) -> SessionStore {
     loaded: false,
     sessions: Map([]),
     events_cache: Map([]),
+    events_loaded: Map([]),
+    lock: @async.Mutex(),
   }
+}
+
+fn is_transient_event(method_name : String) -> Bool {
+  method_name == "message/delta" || method_name == "tool/progress"
 }
 
 fn SessionStore::session_dir(self : SessionStore, session_id : String) -> String {
@@ -74,7 +82,7 @@ async fn SessionStore::save_index(self : SessionStore) -> Unit {
   let _ = try @fs.write_text(@platform.to_os_path(self.index_path()), text) catch { _ => () }
 }
 
-pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
+async fn SessionStore::ensure_loaded_unlocked(self : SessionStore) -> Unit {
   if self.loaded {
     return
   }
@@ -114,6 +122,12 @@ pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
   if repaired {
     self.save_index()
   }
+}
+
+pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
 }
 
 pub fn SessionStore::exists(self : SessionStore, session_id : String) -> Bool {
@@ -159,7 +173,7 @@ async fn SessionStore::load_events_from_disk(
   let valid_lines : Array[String] = []
   let mut repaired = false
   let mut index = 0
-  let mut expected_seq = 1
+  let mut previous_seq = 0
   while index < raw_lines.length() {
     let line = raw_lines[index].trim_end(chars="\r").to_owned()
     index = index + 1
@@ -168,13 +182,13 @@ async fn SessionStore::load_events_from_disk(
     }
     match parse_session_event(line) {
       Some(event) =>
-        if event.seq != expected_seq || event.session_id != session_id {
+        if event.seq <= previous_seq || event.session_id != session_id {
           repaired = true
           break
         } else {
           events.push(event)
           valid_lines.push(line)
-          expected_seq = expected_seq + 1
+          previous_seq = event.seq
         }
       None => {
         repaired = true
@@ -202,19 +216,41 @@ pub async fn SessionStore::load(
   self : SessionStore,
   session_id : String,
 ) -> ReplayResult? {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !is_safe_session_id(session_id) {
     return None
   }
-  let meta_path = self.meta_path(session_id)
-  let exists = try @fs.exists(@platform.to_os_path(meta_path)) catch { _ => false }
-  if !exists {
-    return None
-  }
-  let meta_text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => return None }
-  let meta = match parse_session_meta(meta_text) {
+  let meta = match self.sessions.get(session_id) {
     Some(value) => value
-    None => return None
+    None => {
+      let meta_path = self.meta_path(session_id)
+      let exists = try @fs.exists(@platform.to_os_path(meta_path)) catch { _ => false }
+      if !exists {
+        return None
+      }
+      let meta_text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => return None }
+      match parse_session_meta(meta_text) {
+        Some(value) => {
+          self.sessions.set(session_id, value)
+          value
+        }
+        None => return None
+      }
+    }
+  }
+  if self.events_loaded.get(session_id) == Some(true) {
+    let events = match self.events_cache.get(session_id) {
+      Some(value) => value
+      None => []
+    }
+    return Some({
+      meta: meta,
+      events: events,
+      status: "ok",
+      last_seq: meta.last_seq,
+    })
   }
   let (events, log_repaired) = self.load_events_from_disk(session_id)
   let last_seq = if events.length() > 0 {
@@ -229,8 +265,11 @@ pub async fn SessionStore::load(
   }
   self.sessions.set(session_id, meta)
   self.events_cache.set(session_id, events)
-  let _ = self.save_meta_file(meta)
-  self.save_index()
+  self.events_loaded.set(session_id, true)
+  if repaired {
+    let _ = self.save_meta_file(meta)
+    self.save_index()
+  }
   Some({
     meta: meta,
     events: events,
@@ -247,7 +286,9 @@ pub async fn SessionStore::create(
   self : SessionStore,
   meta : SessionMeta,
 ) -> Bool {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !is_safe_session_id(meta.session_id) || self.sessions.contains(meta.session_id) {
     return false
   }
@@ -271,6 +312,7 @@ pub async fn SessionStore::create(
   }
   self.sessions.set(meta.session_id, meta)
   self.events_cache.set(meta.session_id, [])
+  self.events_loaded.set(meta.session_id, true)
   self.save_index()
   true
 }
@@ -279,11 +321,12 @@ pub async fn SessionStore::update_meta(
   self : SessionStore,
   session_id : String,
 ) -> Bool {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   match self.sessions.get(session_id) {
     Some(meta) => {
       let saved = self.save_meta_file(meta)
-      self.save_index()
       saved
     }
     None => false
@@ -295,10 +338,9 @@ fn events_file_text(
   events : Array[SessionEvent],
 ) -> String {
   let builder = StringBuilder()
-  let mut seq = 1
   for event in events {
     let stored : SessionEvent = {
-      seq: seq,
+      seq: event.seq,
       ts: event.ts,
       session_id: session_id,
       method_name: event.method_name,
@@ -306,7 +348,6 @@ fn events_file_text(
     }
     builder.write_string(stored.to_json().stringify())
     builder.write_char('\n')
-    seq = seq + 1
   }
   builder.to_string()
 }
@@ -327,7 +368,9 @@ pub async fn SessionStore::replace_events(
   session_id : String,
   events : Array[SessionEvent],
 ) -> Bool {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !self.sessions.contains(session_id) {
     return false
   }
@@ -341,19 +384,22 @@ pub async fn SessionStore::replace_events(
     return false
   }
   let stored : Array[SessionEvent] = []
-  let mut seq = 1
   for event in events {
     stored.push({
-      seq: seq,
+      seq: event.seq,
       ts: event.ts,
       session_id: session_id,
       method_name: event.method_name,
       data: event.data,
     })
-    seq = seq + 1
   }
   self.events_cache.set(session_id, stored)
-  meta.last_seq = stored.length()
+  self.events_loaded.set(session_id, true)
+  meta.last_seq = if stored.length() > 0 {
+    stored[stored.length() - 1].seq
+  } else {
+    0
+  }
   meta.updated_at = @env.now()
   let saved = self.save_meta_file(meta)
   self.save_index()
@@ -365,7 +411,9 @@ pub async fn SessionStore::fork(
   new_meta : SessionMeta,
   source_events : Array[SessionEvent],
 ) -> Bool {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !is_safe_session_id(new_meta.session_id) ||
     self.sessions.contains(new_meta.session_id) {
     return false
@@ -384,25 +432,28 @@ pub async fn SessionStore::fork(
   if !write_events_atomic(path, events_file_text(new_meta.session_id, source_events)) {
     return false
   }
-  new_meta.last_seq = source_events.length()
+  new_meta.last_seq = if source_events.length() > 0 {
+    source_events[source_events.length() - 1].seq
+  } else {
+    0
+  }
   new_meta.updated_at = @env.now()
   if !self.save_meta_file(new_meta) {
     return false
   }
   let stored : Array[SessionEvent] = []
-  let mut seq = 1
   for event in source_events {
     stored.push({
-      seq: seq,
+      seq: event.seq,
       ts: event.ts,
       session_id: new_meta.session_id,
       method_name: event.method_name,
       data: event.data,
     })
-    seq = seq + 1
   }
   self.sessions.set(new_meta.session_id, new_meta)
   self.events_cache.set(new_meta.session_id, stored)
+  self.events_loaded.set(new_meta.session_id, true)
   self.save_index()
   true
 }
@@ -414,16 +465,16 @@ async fn SessionStore::append_event_internal(
   data : Json,
   snapshot_session : Bool,
 ) -> SessionEvent? {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !self.sessions.contains(session_id) {
     return None
   }
-  match self.events_cache.get(session_id) {
-    Some(_) => ()
-    None => {
-      let (disk_events, _) = self.load_events_from_disk(session_id)
-      self.events_cache.set(session_id, disk_events)
-    }
+  if self.events_loaded.get(session_id) != Some(true) {
+    let (disk_events, _) = self.load_events_from_disk(session_id)
+    self.events_cache.set(session_id, disk_events)
+    self.events_loaded.set(session_id, true)
   }
   let meta = match self.sessions.get(session_id) {
     Some(value) => value
@@ -462,6 +513,9 @@ async fn SessionStore::append_event_internal(
     method_name: method_name,
     data: event_data,
   }
+  if is_transient_event(method_name) {
+    return Some(event)
+  }
   let line = event.to_json().stringify() + "\n"
   let appended = try {
     @fs.write_text(
@@ -479,11 +533,10 @@ async fn SessionStore::append_event_internal(
     return None
   }
   events.push(event)
-  let saved = self.save_meta_file(meta)
-  if !saved {
-    return None
+  let _ = self.save_meta_file(meta)
+  if snapshot_session {
+    self.save_index()
   }
-  self.save_index()
   Some(event)
 }
 
@@ -513,7 +566,9 @@ pub async fn SessionStore::list(
   workspace_id : String?,
   limit : Int,
 ) -> Array[SessionMeta] {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   let collected : Array[SessionMeta] = []
   for _key, meta in self.sessions {
     let keep = match workspace_id {
@@ -548,7 +603,9 @@ pub async fn SessionStore::delete(
   self : SessionStore,
   session_id : String,
 ) -> Bool {
-  self.ensure_loaded()
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
   if !self.sessions.contains(session_id) {
     return false
   }
@@ -564,6 +621,34 @@ pub async fn SessionStore::delete(
   }
   self.sessions.remove(session_id)
   self.events_cache.remove(session_id)
+  self.events_loaded.remove(session_id)
   self.save_index()
   true
+}
+
+pub fn SessionStore::latest_context(
+  self : SessionStore,
+  session_id : String,
+) -> Json? {
+  match self.events_cache.get(session_id) {
+    Some(events) => {
+      let mut index = events.length() - 1
+      while index >= 0 {
+        let event = events[index]
+        if event.method_name == "usage/updated" {
+          match event.data {
+            Object(map) =>
+              match map.get("context") {
+                Some(Object(_) as context) => return Some(context)
+                _ => ()
+              }
+            _ => ()
+          }
+        }
+        index = index - 1
+      }
+      None
+    }
+    None => None
+  }
 }

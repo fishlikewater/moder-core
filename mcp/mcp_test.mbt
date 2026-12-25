@@ -117,8 +117,9 @@ fn windows_batch_test_config(
   command : String,
   args : Array[String],
   receipt_path : String,
+  extra_env : Map[String, String],
 ) -> @mcp.McpServerConfig {
-  let env : Map[String, String] = Map([])
+  let env = extra_env.copy()
   env.set("MCP_RECEIPT_PATH", receipt_path)
   {
     name: name,
@@ -542,12 +543,26 @@ async test "windows stdio mcp launches cmd bat shims and native exe" {
     "q\"q",
     "%PATH%",
     "trail\\",
+    "SAFE\"&echo INJECTED>canary.txt&rem \"",
+    "a^b",
+    "x(y)",
+    "semi;colon",
+    "comma,sep",
+    "eq=sign",
+    "bang!here",
+    "",
   ]
   let explicit_receipt = @platform.path_join(root_norm, "explicit receipt.json")
   let path_cmd_receipt = @platform.path_join(root_norm, "path cmd receipt.json")
   let path_bat_receipt = @platform.path_join(root_norm, "path bat receipt.json")
   let relative_receipt = @platform.path_join(root_norm, "relative receipt.json")
   let native_receipt = @platform.path_join(root_norm, "native receipt.json")
+  let poisoned_env : Map[String, String] = Map([])
+  poisoned_env.set(
+    "moder_internal_mcp_batch_line",
+    "echo INJECTED>canary-env.txt",
+  )
+  let clean_env : Map[String, String] = Map([])
   let explicit_args : Array[String] = expected_args.copy()
   let path_cmd_args : Array[String] = expected_args.copy()
   let path_bat_args : Array[String] = expected_args.copy()
@@ -562,30 +577,35 @@ async test "windows stdio mcp launches cmd bat shims and native exe" {
       explicit_bat,
       explicit_args,
       explicit_receipt,
+      poisoned_env,
     ),
     windows_batch_test_config(
       "path_cmd",
       "batch-cmd",
       path_cmd_args,
       path_cmd_receipt,
+      poisoned_env,
     ),
     windows_batch_test_config(
       "path_bat",
       "batch-bat",
       path_bat_args,
       path_bat_receipt,
+      poisoned_env,
     ),
     windows_batch_test_config(
       "relative_cmd",
       "nested/relative.cmd",
       relative_args,
       relative_receipt,
+      poisoned_env,
     ),
     windows_batch_test_config(
       "native_exe",
       node_exe,
       native_args,
       native_receipt,
+      clean_env,
     ),
   ]
   let applied = manager.apply(configs, workspace)
@@ -626,6 +646,16 @@ async test "windows stdio mcp launches cmd bat shims and native exe" {
     expected_args,
     true,
   )
+  let canary_path = @platform.path_join(workspace, "canary.txt")
+  let canary_kind = try @fs.kind(@platform.to_os_path(canary_path)) catch {
+    _ => @fs.FileKind::Unknown
+  }
+  @test.assert_eq(canary_kind != @fs.FileKind::Regular, true)
+  let env_canary_path = @platform.path_join(workspace, "canary-env.txt")
+  let env_canary_kind = try @fs.kind(@platform.to_os_path(env_canary_path)) catch {
+    _ => @fs.FileKind::Unknown
+  }
+  @test.assert_eq(env_canary_kind != @fs.FileKind::Regular, true)
 }
 
 async fn test_http_respond(

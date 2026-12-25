@@ -119,10 +119,8 @@ fn openai_responses_body_from_messages(
           Some(value) => value
           None => "user"
         }
-        let content = match string_field(map, "content") {
-          Some(value) => value
-          None => ""
-        }
+        let content_value = json_content_value(map)
+        let content = json_content_text(content_value)
         if role == "tool" {
           let call_id = match string_field(map, "tool_call_id") {
             Some(value) => value
@@ -147,11 +145,11 @@ fn openai_responses_body_from_messages(
             }
             _ => ()
           }
-          if !content.is_empty() {
+          if !json_content_is_empty(content_value) {
             input_items.push(
               json_obj_entries([
                 ("role", Json::string("assistant")),
-                ("content", Json::string(content)),
+                ("content", content_value),
               ]),
             )
           }
@@ -196,14 +194,14 @@ fn openai_responses_body_from_messages(
           input_items.push(
             json_obj_entries([
               ("role", Json::string(role)),
-              ("content", Json::string(content)),
+              ("content", content_value),
             ]),
           )
         } else {
           input_items.push(
             json_obj_entries([
               ("role", Json::string("user")),
-              ("content", Json::string(content)),
+              ("content", content_value),
             ]),
           )
         }
@@ -322,6 +320,228 @@ fn parse_tool_arguments(arguments : String) -> Json {
   try @json.parse(trimmed) catch { _ => json_obj_entries([]) }
 }
 
+fn json_content_value(map : Map[String, Json]) -> Json {
+  match map.get("content") {
+    Some(value) => value
+    None => Json::string("")
+  }
+}
+
+fn json_content_is_empty(value : Json) -> Bool {
+  match value {
+    String(text) => text.is_empty()
+    Array(items) => items.length() == 0
+    _ => true
+  }
+}
+
+fn json_content_text(value : Json) -> String {
+  match value {
+    String(text) => text
+    _ => ""
+  }
+}
+
+fn copy_without_attachments(map : Map[String, Json]) -> Map[String, Json] {
+  let cleaned : Map[String, Json] = Map([])
+  for key, value in map {
+    if key != "attachments" {
+      cleaned.set(key, value)
+    }
+  }
+  cleaned
+}
+
+fn media_input_failure() -> ProviderFailure {
+  {
+    message: "无法读取图片附件，请确认文件仍存在且当前进程有读取权限。",
+    status: 0,
+    retryable: false,
+    category: "media_input_invalid",
+    provider_code: None,
+  }
+}
+
+priv struct CachedImage {
+  mtime_ms : Int64
+  size_bytes : Int
+  mime : String
+  encoded : String
+}
+
+let image_material_cache : Map[String, CachedImage] = Map([])
+
+async fn read_image_data(
+  attachment : Map[String, Json],
+) -> (String, String)? {
+  let path = match string_field(attachment, "path") {
+    Some(value) if !value.is_empty() => value
+    _ => return None
+  }
+  let mime = match string_field(attachment, "mime") {
+    Some(value) if !value.is_empty() => value
+    _ => "application/octet-stream"
+  }
+  let size_bytes = match attachment.get("sizeBytes") {
+    Some(Number(value, ..)) => value.to_int64().to_int()
+    _ => 0
+  }
+  let mtime_ms = try {
+    Some(@fs.mtime(@platform.to_os_path(path)).msec())
+  } catch {
+    _ => None
+  }
+  match mtime_ms {
+    Some(current_mtime) =>
+      match image_material_cache.get(path) {
+        Some(cached) =>
+          if cached.mtime_ms == current_mtime &&
+            cached.mime == mime &&
+            (size_bytes == 0 || cached.size_bytes == size_bytes) {
+            return Some((cached.mime, cached.encoded))
+          }
+        None => ()
+      }
+    None => return None
+  }
+  let bytes = try {
+    Some(@fs.read_binary(@platform.to_os_path(path)))
+  } catch {
+    _ => None
+  }
+  let data = match bytes {
+    Some(raw) => Some(@base64.encode(raw))
+    None => None
+  }
+  match data {
+    Some(encoded) => {
+      match mtime_ms {
+        Some(current_mtime) => {
+          if image_material_cache.length() >= 64 {
+            image_material_cache.clear()
+          }
+          image_material_cache.set(
+            path,
+            {
+              mtime_ms: current_mtime,
+              size_bytes: size_bytes,
+              mime: mime,
+              encoded: encoded,
+            },
+          )
+        }
+        None => ()
+      }
+      Some((mime, encoded))
+    }
+    None => None
+  }
+}
+
+fn provider_image_block(
+  kind : String,
+  mime : String,
+  encoded : String,
+) -> Json {
+  let data_url = "data:" + mime + ";base64," + encoded
+  if kind == "openai-compatible" {
+    json_obj_entries([
+      ("type", Json::string("image_url")),
+      (
+        "image_url",
+        json_obj_entries([("url", Json::string(data_url))]),
+      ),
+    ])
+  } else if kind == "openai-responses" {
+    json_obj_entries([
+      ("type", Json::string("input_image")),
+      ("image_url", Json::string(data_url)),
+    ])
+  } else {
+    json_obj_entries([
+      ("type", Json::string("image")),
+      (
+        "source",
+        json_obj_entries([
+          ("type", Json::string("base64")),
+          ("media_type", Json::string(mime)),
+          ("data", Json::string(encoded)),
+        ]),
+      ),
+    ])
+  }
+}
+
+fn provider_text_block(kind : String, text : String) -> Json {
+  json_obj_entries([
+    (
+      "type",
+      Json::string(if kind == "openai-responses" { "input_text" } else { "text" }),
+    ),
+    ("text", Json::string(text)),
+  ])
+}
+
+async fn materialize_messages(
+  kind : String,
+  messages : Array[Json],
+) -> (Array[Json], ProviderFailure?) {
+  let result : Array[Json] = []
+  for message in messages {
+    match message {
+      Object(map) =>
+        match map.get("attachments") {
+          Some(Array(items)) if items.length() > 0 => {
+            let blocks : Array[Json] = []
+            let mut found_image = false
+            for item in items {
+              match item {
+                Object(attachment) => {
+                  let mime = match string_field(attachment, "mime") {
+                    Some(value) => value.to_lower()
+                    None => ""
+                  }
+                  if mime.has_prefix("image/") {
+                    found_image = true
+                    match read_image_data(attachment) {
+                      Some((resolved_mime, encoded)) =>
+                        blocks.push(
+                          provider_image_block(kind, resolved_mime, encoded),
+                        )
+                      None => return ([], Some(media_input_failure()))
+                    }
+                  }
+                }
+                _ => ()
+              }
+            }
+            if found_image {
+              let text = match string_field(map, "content") {
+                Some(value) => value
+                None => ""
+              }
+              let ordered_blocks : Array[Json] = []
+              if !text.is_empty() {
+                ordered_blocks.push(provider_text_block(kind, text))
+              }
+              for block in blocks {
+                ordered_blocks.push(block)
+              }
+              let cleaned = copy_without_attachments(map)
+              cleaned.set("content", Json::array(ordered_blocks))
+              result.push(Json::object(cleaned))
+            } else {
+              result.push(Json::object(copy_without_attachments(map)))
+            }
+          }
+          _ => result.push(message)
+        }
+      _ => result.push(message)
+    }
+  }
+  (result, None)
+}
+
 fn anthropic_body_from_messages(
   model_id : String,
   messages : Array[Json],
@@ -338,10 +558,7 @@ fn anthropic_body_from_messages(
           Some(value) => value
           None => "user"
         }
-        let content = match string_field(map, "content") {
-          Some(value) => value
-          None => ""
-        }
+        let content_value = json_content_value(map)
         if role == "tool" {
           let call_id = match string_field(map, "tool_call_id") {
             Some(value) => value
@@ -350,7 +567,7 @@ fn anthropic_body_from_messages(
           let block = json_obj_entries([
             ("type", Json::string("tool_result")),
             ("tool_use_id", Json::string(call_id)),
-            ("content", Json::string(content)),
+            ("content", Json::string(json_content_text(content_value))),
           ])
           if roles.length() > 0 && roles[roles.length() - 1] == "user" {
             block_lists[block_lists.length() - 1].push(block)
@@ -360,13 +577,18 @@ fn anthropic_body_from_messages(
           }
         } else if role == "assistant" {
           let blocks : Array[Json] = []
-          if !content.is_empty() {
-            blocks.push(
-              json_obj_entries([
-                ("type", Json::string("text")),
-                ("text", Json::string(content)),
-              ]),
-            )
+          match content_value {
+            Array(items) => for item in items { blocks.push(item) }
+            String(content) =>
+              if !content.is_empty() {
+                blocks.push(
+                  json_obj_entries([
+                    ("type", Json::string("text")),
+                    ("text", Json::string(content)),
+                  ]),
+                )
+              }
+            _ => ()
           }
           match map.get("tool_calls") {
             Some(Array(calls)) => {
@@ -414,15 +636,29 @@ fn anthropic_body_from_messages(
             block_lists.push(blocks)
           }
         } else {
-          let block = json_obj_entries([
-            ("type", Json::string("text")),
-            ("text", Json::string(content)),
-          ])
+          let block = match content_value {
+            Array(items) => Json::array(items)
+            String(content) => Json::array([
+              json_obj_entries([
+                ("type", Json::string("text")),
+                ("text", Json::string(content)),
+              ]),
+            ])
+            _ => Json::array([])
+          }
           if roles.length() > 0 && roles[roles.length() - 1] == "user" {
-            block_lists[block_lists.length() - 1].push(block)
+            match block {
+              Array(items) => for item in items {
+                block_lists[block_lists.length() - 1].push(item)
+              }
+              _ => ()
+            }
           } else {
             roles.push("user")
-            block_lists.push([block])
+            match block {
+              Array(items) => block_lists.push(items)
+              _ => block_lists.push([])
+            }
           }
         }
       }
@@ -1065,13 +1301,18 @@ pub async fn stream_agent(
     Some(model) => model.max_output
     None => 1024
   }
+  let (prepared_messages, materialize_error) = materialize_messages(config.kind, messages)
+  match materialize_error {
+    Some(failure) => return Failed(failure)
+    None => ()
+  }
   if config.kind == "anthropic" {
     stream_sse(
       anthropic_url(config.base_url),
       config,
       anthropic_body_from_messages(
         model_id,
-        messages,
+        prepared_messages,
         tools,
         system_text,
         max_tokens,
@@ -1084,7 +1325,7 @@ pub async fn stream_agent(
     stream_sse(
       openai_url(config.base_url),
       config,
-      openai_body_from_messages(model_id, messages, tools, system_text).stringify(),
+      openai_body_from_messages(model_id, prepared_messages, tools, system_text).stringify(),
       openai_parse_data,
       on_delta,
       is_cancelled,
@@ -1095,7 +1336,7 @@ pub async fn stream_agent(
       config,
       openai_responses_body_from_messages(
         model_id,
-        messages,
+        prepared_messages,
         tools,
         system_text,
         max_tokens,

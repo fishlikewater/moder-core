@@ -204,6 +204,38 @@ fn windows_quote_arg(value : String) -> String {
   builder.to_string()
 }
 
+fn windows_is_cmd_meta_char(character : Char) -> Bool {
+  match character {
+    ' '
+    | '\t'
+    | '"'
+    | '&'
+    | '|'
+    | '<'
+    | '>'
+    | '('
+    | ')'
+    | '^'
+    | '%'
+    | '!'
+    | ','
+    | ';'
+    | '=' => true
+    _ => false
+  }
+}
+
+fn windows_escape_cmd_text(value : String) -> String {
+  let builder = StringBuilder()
+  for character in value.iter() {
+    if windows_is_cmd_meta_char(character) {
+      builder.write_char('^')
+    }
+    builder.write_char(character)
+  }
+  builder.to_string()
+}
+
 async fn resolve_windows_mcp_launch(
   command : String,
   args : Array[String],
@@ -233,28 +265,35 @@ async fn resolve_windows_mcp_launch(
     None => (command, args, Map([]))
     Some(batch_path) => {
       let launch_env : Map[String, String] = Map([])
-      launch_env.set(
-        "MODER_INTERNAL_MCP_BATCH_COMMAND",
-        windows_quote_arg(batch_path),
-      )
-      let args_builder = StringBuilder()
-      let mut index = 0
-      while index < args.length() {
-        if index > 0 {
-          args_builder.write_char(' ')
+      let line_builder = StringBuilder()
+      line_builder.write_string(windows_escape_cmd_text(batch_path))
+      if !args.is_empty() {
+        let quoted_builder = StringBuilder()
+        let mut index = 0
+        while index < args.length() {
+          if index > 0 {
+            quoted_builder.write_char(' ')
+          }
+          quoted_builder.write_string(windows_quote_arg(args[index]))
+          index = index + 1
         }
-        args_builder.write_string(windows_quote_arg(args[index]))
-        index = index + 1
+        line_builder.write_char(' ')
+        line_builder.write_string(
+          windows_escape_cmd_text(
+            windows_escape_cmd_text(quoted_builder.to_string()),
+          ),
+        )
       }
       launch_env.set(
-        "MODER_INTERNAL_MCP_BATCH_ARGS",
-        args_builder.to_string(),
+        "MODER_INTERNAL_MCP_BATCH_LINE",
+        line_builder.to_string(),
       )
       let cmd_args : Array[String] = [
         "/d",
+        "/v:off",
         "/s",
         "/c",
-        "%MODER_INTERNAL_MCP_BATCH_COMMAND% %MODER_INTERNAL_MCP_BATCH_ARGS%",
+        "%MODER_INTERNAL_MCP_BATCH_LINE%",
       ]
       ("cmd.exe", cmd_args, launch_env)
     }

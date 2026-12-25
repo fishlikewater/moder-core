@@ -126,6 +126,70 @@ test "summary cutoff preserves post-summary tool call pairing" {
   assert_true(messages[3].stringify().contains("tool output"))
 }
 
+test "build_messages completes missing tool results from legacy interrupted turns" {
+  let events = [
+    make_event(1, "turn/started", @json.parse(
+      "{\"turnId\":\"turn_1\",\"inputText\":\"run tools\"}",
+    )),
+    make_event(2, "message/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"message\":{\"messageId\":\"msg_1\",\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"callId\":\"call_1\",\"tool\":\"read_file\",\"input\":{}},{\"type\":\"tool_call\",\"callId\":\"call_2\",\"tool\":\"glob\",\"input\":{}}]}}",
+    )),
+    make_event(3, "tool/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"callId\":\"call_1\",\"tool\":\"read_file\",\"ok\":true,\"output\":\"ok\"}",
+    )),
+  ]
+  let messages = @context.build_messages(events, "")
+  assert_eq(messages.length(), 4)
+  assert_true(messages[2].stringify().contains("\"tool_call_id\":\"call_1\""))
+  assert_true(messages[3].stringify().contains("\"tool_call_id\":\"call_2\""))
+  assert_true(messages[3].stringify().contains("did not complete"))
+}
+
+test "build_messages skips orphan tool results after a truncated history" {
+  let events = [
+    make_event(1, "tool/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"callId\":\"call_missing\",\"tool\":\"read_file\",\"ok\":true,\"output\":\"orphan\"}",
+    )),
+  ]
+  let messages = @context.build_messages(events, "")
+  assert_eq(messages.length(), 0)
+}
+
+test "compact prompt keeps the turn boundary when recent window starts at a tool result" {
+  let events = [
+    make_event(1, "turn/started", @json.parse(
+      "{\"turnId\":\"turn_old\",\"inputText\":\"old question\"}",
+    )),
+    make_event(2, "message/completed", @json.parse(
+      "{\"turnId\":\"turn_old\",\"message\":{\"messageId\":\"msg_old\",\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"text\":\"old answer\"}]}}",
+    )),
+    make_event(3, "turn/completed", @json.parse(
+      "{\"turnId\":\"turn_old\",\"stopReason\":\"end_turn\"}",
+    )),
+    make_event(4, "turn/started", @json.parse(
+      "{\"turnId\":\"turn_1\",\"inputText\":\"run tools\"}",
+    )),
+    make_event(5, "message/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"message\":{\"messageId\":\"msg_1\",\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"callId\":\"call_1\",\"tool\":\"read_file\",\"input\":{}}]}}",
+    )),
+    make_event(6, "tool/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"callId\":\"call_1\",\"tool\":\"read_file\",\"ok\":true,\"output\":\"result\"}",
+    )),
+    make_event(7, "message/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"message\":{\"messageId\":\"msg_2\",\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"text\":\"done\"}]}}",
+    )),
+    make_event(8, "turn/completed", @json.parse(
+      "{\"turnId\":\"turn_1\",\"stopReason\":\"end_turn\"}",
+    )),
+  ]
+  let (prompt, dropped) = @context.compact_prompt(events, 3)
+  assert_eq(dropped, 4)
+  assert_true(prompt.contains("old question"))
+  assert_true(prompt.contains("old answer"))
+  assert_eq(prompt.contains("run tools"), false)
+  assert_eq(prompt.contains("result"), false)
+}
+
 test "workspace instructions append to system prompt without changing base behavior" {
   let events = [
     make_event(1, "turn/started", @json.parse(
@@ -198,4 +262,27 @@ test "turn attachments append model visible attachment list" {
   let plain = @context.build_messages(plain_events, "")
   assert_true(plain[0].stringify().contains("\"content\":\"纯文本\""))
   assert_eq(plain[0].stringify().contains("Attachments:"), false)
+}
+
+test "turn attachments remain structured for provider materialization" {
+  let events = [
+    make_event(
+      1,
+      "turn/started",
+      @json.parse(
+        "{\"turnId\":\"turn_image\",\"inputText\":\"识别图片\",\"attachments\":[{\"kind\":\"file\",\"path\":\"E:/work/photo.png\",\"mime\":\"image/png\",\"name\":\"photo.png\",\"sizeBytes\":1024}]}",
+      ),
+    ),
+  ]
+  let messages = @context.build_messages(events, "")
+  assert_eq(messages.length(), 1)
+  match messages[0] {
+    Object(map) => {
+      assert_true(map.get("attachments") is Some(Array(_)))
+      assert_true(messages[0].stringify().contains("image/png"))
+      assert_true(messages[0].stringify().contains("photo.png"))
+      assert_eq(messages[0].stringify().contains("data:image"), false)
+    }
+    _ => fail("expected structured user message")
+  }
 }

@@ -199,6 +199,7 @@ async fn Server::validate_attachment_entry(
       path: candidate,
       mime: final_mime,
       name: name,
+      size_bytes: size.to_int(),
     }),
     None,
     size,

@@ -267,7 +267,15 @@ async fn stdio_connect(
   )
   let extra_env : Map[String, String] = Map([])
   for key, value in config.env {
-    extra_env.set(key, value)
+    let mut overridden_by_launch_env = false
+    for launch_key, _ in launch_env {
+      if key.to_lower() == launch_key.to_lower() {
+        overridden_by_launch_env = true
+      }
+    }
+    if !overridden_by_launch_env {
+      extra_env.set(key, value)
+    }
   }
   for key, value in launch_env {
     extra_env.set(key, value)

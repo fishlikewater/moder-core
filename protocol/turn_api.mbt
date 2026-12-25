@@ -70,7 +70,22 @@ fn Server::active_turn_conflict(
           ]),
         ),
       )
-    None => None
+    None =>
+      match self.active_compacts.get(session_id) {
+        Some(_) =>
+          Some(
+            error_response(
+              id,
+              err_turn_conflict,
+              "turn_conflict: session is compacting",
+              make_object([
+                ("sessionId", Json::string(session_id)),
+                ("reason", Json::string("compaction_active")),
+              ]),
+            ),
+          )
+        None => None
+      }
   }
 }
 
@@ -444,7 +459,12 @@ async fn Server::truncate_before_turn(
     index = index + 1
   }
   let _ = self.store.replace_events(session_id, prefix)
-  self.discard_stale_pending_notifications(session_id, prefix.length())
+  let last_valid_seq = if prefix.length() > 0 {
+    prefix[prefix.length() - 1].seq
+  } else {
+    0
+  }
+  self.discard_stale_pending_notifications(session_id, last_valid_seq)
 }
 
 fn validate_turn_id_param(

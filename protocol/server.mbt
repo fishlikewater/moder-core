@@ -23,6 +23,10 @@ pub struct Server {
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
+  pending_compact_jobs : Array[CompactJob]
+  active_compacts : Map[String, CompactJob]
+  compact_requests : Map[String, CompactJob]
+  mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
   mut pending_notifications : Array[Json]
   mut pending_raw_notifications : Array[Json]
@@ -85,6 +89,10 @@ fn create_server(
     active_turns: Map([]),
     pending_jobs: [],
     pending_title_jobs: [],
+    pending_compact_jobs: [],
+    active_compacts: Map([]),
+    compact_requests: Map([]),
+    defer_response: false,
     background_jobs: Map([]),
     pending_notifications: [],
     pending_raw_notifications: [],
@@ -193,7 +201,7 @@ pub fn Server::next_id(self : Server, prefix : String) -> String {
 fn id_is_valid(id : Json) -> Bool {
   match id {
     Number(n, ..) => n == n.to_int64().to_double()
-    String(_) => true
+    String(value) => !value.is_empty()
     _ => false
   }
 }
@@ -407,6 +415,14 @@ pub fn Server::take_pending_title(self : Server) -> TitleJob? {
   }
 }
 
+pub fn Server::take_pending_compact(self : Server) -> CompactJob? {
+  if self.pending_compact_jobs.length() == 0 {
+    None
+  } else {
+    Some(self.pending_compact_jobs.remove(0))
+  }
+}
+
 pub fn Server::session_json(self : Server, session_id : String) -> Json? {
   match self.store.get_meta(session_id) {
     Some(meta) => Some(meta.to_json())
@@ -433,6 +449,9 @@ pub fn Server::cancel_all_turns(self : Server) -> Unit {
   for _session_id, active in self.active_turns {
     active.cancelled = true
   }
+  for _session_id, job in self.active_compacts {
+    job.cancelled = true
+  }
 }
 
 fn Server::next_generation(self : Server) -> UInt64 {
@@ -449,6 +468,14 @@ fn Server::register_new_generation(self : Server, session_id : String) -> UInt64
 fn Server::invalidate_generation(self : Server, session_id : String) -> Unit {
   self.session_generations.remove(session_id)
   self.allow_always.remove(session_id)
+  match self.active_compacts.get(session_id) {
+    Some(job) => {
+      job.cancelled = true
+      self.active_compacts.remove(session_id)
+      self.compact_requests.remove(job.request_key)
+    }
+    None => ()
+  }
 }
 
 fn Server::session_generation(self : Server, session_id : String) -> UInt64 {
@@ -817,7 +844,7 @@ async fn Server::handle_envelope(
             ),
           )
         }
-      Some(String(_)) => ()
+      Some(String(value)) if !value.is_empty() => ()
       _ =>
         return Some(
           error_response(
@@ -877,7 +904,12 @@ async fn Server::handle_envelope(
     }
     return None
   }
-  Some(self.dispatch(response_id, method_name, params))
+  let response = self.dispatch(response_id, method_name, params)
+  if self.defer_response {
+    self.defer_response = false
+    return None
+  }
+  Some(response)
 }
 
 pub async fn Server::handle_frame(self : Server, frame : Json) -> Json? {

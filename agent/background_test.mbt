@@ -13,7 +13,11 @@ fn agent_bg_parse(text : String) -> Json {
 async fn agent_bg_line(server : @protocol.Server, line : String) -> Json {
   match server.handle_line(line) {
     Some(text) => agent_bg_parse(text)
-    None => fail("expected protocol response")
+    None =>
+      match server.take_pending_compact() {
+        Some(job) => server.complete_compact_job(job)
+        None => fail("expected protocol response")
+      }
   }
 }
 
@@ -302,6 +306,8 @@ async test "background shell tool lifecycle reports events polls exit and cancel
     let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
     let port = http_server.local_addr().port
     let counts : Map[String, Int] = Map([])
+    let mut release_interrupt_response = false
+    let mut interrupt_request_started = false
     group.spawn_bg(no_wait=true, async fn() {
       http_server.run_forever(async fn(_request, conn) {
         let body = conn.text.read_all()
@@ -337,7 +343,12 @@ async test "background shell tool lifecycle reports events polls exit and cancel
         let sent = try {
           conn.send_response(200, "OK")
           if marker == "BGSHELLINTMARK" && count >= 1 {
-            @async.sleep(800)
+            interrupt_request_started = true
+            let mut waited = 0
+            while !release_interrupt_response && waited < 8000 {
+              @async.sleep(20)
+              waited = waited + 20
+            }
             conn.text.write(agent_bg_text_delta("中断前不应该完成"))
             conn.text.write("data: [DONE]\n\n")
             conn.end_response()
@@ -563,6 +574,12 @@ async test "background shell tool lifecycle reports events polls exit and cancel
       500,
     )
     assert_eq(int_ready, true)
+    let mut interrupt_wait = 0
+    while !interrupt_request_started && interrupt_wait < 1000 {
+      @async.sleep(10)
+      interrupt_wait = interrupt_wait + 10
+    }
+    assert_eq(interrupt_request_started, true)
     let interrupted = agent_bg_line(
       server,
       "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"turn/interrupt\",\"params\":{\"sessionId\":\"sess_bg_int\",\"turnId\":\"" +
@@ -577,6 +594,7 @@ async test "background shell tool lifecycle reports events polls exit and cancel
       agent_bg_background_status(server, "sess_bg_int", int_id),
       "cancelled",
     )
+    release_interrupt_response = true
     let mut wait_done = 0
     while !interrupt_done[0] && wait_done < 250 {
       @async.sleep(20)

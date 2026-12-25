@@ -2,6 +2,7 @@
 package "moder/core/context"
 
 import {
+  "moder/core/model",
   "moder/core/session",
   "moonbitlang/core/json",
 }
@@ -13,7 +14,13 @@ pub fn build_system_prompt(String, String, Array[@session.SessionEvent]) -> Stri
 
 pub fn build_system_prompt_with_workspace(String, String, Array[@session.SessionEvent], String, String) -> String
 
+pub fn build_tool_messages(Array[@session.SessionEvent]) -> Array[@json.Json]
+
 pub fn compact_prompt(Array[@session.SessionEvent], Int32) -> (String, Int32)
+
+pub fn estimate_context(String, Array[@json.Json], Array[@json.Json], @model.ProviderModel) -> ContextBudget
+
+pub fn estimate_image_tokens(Int32) -> Int32
 
 pub fn estimate_tokens(String) -> Int32
 
@@ -23,6 +30,8 @@ pub fn latest_summary(Array[@session.SessionEvent]) -> (String, Int32)?
 
 pub fn latest_turn_events(Array[@session.SessionEvent]) -> Array[@session.SessionEvent]
 
+pub fn message_from_completed(@json.Json) -> @json.Json?
+
 pub fn skills_catalog_block(String) -> PromptBlock
 
 pub fn workspace_instructions_block(String) -> PromptBlock
@@ -30,6 +39,30 @@ pub fn workspace_instructions_block(String) -> PromptBlock
 // Errors
 
 // Types and methods
+pub(all) struct ContextBudget {
+  window_tokens : Int32
+  effective_window_tokens : Int32
+  used_tokens : Int32
+  remaining_tokens : Int32
+  system_tokens : Int32
+  tool_tokens : Int32
+  history_tokens : Int32
+  image_tokens : Int32
+  reserved_output_tokens : Int32
+  estimated : Bool
+  source : String
+}
+pub fn ContextBudget::reconcile(Self, Int32) -> Self
+pub fn ContextBudget::to_json(Self) -> @json.Json
+
+pub(all) struct ContextMeter {
+  mut history_tokens : Int32
+  mut image_tokens : Int32
+}
+pub fn ContextMeter::add_messages(Self, Array[@json.Json]) -> Unit
+pub fn ContextMeter::budget(Self, Int32, Int32, @model.ProviderModel) -> ContextBudget
+pub fn ContextMeter::new() -> Self
+
 pub(all) struct PromptBlock {
   id : String
   layer : PromptLayer

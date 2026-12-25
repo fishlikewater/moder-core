@@ -232,3 +232,163 @@ async test "session rewindFiles restores and deletes checkpointed files" {
   let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(workspace, recursive=true, allow_missing=true) catch { _ => () }
 }
+
+async test "session compact runs outside the protocol lock and supports request cancellation" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let mut request_count = 0
+    let mut first_started = false
+    let mut second_started = false
+    let mut release_first = false
+    let mut release_second = false
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let _ = conn.text.read_all()
+        request_count = request_count + 1
+        let current = request_count
+        if current == 1 {
+          first_started = true
+          let mut waited = 0
+          while !release_first && waited < 1500 {
+            @async.sleep(20)
+            waited = waited + 20
+          }
+        } else if current == 2 {
+          second_started = true
+          let mut waited = 0
+          while !release_second && waited < 1500 {
+            @async.sleep(20)
+            waited = waited + 20
+          }
+        }
+        let _ = try {
+          conn.send_response(200, "OK")
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"后台摘要\"}}]}\n\n",
+          )
+          conn.text.write(
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\n",
+          )
+          conn.text.write("data: [DONE]\n\n")
+          conn.end_response()
+          true
+        } catch {
+          _ => false
+        }
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-compact-async-")
+    let workspace = @fs.tmpdir(prefix="moder-compact-async-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+        }
+      })
+    }
+    let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+    let _ = run_line(server, init_request_with_root(1, workspace_norm))
+    let _ = run_line(
+      server,
+      provider_set_with_url(
+        2,
+        "http://127.0.0.1:" + port.to_string() + "/v1",
+        "sk-compact-async",
+      ),
+    )
+    let _ = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_cr\",\"sessionId\":\"sess_async\",\"title\":\"async compact\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"build\"}}",
+    )
+    match server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/compact\",\"params\":{\"sessionId\":\"sess_async\"}}",
+    ) {
+      Some(_) => fail("compact must be deferred")
+      None => ()
+    }
+    let first_job = match server.take_pending_compact() {
+      Some(job) => job
+      None => fail("compact job was not scheduled")
+    }
+    let mut first_response : Json? = None
+    let mut first_done = false
+    group.spawn_bg(no_wait=true, async fn() {
+      first_response = Some(server.complete_compact_job(first_job))
+      first_done = true
+    })
+    let mut waited = 0
+    while !first_started && waited < 1000 {
+      @async.sleep(10)
+      waited = waited + 10
+    }
+    assert_eq(first_started, true)
+    let ping_started = @env.now()
+    server.process_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"server/ping\",\"params\":{}}",
+    )
+    let ping_elapsed = @env.now() - ping_started
+    assert_eq(ping_elapsed < 500, true)
+    release_first = true
+    waited = 0
+    while !first_done && waited < 2000 {
+      @async.sleep(10)
+      waited = waited + 10
+    }
+    assert_eq(first_done, true)
+    match first_response {
+      Some(response) => {
+        let result = json_field(response, "result")
+        assert_eq(json_field(result, "compacted"), Json::boolean(true))
+        assert_eq(json_number_field(result, "summarySeq") >= 1.0, true)
+      }
+      None => fail("compact did not produce a response")
+    }
+    match server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/compact\",\"params\":{\"sessionId\":\"sess_async\"}}",
+    ) {
+      Some(_) => fail("second compact must be deferred")
+      None => ()
+    }
+    let second_job = match server.take_pending_compact() {
+      Some(job) => job
+      None => fail("second compact job was not scheduled")
+    }
+    let mut second_response : Json? = None
+    let mut second_done = false
+    group.spawn_bg(no_wait=true, async fn() {
+      second_response = Some(server.complete_compact_job(second_job))
+      second_done = true
+    })
+    waited = 0
+    while !second_started && waited < 1000 {
+      @async.sleep(10)
+      waited = waited + 10
+    }
+    assert_eq(second_started, true)
+    let cancel_started = @env.now()
+    match server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"method\":\"request/cancel\",\"params\":{\"id\":8,\"reason\":\"user_cancel\"}}",
+    ) {
+      None => ()
+      Some(_) => fail("request/cancel must not produce a response")
+    }
+    waited = 0
+    while !second_done && waited < 1000 {
+      @async.sleep(10)
+      waited = waited + 10
+    }
+    let cancel_elapsed = @env.now() - cancel_started
+    release_second = true
+    assert_eq(second_done, true)
+    assert_eq(cancel_elapsed < 800, true)
+    match second_response {
+      Some(response) => {
+        assert_eq(json_error_code(response), -32003)
+        assert_eq(response.stringify().contains("compaction cancelled"), true)
+      }
+      None => fail("cancelled compact did not produce a response")
+    }
+  })
+}

@@ -248,6 +248,112 @@ async test "session store lists filtered sessions ordered by updatedAt and delet
   @test.assert_eq(after is None, true)
 }
 
+async test "transient streaming events stay in memory and replay keeps durable gaps" {
+  let root = test_root("moder-session-transient-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let store = @session.SessionStore::new(root)
+  store.ensure_loaded()
+  @test.assert_eq(store.create(new_meta("sess_transient", "ws_1", 1000)), true)
+  let delta = store.append_event(
+    "sess_transient",
+    "message/delta",
+    @session.make_json_object([
+      ("turnId", Json::string("turn_1")),
+      ("partId", Json::string("part_1")),
+      ("delta", Json::string("chunk")),
+    ]),
+  )
+  @test.assert_eq(delta is Some(_), true)
+  let durable = store.append_event(
+    "sess_transient",
+    "turn/started",
+    @session.make_json_object([
+      ("turnId", Json::string("turn_1")),
+      ("inputText", Json::string("hello")),
+    ]),
+  )
+  @test.assert_eq(durable is Some(_), true)
+  let _ = store.append_event(
+    "sess_transient",
+    "message/delta",
+    @session.make_json_object([
+      ("turnId", Json::string("turn_1")),
+      ("partId", Json::string("part_1")),
+      ("delta", Json::string(" more")),
+    ]),
+  )
+  let cached = store.load("sess_transient")
+  match cached {
+    Some(replay) => {
+      @test.assert_eq(replay.status, "ok")
+      @test.assert_eq(replay.events.length(), 1)
+      @test.assert_eq(replay.last_seq, 3)
+    }
+    None => @test.fail("cached session should load")
+  }
+  let disk_text = @fs.read_text(root + "/sess_transient/events.jsonl")
+  @test.assert_eq(disk_text.contains("message/delta"), false)
+  let fresh = @session.SessionStore::new(root)
+  match fresh.load("sess_transient") {
+    Some(replay) => {
+      @test.assert_eq(replay.status, "ok")
+      @test.assert_eq(replay.events.length(), 1)
+      @test.assert_eq(replay.events[0].seq, 2)
+      @test.assert_eq(replay.last_seq, 2)
+    }
+    None => @test.fail("fresh session should load durable gap")
+  }
+}
+
+async test "fork and replace preserve durable event sequence gaps" {
+  let root = test_root("moder-session-sparse-fork-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let store = @session.SessionStore::new(root)
+  store.ensure_loaded()
+  @test.assert_eq(store.create(new_meta("sess_sparse", "ws_1", 1000)), true)
+  let _ = store.append_event("sess_sparse", "turn/started", @session.make_json_object([
+    ("turnId", Json::string("turn_1")),
+    ("inputText", Json::string("hello")),
+  ]))
+  let _ = store.append_event("sess_sparse", "message/delta", @session.make_json_object([
+    ("turnId", Json::string("turn_1")),
+    ("partId", Json::string("part_1")),
+    ("delta", Json::string("chunk")),
+  ]))
+  let _ = store.append_event("sess_sparse", "message/completed", @session.make_json_object([
+    ("turnId", Json::string("turn_1")),
+  ]))
+  let source = store.events("sess_sparse")
+  @test.assert_eq(source.length(), 2)
+  @test.assert_eq(source[0].seq, 1)
+  @test.assert_eq(source[1].seq, 3)
+  let fork_meta = new_meta("sess_sparse_fork", "ws_1", 1500)
+  @test.assert_eq(store.fork(fork_meta, source), true)
+  let fresh = @session.SessionStore::new(root)
+  match fresh.load("sess_sparse_fork") {
+    Some(replay) => {
+      @test.assert_eq(replay.events.length(), 2)
+      @test.assert_eq(replay.events[0].seq, 1)
+      @test.assert_eq(replay.events[1].seq, 3)
+      @test.assert_eq(replay.meta.last_seq, 3)
+    }
+    None => @test.fail("forked sparse session should load")
+  }
+  @test.assert_eq(store.replace_events("sess_sparse", source), true)
+  match fresh.load("sess_sparse") {
+    Some(replay) => {
+      @test.assert_eq(replay.events.length(), 2)
+      @test.assert_eq(replay.events[1].seq, 3)
+      @test.assert_eq(replay.meta.last_seq, 3)
+    }
+    None => @test.fail("replaced sparse session should load")
+  }
+}
+
 async test "session store persists title metadata and defaults legacy metadata" {
   let root = test_root("moder-session-title-meta-")
   defer {

@@ -139,6 +139,88 @@ fn assistant_message_from_completed(message : Json) -> Json? {
   }
 }
 
+pub fn message_from_completed(message : Json) -> Json? {
+  assistant_message_from_completed(message)
+}
+
+fn tool_call_ids_from_message(message : Json) -> Array[String] {
+  let ids : Array[String] = []
+  match message {
+    Object(map) =>
+      match map.get("tool_calls") {
+        Some(Array(calls)) =>
+          for call in calls {
+            match call {
+              Object(call_map) =>
+                match string_field(call_map, "id") {
+                  Some(id) =>
+                    if !id.is_empty() {
+                      ids.push(id)
+                    }
+                  None => ()
+                }
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  ids
+}
+
+fn flush_missing_tool_messages(
+  messages : Array[Json],
+  pending : Array[String],
+) -> Unit {
+  for call_id in pending {
+    messages.push(
+      obj([
+        ("role", Json::string("tool")),
+        ("tool_call_id", Json::string(call_id)),
+        ("content", Json::string("tool call did not complete")),
+      ]),
+    )
+  }
+  pending.clear()
+}
+
+fn tool_completed_message(map : Map[String, Json]) -> Json {
+  let call_id = match string_field(map, "callId") {
+    Some(value) => value
+    None => ""
+  }
+  let ok = match map.get("ok") {
+    Some(True) => true
+    Some(False) => false
+    _ => false
+  }
+  let content = if ok {
+    match string_field(map, "output") {
+      Some(value) => value
+      None => ""
+    }
+  } else {
+    match map.get("error") {
+      Some(Object(error_map)) =>
+        match string_field(error_map, "message") {
+          Some(value) => value
+          None => "tool failed"
+        }
+      _ =>
+        match string_field(map, "output") {
+          Some(value) => value
+          None => "tool failed"
+        }
+    }
+  }
+  obj([
+    ("role", Json::string("tool")),
+    ("tool_call_id", Json::string(call_id)),
+    ("content", Json::string(content)),
+  ])
+}
+
 fn turn_content_with_attachments(
   text : String,
   data : Map[String, Json],
@@ -188,6 +270,23 @@ fn turn_content_with_attachments(
   }
 }
 
+fn lower_bound_seq(
+  events : Array[@session.SessionEvent],
+  target : Int,
+) -> Int {
+  let mut low = 0
+  let mut high = events.length()
+  while low < high {
+    let mid = low + (high - low) / 2
+    if events[mid].seq < target {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  low
+}
+
 pub fn build_messages(
   events : Array[@session.SessionEvent],
   _system_text : String,
@@ -213,35 +312,52 @@ pub fn build_messages(
       }
     None => ()
   }
-  for event in events {
-    if event.seq < dropped_before {
-      continue
-    }
+  let start = lower_bound_seq(events, dropped_before)
+  let mut index = start
+  let pending_tool_calls : Array[String] = []
+  while index < events.length() {
+    let event = events[index]
     if event.method_name == "turn/started" {
+      if pending_tool_calls.length() > 0 {
+        flush_missing_tool_messages(messages, pending_tool_calls)
+      }
       match event.data {
         Object(map) =>
           match string_field(map, "inputText") {
-            Some(text) =>
-              messages.push(
-                obj([
-                  ("role", Json::string("user")),
-                  (
-                    "content",
-                    Json::string(turn_content_with_attachments(text, map)),
-                  ),
-                ]),
-              )
+            Some(text) => {
+              let entries : Array[(String, Json)] = [
+                ("role", Json::string("user")),
+                (
+                  "content",
+                  Json::string(turn_content_with_attachments(text, map)),
+                ),
+              ]
+              match map.get("attachments") {
+                Some(Array(items)) if items.length() > 0 =>
+                  entries.push(("attachments", Json::array(items)))
+                _ => ()
+              }
+              messages.push(obj(entries))
+            }
             None => ()
           }
         _ => ()
       }
     } else if event.method_name == "message/completed" {
+      if pending_tool_calls.length() > 0 {
+        flush_missing_tool_messages(messages, pending_tool_calls)
+      }
       match event.data {
         Object(map) =>
           match map.get("message") {
             Some(message) =>
               match assistant_message_from_completed(message) {
-                Some(assistant) => messages.push(assistant)
+                Some(assistant) => {
+                  for call_id in tool_call_ids_from_message(assistant) {
+                    pending_tool_calls.push(call_id)
+                  }
+                  messages.push(assistant)
+                }
                 None => ()
               }
             None => ()
@@ -255,38 +371,34 @@ pub fn build_messages(
             Some(value) => value
             None => ""
           }
-          let ok = match map.get("ok") {
-            Some(True) => true
-            Some(False) => false
-            _ => false
-          }
-          let content = if ok {
-            match string_field(map, "output") {
-              Some(value) => value
-              None => ""
+          let pending_index = pending_tool_calls.search(call_id)
+          match pending_index {
+            Some(position) => {
+              let _ = pending_tool_calls.remove(position)
+              messages.push(tool_completed_message(map))
             }
-          } else {
-            match map.get("error") {
-              Some(Object(error_map)) =>
-                match string_field(error_map, "message") {
-                  Some(value) => value
-                  None => "tool failed"
-                }
-              _ =>
-                match string_field(map, "output") {
-                  Some(value) => value
-                  None => "tool failed"
-                }
-            }
+            None => ()
           }
-          messages.push(
-            obj([
-              ("role", Json::string("tool")),
-              ("tool_call_id", Json::string(call_id)),
-              ("content", Json::string(content)),
-            ]),
-          )
         }
+        _ => ()
+      }
+    }
+    index = index + 1
+  }
+  if pending_tool_calls.length() > 0 {
+    flush_missing_tool_messages(messages, pending_tool_calls)
+  }
+  messages
+}
+
+pub fn build_tool_messages(
+  events : Array[@session.SessionEvent],
+) -> Array[Json] {
+  let messages : Array[Json] = []
+  for event in events {
+    if event.method_name == "tool/completed" {
+      match event.data {
+        Object(map) => messages.push(tool_completed_message(map))
         _ => ()
       }
     }
@@ -426,6 +538,36 @@ fn flatten_event_for_summary(event : @session.SessionEvent) -> String? {
   }
 }
 
+fn compact_split_preserving_tool_pairing(
+  events : Array[@session.SessionEvent],
+  split_index : Int,
+) -> Int {
+  let mut index = split_index
+  let mut has_orphan_tool_result = false
+  while index < events.length() {
+    let method_name = events[index].method_name
+    if method_name == "turn/started" || method_name == "message/completed" {
+      break
+    }
+    if method_name == "tool/completed" {
+      has_orphan_tool_result = true
+      break
+    }
+    index = index + 1
+  }
+  if !has_orphan_tool_result {
+    return split_index
+  }
+  let mut boundary = split_index
+  while boundary > 0 {
+    boundary = boundary - 1
+    if events[boundary].method_name == "turn/started" {
+      return boundary
+    }
+  }
+  split_index
+}
+
 pub fn compact_prompt(
   events : Array[@session.SessionEvent],
   keep_recent : Int,
@@ -436,11 +578,15 @@ pub fn compact_prompt(
     0
   }
   let keep_count = if keep_recent < 0 { 0 } else { keep_recent }
-  let split_index = if events.length() > keep_count {
+  let raw_split_index = if events.length() > keep_count {
     events.length() - keep_count
   } else {
     events.length()
   }
+  let split_index = compact_split_preserving_tool_pairing(
+    events,
+    raw_split_index,
+  )
   let dropped_before = if split_index < events.length() {
     events[split_index].seq
   } else {

@@ -2,6 +2,27 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.5] - 2026-12-25
+
+新增多模态图片输入与上下文窗口预算，并优化异步压缩、会话存储、工具消息配对与协议演进兼容性。
+
+### Added
+
+- 支持将 `turn/start.input.attachments` 中的本地 `image/*` 附件按 Provider 协议转换为图片输入：OpenAI Chat Completions 使用 `image_url`，OpenAI Responses 使用 `input_image`，Anthropic 使用 Base64 `image` block；事件仅保存路径、名称、MIME 与可选 `sizeBytes`，不落盘 Base64。
+### Changed
+
+- `session/compact` 改为在协议锁之外异步执行，压缩期间可响应 `server/ping` 等其他请求，并支持通过 `request/cancel` 按请求 ID 或会话取消；同一会话在压缩完成前拒绝并发回合与压缩。
+- `message/delta` 与 `tool/progress` 作为实时事件只发送不落盘，`session/events` 回放仅包含持久事件且允许 `seq` 因实时事件产生空洞；会话事件加载复用内存缓存，减少重复解析与 `index.json` 重写。
+- `session/get` 返回最近一次 `usage/updated` 携带的 `context` 预算快照；回合内通过 `ContextMeter` 增量维护上下文与 token 估算，不再在每个工具步骤重新构建并序列化全部历史。
+- 工具调用中断或执行异常时补发配对的 `tool/completed`；压缩与回放会保留回合边界、为缺失的工具结果补齐占位消息并忽略截断后的孤立工具结果，避免 Provider 拒绝不完整消息序列。
+- `session/fork` 与回合截断在重写事件日志时保留原始 `seq`，避免稀疏序列下的摘要 `droppedBeforeSeq` 失效。
+- 图片 Base64 物化增加按路径、mtime、类型与大小校验的有界内存缓存，历史图片无需在每步工具循环中重复读取编码。
+
+### Fixed
+
+- MBP 请求 `id` 接受所有 JSON 整数与非空字符串，与运行时校验及 Schema 保持一致；初始化忽略未知 capability，Schema 允许未来新增事件与通知方法通过而不再被旧版本整体拒绝。
+- Windows 下 `.cmd` / `.bat` stdio MCP 启动改为单行转义传递并禁止配置环境变量覆盖保留的内部启动变量，避免批处理元字符与环境注入。
+
 ## [v0.1.4] - 2026-12-24
 
 模型 Provider 调用失败时，Core 会向 Host 返回可读且脱敏的错误提示与结构化分类，而不是笼统的 `provider request failed`。
@@ -91,3 +112,4 @@
 [v0.1.2]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.2
 [v0.1.3]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.3
 [v0.1.4]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.4
+[v0.1.5]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.5

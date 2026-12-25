@@ -69,15 +69,20 @@ pub(all) struct Attachment {
   path : String
   mime : String
   name : String
+  size_bytes : Int
 }
 
 pub fn Attachment::to_json(self : Attachment) -> Json {
-  make_json_object([
+  let entries : Array[(String, Json)] = [
     ("kind", Json::string(self.kind)),
     ("path", Json::string(self.path)),
     ("mime", Json::string(self.mime)),
     ("name", Json::string(self.name)),
-  ])
+  ]
+  if self.size_bytes > 0 {
+    entries.push(("sizeBytes", json_int(self.size_bytes)))
+  }
+  make_json_object(entries)
 }
 
 pub fn Attachment::from_json(value : Json) -> Attachment? {
@@ -87,6 +92,10 @@ pub fn Attachment::from_json(value : Json) -> Attachment? {
       let path = string_field(obj, "path")
       let mime = string_field(obj, "mime")
       let name = string_field(obj, "name")
+      let size_bytes = match int_field(obj, "sizeBytes") {
+        Some(value) if value > 0 => value
+        _ => 0
+      }
       match (kind, path, mime, name) {
         (Some(kind), Some(path), Some(mime), Some(name)) =>
           if kind.is_empty() ||
@@ -95,7 +104,13 @@ pub fn Attachment::from_json(value : Json) -> Attachment? {
             name.is_empty() {
             None
           } else {
-            Some({ kind: kind, path: path, mime: mime, name: name })
+            Some({
+              kind: kind,
+              path: path,
+              mime: mime,
+              name: name,
+              size_bytes: size_bytes,
+            })
           }
         _ => None
       }

@@ -1,3 +1,23 @@
+pub(all) struct CompactJob {
+  request_id : Json
+  request_key : String
+  session_id : String
+  generation : UInt64
+  provider : @model.ProviderConfig
+  model_id : String
+  prompt : String
+  dropped_before : Int
+  mut cancelled : Bool
+}
+
+fn compact_request_key(id : Json) -> String {
+  match id {
+    String(value) => "s:" + value
+    Number(value, ..) => "n:" + value.to_int64().to_string()
+    _ => "j:" + id.stringify()
+  }
+}
+
 pub async fn Server::handle_session_compact(
   self : Server,
   id : Json,
@@ -45,87 +65,148 @@ pub async fn Server::handle_session_compact(
   }
   let events = replay.events
   let (prompt, dropped_before) = @context.compact_prompt(events, 8)
+  let request_key = compact_request_key(id)
+  let generation = self.session_generation(session_id)
+  let job : CompactJob = {
+    request_id: id,
+    request_key: request_key,
+    session_id: session_id,
+    generation: generation,
+    provider: provider,
+    model_id: meta.model_id,
+    prompt: prompt,
+    dropped_before: dropped_before,
+    cancelled: false,
+  }
+  self.active_compacts.set(session_id, job)
+  self.compact_requests.set(request_key, job)
+  self.pending_compact_jobs.push(job)
+  self.defer_response = true
+  Json::null()
+}
+
+fn Server::compact_cancelled_data() -> Json {
+  make_object([("reason", Json::string("compaction_cancelled"))])
+}
+
+pub async fn Server::complete_compact_job(
+  self : Server,
+  job : CompactJob,
+) -> Json {
+  let session_id = job.session_id
   let noop : async (String, String) -> Unit = async fn(_channel, _delta) {
     @async.sleep(0)
   }
-  let never_cancelled = fn() { false }
+  let is_cancelled = () =>
+    job.cancelled ||
+    !self.is_generation_current(session_id, job.generation) ||
+    self.is_shutdown_requested()
   let outcome = try {
     @model.stream_chat(
-      provider,
-      meta.model_id,
-      prompt,
+      job.provider,
+      job.model_id,
+      job.prompt,
       "You are a concise conversation summarizer.",
       noop,
-      never_cancelled,
+      is_cancelled,
     )
   } catch {
     _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
   }
-  match outcome {
-    @model.ModelOutcome::Ok(result) => {
-      let summary = result.text.trim().to_owned()
-      let turn_usage : @session.Usage = {
-        input_tokens: result.input_tokens,
-        output_tokens: result.output_tokens,
-        cache_read_tokens: result.cache_read_tokens,
-        cache_write_tokens: result.cache_write_tokens,
-      }
-      let session_usage = self.store.usage(session_id).add(turn_usage)
-      let _ = self.append_notified_event(
-        session_id,
-        "usage/updated",
-        make_object([
-          ("usage", session_usage.to_json()),
-          ("turnUsage", turn_usage.to_json()),
-        ]),
-      )
-      let summary_event = self.append_notified_event(
-        session_id,
-        "summary",
-        make_object([
-          ("summary", Json::string(summary)),
-          ("droppedBeforeSeq", json_int(dropped_before)),
-        ]),
-      )
-      let summary_seq = match summary_event {
-        Some(event) => event.seq
-        None => 0
-      }
-      self.queue_session_updated_compact(session_id)
-      success_response(
-        id,
-        make_object([
-          ("compacted", Json::boolean(true)),
-          ("summarySeq", json_int(summary_seq)),
-          ("droppedBeforeSeq", json_int(dropped_before)),
-        ]),
+  self.output_lock.acquire()
+  let notifications : Array[Json] = []
+  let response = if job.cancelled ||
+    !self.is_generation_current(session_id, job.generation) {
+    if !self.store.exists(session_id) {
+      session_not_found_response(job.request_id, session_id)
+    } else {
+      error_response(
+        job.request_id,
+        err_cancelled,
+        "cancelled: compaction cancelled",
+        Server::compact_cancelled_data(),
       )
     }
-    @model.ModelOutcome::Cancelled =>
-      error_response(
-        id,
-        err_provider_error,
-        "provider_error: compaction cancelled",
-        make_object([("status", json_int(0)), ("retryable", Json::boolean(false))]),
-      )
-    @model.ModelOutcome::Failed(failure) =>
-      error_response(
-        id,
-        err_provider_error,
-        "provider_error: " + failure.message,
-        Json::object(provider_error_data(failure)),
-      )
+  } else {
+    match outcome {
+      @model.ModelOutcome::Ok(result) => {
+        let summary = result.text.trim().to_owned()
+        let turn_usage : @session.Usage = {
+          input_tokens: result.input_tokens,
+          output_tokens: result.output_tokens,
+          cache_read_tokens: result.cache_read_tokens,
+          cache_write_tokens: result.cache_write_tokens,
+        }
+        let session_usage = self.store.usage(session_id).add(turn_usage)
+        match self.store.append_event(
+          session_id,
+          "usage/updated",
+          make_object([
+            ("usage", session_usage.to_json()),
+            ("turnUsage", turn_usage.to_json()),
+          ]),
+        ) {
+          Some(event) => notifications.push(event_notification_json(event))
+          None => ()
+        }
+        let summary_event = self.store.append_event(
+          session_id,
+          "summary",
+          make_object([
+            ("summary", Json::string(summary)),
+            ("droppedBeforeSeq", json_int(job.dropped_before)),
+          ]),
+        )
+        let summary_seq = match summary_event {
+          Some(event) => {
+            notifications.push(event_notification_json(event))
+            event.seq
+          }
+          None => 0
+        }
+        match self.store.append_session_updated(session_id) {
+          Some(event) => notifications.push(event_notification_json(event))
+          None => ()
+        }
+        success_response(
+          job.request_id,
+          make_object([
+            ("compacted", Json::boolean(true)),
+            ("summarySeq", json_int(summary_seq)),
+            ("droppedBeforeSeq", json_int(job.dropped_before)),
+          ]),
+        )
+      }
+      @model.ModelOutcome::Cancelled =>
+        error_response(
+          job.request_id,
+          err_cancelled,
+          "cancelled: compaction cancelled",
+          Server::compact_cancelled_data(),
+        )
+      @model.ModelOutcome::Failed(failure) =>
+        error_response(
+          job.request_id,
+          err_provider_error,
+          "provider_error: " + failure.message,
+          Json::object(provider_error_data(failure)),
+        )
+    }
   }
-}
-
-async fn Server::queue_session_updated_compact(
-  self : Server,
-  session_id : String,
-) -> Unit {
-  match self.store.append_session_updated(session_id) {
-    Some(event) => self.queue_pending_notification(event)
+  match self.active_compacts.get(session_id) {
+    Some(current) =>
+      if current.request_key == job.request_key {
+        self.active_compacts.remove(session_id)
+      }
     None => ()
   }
+  self.compact_requests.remove(job.request_key)
+  self.write_sink(response.stringify())
+  for notification in notifications {
+    self.write_sink(notification.stringify())
+  }
+  self.output_lock.release()
+  response
 }
 
 pub async fn Server::handle_session_rewind_files(

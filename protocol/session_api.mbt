@@ -875,6 +875,10 @@ async fn Server::handle_session_get(
         ("session", replay.meta.to_json()),
         ("usage", usage.to_json()),
       ])
+      match self.store.latest_context(session_id) {
+        Some(context) => result_map.set("context", context)
+        None => ()
+      }
       match replay.meta.goal {
         Some(goal) => result_map.set("goal", goal.to_json())
         None => ()

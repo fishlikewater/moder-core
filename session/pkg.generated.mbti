@@ -2,6 +2,7 @@
 package "moder/core/session"
 
 import {
+  "moonbitlang/core/async",
   "moonbitlang/core/json",
 }
 
@@ -32,6 +33,7 @@ pub(all) struct Attachment {
   path : String
   mime : String
   name : String
+  size_bytes : Int32
 }
 pub fn Attachment::from_json(@json.Json) -> Self?
 pub fn Attachment::to_json(Self) -> @json.Json
@@ -87,6 +89,8 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
+  events_loaded : Map[String, Bool]
+  lock : @async.Mutex
 }
 pub async fn SessionStore::append_event(Self, String, String, @json.Json) -> SessionEvent?
 pub async fn SessionStore::append_session_updated(Self, String) -> SessionEvent?
@@ -97,6 +101,7 @@ pub fn SessionStore::events(Self, String) -> Array[SessionEvent]
 pub fn SessionStore::exists(Self, String) -> Bool
 pub async fn SessionStore::fork(Self, SessionMeta, Array[SessionEvent]) -> Bool
 pub fn SessionStore::get_meta(Self, String) -> SessionMeta?
+pub fn SessionStore::latest_context(Self, String) -> @json.Json?
 pub async fn SessionStore::list(Self, String?, Int32) -> Array[SessionMeta]
 pub async fn SessionStore::load(Self, String) -> ReplayResult?
 pub fn SessionStore::new(String) -> Self

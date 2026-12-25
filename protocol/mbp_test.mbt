@@ -17,7 +17,11 @@ fn new_test_server(session_tool_policy : Bool) -> @protocol.Server {
 async fn run_line(server : @protocol.Server, line : String) -> Json {
   match server.handle_line(line) {
     Some(text) => parse_json(text)
-    None => abort("expected a protocol response line")
+    None =>
+      match server.take_pending_compact() {
+        Some(job) => server.complete_compact_job(job)
+        None => abort("expected a protocol response line")
+      }
   }
 }
 
@@ -249,6 +253,26 @@ async test "server info, shutdown and session tool policy capability" {
   )
   @test.assert_eq(json_field(shutdown, "result"), Json::empty_object())
   @test.assert_eq(server.is_shutdown_requested(), true)
+}
+
+async test "initialize ignores future capabilities and accepts JSON-RPC string ids" {
+  let server = new_test_server(true)
+  let init = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":\"init-1\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"pluginTools\":false,\"futureCapability\":true}}}",
+  )
+  assert_eq(init is Object(_), true)
+  let ping = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"method\":\"server/ping\",\"params\":{}}",
+  )
+  assert_eq(json_field(ping, "id"), Json::string("req-2"))
+  let invalid = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":\"\",\"method\":\"server/ping\",\"params\":{}}",
+  )
+  assert_eq(json_error_code(invalid), -32600)
+  assert_eq(json_field(invalid, "id"), Json::null())
 }
 
 async test "frame limit uses UTF-8 byte length" {

@@ -33,7 +33,7 @@ fn agent_attach_user_content(captured : Json) -> String {
                 }
                 if role == "user" {
                   match message_obj.get("content") {
-                    Some(String(value)) => content = value
+                    Some(value) => content = value.stringify()
                     _ => ()
                   }
                 }
@@ -62,6 +62,9 @@ async test "run_turn includes attachment metadata in event and model request" {
         conn.text.write(
           "data: {\"choices\":[{\"delta\":{\"content\":\"附件完成\"}}]}\n\n",
         )
+        conn.text.write(
+          "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":17,\"completion_tokens\":3}}\n\n",
+        )
         conn.text.write("data: [DONE]\n\n")
         conn.end_response()
       })
@@ -78,8 +81,10 @@ async test "run_turn includes attachment metadata in event and model request" {
     }
     @fs.write_text(@platform.path_join(workspace_norm, "note.txt"), "note-body")
     @fs.write_text(@platform.path_join(workspace_norm, "data.bin"), "bin-body")
+    @fs.write_text(@platform.path_join(workspace_norm, "pixel.png"), "hello")
     let expected_path = @platform.resolve_workspace_path(workspace_norm, "note.txt")
     let expected_bin_path = @platform.resolve_workspace_path(workspace_norm, "data.bin")
+    let expected_image_path = @platform.resolve_workspace_path(workspace_norm, "pixel.png")
     let server = @protocol.Server::new("0.1.0", "win32", "x64", session_root, true)
     let _ = server.handle_line(
       "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_attach\",\"root\":\"" +
@@ -119,6 +124,12 @@ async test "run_turn includes attachment metadata in event and model request" {
                     ("kind", Json::string("file")),
                     ("path", Json::string("data.bin")),
                   ]),
+                  agent_attach_obj([
+                    ("kind", Json::string("file")),
+                    ("path", Json::string("pixel.png")),
+                    ("mime", Json::string("image/png")),
+                    ("name", Json::string("pixel.png")),
+                  ]),
                 ]),
               ),
             ]),
@@ -133,6 +144,7 @@ async test "run_turn includes attachment metadata in event and model request" {
     }
     @agent.run_turn(server, job)
     assert_eq(captured.length(), 1)
+    assert_eq(captured[0].stringify().contains("data:image/png;base64,aGVsbG8="), true)
     let content = agent_attach_user_content(captured[0])
     assert_eq(content.contains("Attachments:"), true)
     assert_eq(
@@ -152,7 +164,7 @@ async test "run_turn includes attachment metadata in event and model request" {
           Object(map) =>
             match map.get("attachments") {
               Some(Array(items)) => {
-                assert_eq(items.length(), 2)
+                assert_eq(items.length(), 3)
                 assert_eq(
                   agent_attach_string_field(items[0], "name"),
                   "note.txt",
@@ -173,6 +185,15 @@ async test "run_turn includes attachment metadata in event and model request" {
                   agent_attach_string_field(items[1], "path"),
                   expected_bin_path,
                 )
+                assert_eq(
+                  agent_attach_string_field(items[2], "path"),
+                  expected_image_path,
+                )
+                assert_eq(
+                  agent_attach_string_field(items[2], "mime"),
+                  "image/png",
+                )
+                assert_eq(items[2].stringify().contains("\"sizeBytes\":5"), true)
                 found_attachments = true
               }
               _ => ()
@@ -182,5 +203,35 @@ async test "run_turn includes attachment metadata in event and model request" {
       }
     }
     assert_eq(found_attachments, true)
+    let mut found_context = false
+    for event in server.events("sess_attach_agent") {
+      if event.method_name == "usage/updated" {
+        if event.data.stringify().contains("\"source\":\"provider-usage\"") {
+          found_context = true
+        }
+      }
+    }
+    assert_eq(found_context, true)
+    let session_get = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_attach_agent\"}}",
+    )
+    match session_get {
+      Some(text) => {
+        let doc = @json.parse(text)
+        match doc {
+          Object(map) =>
+            match map.get("result") {
+              Some(result) =>
+                assert_eq(
+                  result.stringify().contains("\"source\":\"provider-usage\""),
+                  true,
+                )
+              None => fail("session/get missing result")
+            }
+          _ => fail("session/get response must be an object")
+        }
+      }
+      None => fail("session/get must return a response")
+    }
   })
 }

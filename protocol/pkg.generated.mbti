@@ -83,6 +83,18 @@ pub(all) struct AgentProfile {
   tool_sources : Array[String]
 }
 
+pub(all) struct CompactJob {
+  request_id : @json.Json
+  request_key : String
+  session_id : String
+  generation : UInt64
+  provider : @model.ProviderConfig
+  model_id : String
+  prompt : String
+  dropped_before : Int32
+  mut cancelled : Bool
+}
+
 pub(all) enum ReverseOutcome {
   ReverseResult(@json.Json)
   ReverseFailed(Int32, String, @json.Json)
@@ -117,6 +129,10 @@ pub struct Server {
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
+  pending_compact_jobs : Array[CompactJob]
+  active_compacts : Map[String, CompactJob]
+  compact_requests : Map[String, CompactJob]
+  mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
   mut pending_notifications : Array[@json.Json]
   mut pending_raw_notifications : Array[@json.Json]
@@ -154,6 +170,7 @@ pub fn Server::client_supports_host_interactions(Self) -> Bool
 pub fn Server::client_supports_plugin_tools(Self) -> Bool
 pub async fn Server::close_mcp(Self) -> Unit
 pub fn Server::close_session_root_lock(Self) -> Unit
+pub async fn Server::complete_compact_job(Self, CompactJob) -> @json.Json
 pub async fn Server::complete_turn(Self, String, String) -> Unit
 pub async fn Server::complete_turn_for(Self, String, String, UInt64) -> Unit
 pub fn Server::consume_hook_contexts(Self, String) -> Array[String]
@@ -203,6 +220,7 @@ pub fn Server::settle_reverse_response(Self, String, @json.Json) -> Bool
 pub fn Server::should_generate_title(Self, String, UInt64) -> Bool
 pub async fn Server::start_background_shell(Self, String, UInt64, String, String) -> (String?, String?)
 pub fn Server::store_hook_contexts(Self, String, Array[String]) -> Unit
+pub fn Server::take_pending_compact(Self) -> CompactJob?
 pub fn Server::take_pending_notifications(Self) -> Array[@json.Json]
 pub fn Server::take_pending_raw_notifications(Self) -> Array[@json.Json]
 pub fn Server::take_pending_title(Self) -> TitleJob?
