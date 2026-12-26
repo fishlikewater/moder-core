@@ -3,7 +3,9 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
-  events_loaded : Map[String, Bool]
+  reservations : Map[String, Int]
+  recoveries : Map[String, Json]
+  drafts : Map[String, StreamDraft]
   lock : @async.Mutex
 }
 
@@ -13,7 +15,9 @@ pub fn SessionStore::new(root : String) -> SessionStore {
     loaded: false,
     sessions: Map([]),
     events_cache: Map([]),
-    events_loaded: Map([]),
+    reservations: Map([]),
+    recoveries: Map([]),
+    drafts: Map([]),
     lock: @async.Mutex(),
   }
 }
@@ -53,17 +57,11 @@ async fn SessionStore::save_meta_file(
   let _ = try @fs.mkdir(@platform.to_os_path(dir), recursive=true, allow_existing=true) catch {
     _ => ()
   }
-  let path = self.meta_path(meta.session_id)
-  let tmp = path + ".tmp"
-  let text = meta.to_json().stringify()
-  let written = try {
-    @fs.write_text(@platform.to_os_path(tmp), text)
-    @fs.rename(@platform.to_os_path(tmp), @platform.to_os_path(path), replace=true)
-    true
-  } catch {
-    _ => false
+  let disk = meta.to_json()
+  if self.reservations.get(meta.session_id) is Some(bound) && disk is Object(fields) {
+    fields.set("reservedThrough", json_int(bound))
   }
-  written
+  write_atomic(self.meta_path(meta.session_id), disk.stringify())
 }
 
 fn SessionStore::index_json(self : SessionStore) -> Json {
@@ -103,19 +101,15 @@ async fn SessionStore::ensure_loaded_unlocked(self : SessionStore) -> Unit {
     if exists {
       let text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => "" }
       match parse_session_meta(text) {
-        Some(meta) => {
+        Some(meta) if meta.session_id == entry && is_safe_session_id(entry) => {
+          self.sessions.set(meta.session_id, meta)
           if meta.status == "busy" || meta.status == "running" {
-            let previous_status = meta.status
-            meta.status = "idle"
-            if self.save_meta_file(meta) {
+            if self.restore_history(meta) is Some(events) && self.recover_turn(meta, events) {
               repaired = true
-            } else {
-              meta.status = previous_status
             }
           }
-          self.sessions.set(meta.session_id, meta)
         }
-        None => ()
+        _ => ()
       }
     }
   }
@@ -155,28 +149,31 @@ pub fn SessionStore::usage(self : SessionStore, session_id : String) -> Usage {
   usage_from_events(self.events(session_id))
 }
 
+async fn read_jsonl(path : String) -> (String, Bool)? {
+  let bytes = try @fs.read_binary(@platform.to_os_path(path)) catch { _ => return None }
+  try {
+    Some((@utf8.decode(bytes), false))
+  } catch {
+    _ => {
+      let mut end = bytes.length()
+      while end > 0 && bytes[end - 1] != b'\n' { end -= 1 }
+      let prefix = try @utf8.decode(bytes[:end]) catch { _ => return None }
+      Some((prefix, true))
+    }
+  }
+}
+
 async fn SessionStore::load_events_from_disk(
   self : SessionStore,
   session_id : String,
-) -> (Array[SessionEvent], Bool) {
+) -> (Array[SessionEvent], Bool)? {
   let path = self.events_path(session_id)
-  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
-  if !exists {
-    return ([], false)
-  }
-  let text = try @fs.read_text(@platform.to_os_path(path)) catch { _ => "" }
-  let raw_lines : Array[String] = []
-  for part in text.split("\n") {
-    raw_lines.push(part.to_owned())
-  }
+  guard read_jsonl(path) is Some((text, torn)) else { return None }
   let events : Array[SessionEvent] = []
-  let valid_lines : Array[String] = []
   let mut repaired = false
-  let mut index = 0
   let mut previous_seq = 0
-  while index < raw_lines.length() {
-    let line = raw_lines[index].trim_end(chars="\r").to_owned()
-    index = index + 1
+  for part in text.split("\n") {
+    let line = part.trim_end(chars="\r").to_owned()
     if line.is_empty() {
       continue
     }
@@ -187,7 +184,6 @@ async fn SessionStore::load_events_from_disk(
           break
         } else {
           events.push(event)
-          valid_lines.push(line)
           previous_seq = event.seq
         }
       None => {
@@ -196,20 +192,40 @@ async fn SessionStore::load_events_from_disk(
       }
     }
   }
-  if repaired {
-    let rebuilt = StringBuilder()
-    for line in valid_lines {
-      rebuilt.write_string(line)
-      rebuilt.write_char('\n')
-    }
-    let _ = try {
-      @fs.write_text(@platform.to_os_path(path), rebuilt.to_string())
-      true
-    } catch {
-      _ => false
-    }
+  if repaired || torn {
+    if !write_atomic(path, events_file_text(session_id, events)) { return None }
+  } else if !text.is_empty() && !text.has_suffix("\n") {
+    if !write_atomic(path, text + "\n") { return None }
   }
-  (events, repaired)
+  Some((events, repaired || torn))
+}
+
+fn durable_tail(events : Array[SessionEvent]) -> Int {
+  if events.is_empty() { 0 } else { events[events.length() - 1].seq }
+}
+
+async fn SessionStore::restore_history(
+  self : SessionStore,
+  meta : SessionMeta,
+) -> Array[SessionEvent]? {
+  let session_id = meta.session_id
+  if self.events_cache.get(session_id) is Some(events) {
+    return Some(events)
+  }
+  guard self.load_events_from_disk(session_id) is Some((events, repaired)) else { return None }
+  let tail = durable_tail(events)
+  let truncated = repaired || meta.last_durable_seq.unwrap_or(0) > tail
+  if truncated || meta.last_durable_seq.unwrap_or(tail) != tail || meta.last_seq < tail {
+    meta.last_durable_seq = Some(tail)
+    if meta.last_seq < tail { meta.last_seq = tail }
+    self.recoveries.set(session_id, make_json_object([("historyTruncated", Json::boolean(truncated))]))
+    let _ = self.save_meta_file(meta)
+    self.save_index()
+  } else {
+    meta.last_durable_seq = Some(tail)
+  }
+  self.events_cache.set(session_id, events)
+  Some(events)
 }
 
 pub async fn SessionStore::load(
@@ -232,53 +248,21 @@ pub async fn SessionStore::load(
       }
       let meta_text = try @fs.read_text(@platform.to_os_path(meta_path)) catch { _ => return None }
       match parse_session_meta(meta_text) {
-        Some(value) => {
+        Some(value) if value.session_id == session_id => {
           self.sessions.set(session_id, value)
           value
         }
-        None => return None
+        _ => return None
       }
     }
   }
-  if self.events_loaded.get(session_id) == Some(true) {
-    let events = match self.events_cache.get(session_id) {
-      Some(value) => value
-      None => []
-    }
-    return Some({
-      meta: meta,
-      events: events,
-      status: "ok",
-      last_seq: meta.last_seq,
-    })
-  }
-  let (events, log_repaired) = self.load_events_from_disk(session_id)
-  let last_seq = if events.length() > 0 {
-    events[events.length() - 1].seq
-  } else {
-    0
-  }
-  let mut repaired = log_repaired
-  if meta.last_seq != last_seq {
-    meta.last_seq = last_seq
-    repaired = true
-  }
-  self.sessions.set(session_id, meta)
-  self.events_cache.set(session_id, events)
-  self.events_loaded.set(session_id, true)
-  if repaired {
-    let _ = self.save_meta_file(meta)
-    self.save_index()
-  }
+  guard self.restore_history(meta) is Some(events) else { return None }
+  let recovery = self.recoveries.get(session_id)
   Some({
-    meta: meta,
-    events: events,
-    status: if repaired {
-      "repaired"
-    } else {
-      "ok"
-    },
-    last_seq: last_seq,
+    meta, events, recovery,
+    status: if recovery is Some(_) { "repaired" } else { "ok" },
+    last_seq: meta.last_seq,
+    last_durable_seq: durable_tail(events),
   })
 }
 
@@ -312,7 +296,6 @@ pub async fn SessionStore::create(
   }
   self.sessions.set(meta.session_id, meta)
   self.events_cache.set(meta.session_id, [])
-  self.events_loaded.set(meta.session_id, true)
   self.save_index()
   true
 }
@@ -352,7 +335,7 @@ fn events_file_text(
   builder.to_string()
 }
 
-async fn write_events_atomic(path : String, text : String) -> Bool {
+async fn write_atomic(path : String, text : String) -> Bool {
   let tmp = path + ".tmp"
   try {
     @fs.write_text(@platform.to_os_path(tmp), text)
@@ -371,16 +354,13 @@ pub async fn SessionStore::replace_events(
   self.lock.acquire()
   defer { self.lock.release() }
   self.ensure_loaded_unlocked()
-  if !self.sessions.contains(session_id) {
-    return false
-  }
   let meta = match self.sessions.get(session_id) {
     Some(value) => value
     None => return false
   }
   let path = self.events_path(session_id)
   let text = events_file_text(session_id, events)
-  if !write_events_atomic(path, text) {
+  if self.restore_history(meta) is None || !write_atomic(path, text) {
     return false
   }
   let stored : Array[SessionEvent] = []
@@ -394,12 +374,12 @@ pub async fn SessionStore::replace_events(
     })
   }
   self.events_cache.set(session_id, stored)
-  self.events_loaded.set(session_id, true)
-  meta.last_seq = if stored.length() > 0 {
-    stored[stored.length() - 1].seq
-  } else {
-    0
-  }
+  self.reservations.remove(session_id)
+  self.recoveries.remove(session_id)
+  self.clear_draft(session_id)
+  let tail = durable_tail(stored)
+  meta.last_durable_seq = Some(tail)
+  if meta.last_seq < tail { meta.last_seq = tail }
   meta.updated_at = @env.now()
   let saved = self.save_meta_file(meta)
   self.save_index()
@@ -429,14 +409,11 @@ pub async fn SessionStore::fork(
     return false
   }
   let path = self.events_path(new_meta.session_id)
-  if !write_events_atomic(path, events_file_text(new_meta.session_id, source_events)) {
+  if !write_atomic(path, events_file_text(new_meta.session_id, source_events)) {
     return false
   }
-  new_meta.last_seq = if source_events.length() > 0 {
-    source_events[source_events.length() - 1].seq
-  } else {
-    0
-  }
+  new_meta.last_seq = durable_tail(source_events)
+  new_meta.last_durable_seq = Some(new_meta.last_seq)
   new_meta.updated_at = @env.now()
   if !self.save_meta_file(new_meta) {
     return false
@@ -453,7 +430,6 @@ pub async fn SessionStore::fork(
   }
   self.sessions.set(new_meta.session_id, new_meta)
   self.events_cache.set(new_meta.session_id, stored)
-  self.events_loaded.set(new_meta.session_id, true)
   self.save_index()
   true
 }
@@ -468,53 +444,58 @@ async fn SessionStore::append_event_internal(
   self.lock.acquire()
   defer { self.lock.release() }
   self.ensure_loaded_unlocked()
-  if !self.sessions.contains(session_id) {
-    return None
+  guard self.sessions.get(session_id) is Some(meta) else { return None }
+  guard self.restore_history(meta) is Some(events) else { return None }
+  if is_transient_event(method_name) {
+    return self.append_transient(meta, method_name, data)
   }
-  if self.events_loaded.get(session_id) != Some(true) {
-    let (disk_events, _) = self.load_events_from_disk(session_id)
-    self.events_cache.set(session_id, disk_events)
-    self.events_loaded.set(session_id, true)
-  }
-  let meta = match self.sessions.get(session_id) {
-    Some(value) => value
-    None => return None
-  }
-  match self.events_cache.get(session_id) {
-    Some(existing) =>
-      if existing.length() > 0 && meta.last_seq < existing[existing.length() - 1].seq {
-        meta.last_seq = existing[existing.length() - 1].seq
-      }
-    None => ()
-  }
-  let events = match self.events_cache.get(session_id) {
-    Some(value) => value
-    None => {
-      let fresh : Array[SessionEvent] = []
-      self.events_cache.set(session_id, fresh)
-      fresh
+  self.append_durable(meta, events, method_name, data, snapshot_session)
+}
+
+async fn SessionStore::append_transient(
+  self : SessionStore,
+  meta : SessionMeta,
+  method_name : String,
+  data : Json,
+) -> SessionEvent? {
+  let session_id = meta.session_id
+  let seq = meta.last_seq + 1
+  if seq > self.reservations.get(session_id).unwrap_or(0) {
+    self.reservations.set(session_id, seq + 127)
+    if !self.save_meta_file(meta) {
+      self.reservations.remove(session_id)
+      return None
     }
   }
-  let seq = meta.last_seq + 1
   let ts = @env.now()
-  let previous_seq = meta.last_seq
-  let previous_updated_at = meta.updated_at
   meta.last_seq = seq
   meta.updated_at = ts
+  let event : SessionEvent = { seq, ts, session_id, method_name, data }
+  if method_name == "message/delta" { self.record_delta(event) }
+  Some(event)
+}
+
+async fn SessionStore::append_durable(
+  self : SessionStore,
+  meta : SessionMeta,
+  events : Array[SessionEvent],
+  method_name : String,
+  data : Json,
+  snapshot_session : Bool,
+) -> SessionEvent? {
+  let session_id = meta.session_id
+  let seq = meta.last_seq + 1
+  let ts = @env.now()
   let event_data = if snapshot_session {
-    make_json_object([("session", meta.to_json())])
+    let snapshot = { ..meta, last_seq: seq, last_durable_seq: Some(seq), updated_at: ts }
+    make_json_object([("session", snapshot.to_json())])
+  } else if method_name == "turn/completed" {
+    self.with_partial_message(session_id, data)
   } else {
     data
   }
   let event : SessionEvent = {
-    seq: seq,
-    ts: ts,
-    session_id: session_id,
-    method_name: method_name,
-    data: event_data,
-  }
-  if is_transient_event(method_name) {
-    return Some(event)
+    seq, ts, session_id, method_name, data: event_data,
   }
   let line = event.to_json().stringify() + "\n"
   let appended = try {
@@ -527,12 +508,16 @@ async fn SessionStore::append_event_internal(
   } catch {
     _ => false
   }
-  if !appended {
-    meta.last_seq = previous_seq
-    meta.updated_at = previous_updated_at
-    return None
-  }
+  if !appended { return None }
+  meta.last_seq = seq
+  meta.last_durable_seq = Some(seq)
+  meta.updated_at = ts
+  self.reservations.remove(session_id)
   events.push(event)
+  if method_name == "turn/started" { self.recoveries.remove(session_id) }
+  if method_name == "turn/completed" || method_name == "message/completed" || method_name == "turn/started" {
+    self.clear_draft(session_id)
+  }
   let _ = self.save_meta_file(meta)
   if snapshot_session {
     self.save_index()
@@ -621,7 +606,9 @@ pub async fn SessionStore::delete(
   }
   self.sessions.remove(session_id)
   self.events_cache.remove(session_id)
-  self.events_loaded.remove(session_id)
+  self.reservations.remove(session_id)
+  self.recoveries.remove(session_id)
+  self.drafts.remove(session_id)
   self.save_index()
   true
 }

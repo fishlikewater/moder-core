@@ -2,6 +2,7 @@ import {
   "moder/core/platform",
   "moonbitlang/core/json",
   "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
 }

@@ -583,6 +583,12 @@ async fn Server::write_sink(self : Server, text : String) -> Unit {
   }
 }
 
+async fn Server::publish_event(self : Server, event : @session.SessionEvent?) -> Unit {
+  if event is Some(value) {
+    self.write_sink(event_notification_json(value).stringify())
+  }
+}
+
 pub async fn Server::emit_event(
   self : Server,
   session_id : String,
@@ -591,16 +597,13 @@ pub async fn Server::emit_event(
   data : Json,
 ) -> Unit {
   self.output_lock.acquire()
+  defer { self.output_lock.release() }
   if self.is_generation_current(session_id, generation) {
-    match self.store.append_event(session_id, method_name, data) {
-      Some(event) => {
-        let frame = event_notification_json(event)
-        self.write_sink(frame.stringify())
-      }
-      None => ()
-    }
+    let event = @async.protect_from_cancel(async fn() {
+      self.store.append_event(session_id, method_name, data)
+    })
+    self.publish_event(event)
   }
-  self.output_lock.release()
 }
 
 pub async fn Server::emit_session_updated(
@@ -609,16 +612,33 @@ pub async fn Server::emit_session_updated(
   generation : UInt64,
 ) -> Unit {
   self.output_lock.acquire()
+  defer { self.output_lock.release() }
   if self.is_generation_current(session_id, generation) {
-    match self.store.append_session_updated(session_id) {
-      Some(event) => {
-        let frame = event_notification_json(event)
-        self.write_sink(frame.stringify())
-      }
-      None => ()
-    }
+    self.publish_event(self.store.append_session_updated(session_id))
   }
-  self.output_lock.release()
+}
+
+pub async fn Server::finish_turn(
+  self : Server,
+  job : TurnJob,
+  stop_reason : String,
+  error? : Json,
+) -> Unit {
+  self.output_lock.acquire()
+  defer { self.output_lock.release() }
+  let session_id = job.session_id
+  if !self.is_generation_current(session_id, job.session_generation) { return }
+  guard self.active_turns.get(session_id) is Some(active) && active.turn_id == job.turn_id else { return }
+  let entries : Array[(String, Json)] = [
+    ("turnId", Json::string(job.turn_id)),
+    ("stopReason", Json::string(stop_reason)),
+  ]
+  if stop_reason == "end_turn" { entries.push(("messageId", Json::string(job.message_id))) }
+  if error is Some(detail) { entries.push(("error", detail)) }
+  let event = self.store.append_event(session_id, "turn/completed", make_object(entries))
+  self.complete_turn_for(session_id, job.turn_id, job.session_generation)
+  self.publish_event(event)
+  self.publish_event(self.store.append_session_updated(session_id))
 }
 
 pub async fn Server::process_line(self : Server, raw : String) -> Unit {

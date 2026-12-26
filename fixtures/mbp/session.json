@@ -98,7 +98,7 @@
       "name": "session_load",
       "direction": "bridge->core",
       "method": "session/load",
-      "notes": "从事件日志恢复会话；replay.status 为 ok 或 repaired",
+      "notes": "replay.status 为 ok 或 repaired。序号空洞不代表历史损坏；修复时检查 recovery.historyTruncated 和 interruptedTurnId。",
       "frame": {
         "jsonrpc": "2.0",
         "id": 2,
@@ -125,10 +125,12 @@
             "kind": "root",
             "createdAt": 1765760000000,
             "updatedAt": 1765760000500,
-            "lastSeq": 42
+            "lastSeq": 42,
+            "lastDurableSeq": 42
           },
           "replay": {
             "lastSeq": 42,
+            "lastDurableSeq": 42,
             "status": "ok"
           }
         }
@@ -226,7 +228,7 @@
       "name": "session_events",
       "direction": "bridge->core",
       "method": "session/events",
-      "notes": "持久化 Event 形状 {seq, ts, sessionId, method, data}；fromSeq 包含下界，nextSeq 为下一条未返回的 seq",
+      "notes": "只回放持久事件。fromSeq 包含下界，使用 nextSeq 续读；hasMore=false 时停止翻页，即使 lastSeq 更大。",
       "frame": {
         "jsonrpc": "2.0",
         "id": 5,
@@ -267,7 +269,11 @@
               }
             }
           ],
-          "nextSeq": 43
+          "nextSeq": 43,
+          "lastSeq": 42,
+          "lastDurableSeq": 42,
+          "hasMore": false,
+          "resyncRequired": false
         }
       }
     },
@@ -275,7 +281,7 @@
       "name": "session_fork",
       "direction": "bridge->core",
       "method": "session/fork",
-      "notes": "以 fromSeq 水位复制派生新会话（含历史事件）；派生会话内 seq 重新从 1 递增",
+      "notes": "复制 seq 不大于 fromSeq 的持久事件，保留原始稀疏序号；默认取最后一条持久事件的序号。",
       "frame": {
         "jsonrpc": "2.0",
         "id": 6,

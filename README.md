@@ -102,7 +102,23 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 
 `session/compact` 会在独立后台任务中调用模型，期间 Core 仍可持续处理其他请求并输出事件；该会话在压缩完成前会拒绝新的 `turn/start` 或并发 `session/compact`（`-32002`）。请求结果（成功或结构化错误）仍按原请求 `id` 返回。Host 可用 `request/cancel` 发送相同的请求 `id` 取消进行中的压缩。
 
-流式 `message/delta` 与 `tool/progress` 是实时通知，不写入 `events.jsonl`，也不参与回放；`message/completed` 等持久事件仍按单调递增的 `seq` 落盘，因此回放序列允许因实时事件产生空洞。`session/events` 只返回持久事件；`session/get` 在已有 `usage/updated` 时附带最近一次 `context` 预算快照。会话缓存避免重复全量解析，索引只在结构性变化或修复时刷新；图片物化按路径、mtime 与大小做有界内存缓存，不写入会话事件。
+`session/get` 在已有 `usage/updated` 时附带最近一次 `context` 预算快照。会话缓存避免重复全量解析，索引只在结构性变化或修复时刷新；图片物化按路径、mtime 与大小做有界内存缓存，不写入会话事件。
+
+### 断点续读与中断恢复
+
+`message/delta` 和 `tool/progress` 只实时发送，不写入 `events.jsonl`。`lastSeq` 是实时序号上界，`lastDurableSeq` 是最后一条可回放事件的序号（没有时为 0）。Core 分段预留实时序号，进程重启时跳过未用完的序号。**序号不连续或收到空页，不代表历史丢失。**
+
+Host 用 `session/events` 的 `fromSeq`（含下界，默认 1）读取持久事件。处理完一页后保存 `nextSeq`，仅在 `hasMore=true` 时立即翻页。空页的 `nextSeq` 是 `lastDurableSeq + 1`，不要用实时通知推进持久游标。例如已持久化到 2，又收到两条实时通知，查询 `fromSeq=3` 会得到：
+
+```json
+{"events":[],"nextSeq":3,"lastSeq":4,"lastDurableSeq":2,"hasMore":false,"resyncRequired":false}
+```
+
+`resyncRequired=true` 表示 `fromSeq` 已超过 `lastSeq + 1`。此时重新 `session/load` 并核对本地历史。`replay.status=repaired` 不一定丢失历史：看 `replay.recovery.historyTruncated` 判断日志是否损坏或缺失。重试或编辑会改写历史，Host 应移除被替换的本地分支，不能靠序号连续性判断。`session/fork` 只复制指定上界以内的持久事件，保留原序号。
+
+取消或模型失败时，`turn/completed` 可携带 `partialMessage: {"status":"cancelled","text":"已生成的部分正文"}`，失败时状态为 `failed`。用它**替换**该 `turnId` 当前步骤的流式草稿，不要再次拼接。它不是 `message/completed`，不会作为助手消息发送给模型。没有正文时不返回该字段。
+
+Core 在首段正文到达时写临时检查点，之后每累计 4096 个 UTF-16 单元或距上次写入满 2 秒且有新正文时追加。正常完成后清理。进程意外退出后，Core 只恢复到最后一个完整检查点，未写入的尾部可能丢失。未闭合的运行中回合会补记 `turn/completed`（`stopReason=error`、`error.code=turn_interrupted`），可恢复的正文标为 `interrupted`。`session/load` 的 `replay.recovery` 提供 `interruptedTurnId` 和 `partialMessageAvailable`；具体正文从 `session/events` 读取。不会自动重跑模型或工具。
 
 ### 向用户展示模型错误
 

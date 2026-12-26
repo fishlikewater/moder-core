@@ -22,6 +22,7 @@ fn new_meta(
     created_at: updated_at,
     updated_at: updated_at,
     last_seq: 0,
+    last_durable_seq: Some(0),
     goal: None,
     tool_allowlist: [],
     tool_denylist: [],
@@ -90,11 +91,60 @@ async test "session store repairs corrupted event tail" {
       @test.assert_eq(replay.status, "repaired")
       @test.assert_eq(replay.last_seq, 1)
       @test.assert_eq(replay.events.length(), 1)
+      guard replay.recovery is Some(Object(recovery)) else { fail("repair details missing") }
+      @test.assert_eq(recovery.get("historyTruncated"), Some(Json::boolean(true)))
     }
     None => @test.fail("repaired session should load")
   }
   let stored_text = @fs.read_text(root + "/sess_repair/events.jsonl")
   @test.assert_eq(stored_text.contains("partial"), false)
+}
+
+async test "legacy metadata with a transient tail is not damaged history" {
+  let root = test_root("moder-session-legacy-tail-")
+  defer { let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () } }
+  let store = @session.SessionStore::new(root)
+  let meta = new_meta("legacy", "ws", 1)
+  @test.assert_eq(store.create(meta), true)
+  let _ = store.append_session_updated("legacy")
+  guard meta.to_json() is Object(fields) else { fail("missing meta") }
+  fields.remove("lastDurableSeq")
+  fields.set("lastSeq", @session.json_int(5))
+  @fs.write_text(root + "/legacy/meta.json", Json::object(fields).stringify())
+  let cold = @session.SessionStore::new(root)
+  guard cold.load("legacy") is Some(replay) else { fail("missing replay") }
+  @test.assert_eq(replay.status, "ok")
+  @test.assert_eq(replay.last_seq, 5)
+  @test.assert_eq(replay.last_durable_seq, 1)
+  guard cold.append_session_updated("legacy") is Some(updated) else { fail("missing event") }
+  @test.assert_eq(updated.seq, 6)
+}
+
+async test "torn utf8 tails keep complete events and checkpoint chunks" {
+  let root = test_root("moder-torn-stream-")
+  defer { let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () } }
+  let store = @session.SessionStore::new(root)
+  let meta = new_meta("torn", "ws", 1)
+  meta.status = "busy"
+  @test.assert_eq(store.create(meta), true)
+  let _ = store.append_event("torn", "turn/started", @session.make_json_object([("turnId", Json::string("draft"))]))
+  let chunk = String::make(4096, '字')
+  for text in ["开头", chunk] {
+    let _ = store.append_event("torn", "message/delta", @session.make_json_object([
+      ("turnId", Json::string("draft")), ("delta", Json::string(text)),
+    ]))
+  }
+  for name in ["events.jsonl", "partial.jsonl"] {
+    @fs.write_binary(root + "/torn/" + name, b"{\"text\":\"\xe4\xb8", append=true)
+  }
+  let cold = @session.SessionStore::new(root)
+  guard cold.load("torn") is Some(replay) else { fail("torn tail hid the entire session") }
+  @test.assert_eq(replay.events.length(), 2)
+  guard replay.events[1].data is Object(data) && data.get("partialMessage") is Some(Object(partial)) else { fail("missing partial") }
+  @test.assert_eq(partial.get("text"), Some(Json::string("开头" + chunk)))
+  guard replay.recovery is Some(Object(recovery)) else { fail("missing repair") }
+  @test.assert_eq(recovery.get("historyTruncated"), Some(Json::boolean(true)))
+  @test.assert_eq(@fs.exists(root + "/torn/partial.jsonl"), false)
 }
 
 async test "session store persists goal and rewrites or forks events" {
@@ -158,11 +208,14 @@ async test "session store persists goal and rewrites or forks events" {
   match after_replace {
     Some(value) => {
       @test.assert_eq(value.events.length(), 1)
-      @test.assert_eq(value.meta.last_seq, 1)
+      @test.assert_eq(value.meta.last_seq, 2)
       @test.assert_eq(value.status, "ok")
     }
     None => @test.fail("session should load after replace_events")
   }
+  let cold = @session.SessionStore::new(root)
+  guard cold.append_session_updated("sess_goal") is Some(event) else { fail("missing append") }
+  @test.assert_eq(event.seq, 3)
 }
 
 async test "session store recovers stale busy status on startup" {
@@ -195,9 +248,12 @@ async test "session store recovers stale busy status on startup" {
   match busy_replay {
     Some(replay) => {
       @test.assert_eq(replay.meta.status, "idle")
-      @test.assert_eq(replay.events.length(), 2)
+      @test.assert_eq(replay.events.length(), 3)
       @test.assert_eq(replay.events[0].method_name, "turn/started")
       @test.assert_eq(replay.events[1].method_name, "tool/started")
+      @test.assert_eq(replay.events[2].method_name, "turn/completed")
+      @test.assert_eq(replay.events[2].data.stringify().contains("turn_interrupted"), true)
+      @test.assert_eq(replay.events[2].data.stringify().contains("partialMessage"), false)
     }
     None => @test.fail("stale busy session should load")
   }
@@ -205,7 +261,7 @@ async test "session store recovers stale busy status on startup" {
   match running_replay {
     Some(replay) => {
       @test.assert_eq(replay.meta.status, "idle")
-      @test.assert_eq(replay.events.length(), 1)
+      @test.assert_eq(replay.events.length(), 2)
     }
     None => @test.fail("stale running session should load")
   }
@@ -219,7 +275,10 @@ async test "session store recovers stale busy status on startup" {
   let again = @session.SessionStore::new(root)
   again.ensure_loaded()
   match again.load("sess_busy") {
-    Some(replay) => @test.assert_eq(replay.meta.status, "idle")
+    Some(replay) => {
+      @test.assert_eq(replay.meta.status, "idle")
+      @test.assert_eq(replay.events.length(), 3)
+    }
     None => @test.fail("recovered session should reload")
   }
 }
@@ -266,18 +325,11 @@ async test "transient streaming events stay in memory and replay keeps durable g
     ]),
   )
   @test.assert_eq(delta is Some(_), true)
-  let durable = store.append_event(
-    "sess_transient",
-    "turn/started",
-    @session.make_json_object([
-      ("turnId", Json::string("turn_1")),
-      ("inputText", Json::string("hello")),
-    ]),
-  )
+  let durable = store.append_session_updated("sess_transient")
   @test.assert_eq(durable is Some(_), true)
   let _ = store.append_event(
     "sess_transient",
-    "message/delta",
+    "tool/progress",
     @session.make_json_object([
       ("turnId", Json::string("turn_1")),
       ("partId", Json::string("part_1")),
@@ -301,10 +353,76 @@ async test "transient streaming events stay in memory and replay keeps durable g
       @test.assert_eq(replay.status, "ok")
       @test.assert_eq(replay.events.length(), 1)
       @test.assert_eq(replay.events[0].seq, 2)
-      @test.assert_eq(replay.last_seq, 2)
+      @test.assert_eq(replay.last_seq >= 3, true)
     }
     None => @test.fail("fresh session should load durable gap")
   }
+  guard fresh.append_session_updated("sess_transient") is Some(next) else { fail("missing append") }
+  @test.assert_eq(next.seq > 3, true)
+  let again = @session.SessionStore::new(root)
+  guard again.load("sess_transient") is Some(replay) else { fail("missing replay") }
+  @test.assert_eq(replay.last_seq, next.seq)
+  @test.assert_eq(replay.events.length(), 2)
+}
+
+async test "cold append skips allocated ranges even after a metadata update" {
+  let root = test_root("moder-session-lease-")
+  defer { let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () } }
+  let store = @session.SessionStore::new(root)
+  let session_id = "sess_lease"
+  @test.assert_eq(store.create(new_meta(session_id, "ws", 1)), true)
+  for index in 0..<300 {
+    let event = store.append_event(session_id, "tool/progress", @session.make_json_object([]))
+    guard event is Some(item) else { fail("notification missing") }
+    @test.assert_eq(item.seq, index + 1)
+    if index == 275 {
+      @test.assert_eq(store.update_meta(session_id), true)
+    }
+  }
+  let cold = @session.SessionStore::new(root)
+  guard cold.append_session_updated(session_id) is Some(next) else { fail("cold append missing") }
+  @test.assert_eq(next.seq > 300, true)
+  @test.assert_eq(cold.events(session_id).length(), 1)
+}
+
+async test "restart recovers only the current text checkpoint exactly once" {
+  let root = test_root("moder-session-checkpoint-")
+  defer { let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () } }
+  let store = @session.SessionStore::new(root)
+  let session_id = "sess_draft"
+  let meta = new_meta(session_id, "ws", 1)
+  meta.status = "busy"
+  @test.assert_eq(store.create(meta), true)
+  let turn = @session.make_json_object([("turnId", Json::string("turn_draft"))])
+  let _ = store.append_event(session_id, "turn/started", turn)
+  for text in ["上一步", "不应保存推理", "中断前的正文"] {
+    let channel = if text == "不应保存推理" { "reasoning" } else { "text" }
+    let _ = store.append_event(session_id, "message/delta", @session.make_json_object([
+      ("turnId", Json::string("turn_draft")), ("channel", Json::string(channel)),
+      ("delta", Json::string(text)),
+    ]))
+    if text == "上一步" {
+      let _ = store.append_event(session_id, "message/completed", turn)
+    }
+  }
+  let fresh = @session.SessionStore::new(root)
+  guard fresh.load(session_id) is Some(replay) else { fail("recovery missing") }
+  @test.assert_eq(replay.events.length(), 3)
+  let completion = replay.events[2]
+  @test.assert_eq(completion.method_name, "turn/completed")
+  @test.assert_eq(completion.seq > 5, true)
+  @test.assert_eq(completion.data.stringify().contains("turn_interrupted"), true)
+  guard completion.data is Object(data) else { fail("missing completion data") }
+  guard data.get("partialMessage") is Some(Object(partial)) else { fail("missing checkpoint") }
+  @test.assert_eq(partial.get("status"), Some(Json::string("interrupted")))
+  @test.assert_eq(partial.get("text"), Some(Json::string("中断前的正文")))
+  let disk = @fs.read_text(root + "/sess_draft/events.jsonl")
+  @test.assert_eq(disk.contains("message/delta"), false)
+  @test.assert_eq(disk.contains("不应保存推理"), false)
+  let again = @session.SessionStore::new(root)
+  guard again.load(session_id) is Some(second) else { fail("second recovery missing") }
+  @test.assert_eq(second.events.length(), 3)
+  @test.assert_eq(second.last_seq, completion.seq)
 }
 
 async test "fork and replace preserve durable event sequence gaps" {
@@ -376,6 +494,7 @@ async test "session store persists title metadata and defaults legacy metadata" 
     created_at: 1000,
     updated_at: 1000,
     last_seq: 0,
+    last_durable_seq: Some(0),
     goal: None,
     tool_allowlist: [],
     tool_denylist: [],

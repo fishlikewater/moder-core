@@ -332,11 +332,11 @@ async test "retry and edit keep user prompt hook audits and monotonic notificati
   )
   let after_retry = server.events("sess_rewrite")
   @test.assert_eq(after_retry.length(), prefix_len + 1)
-  let mut expected_seq = 1
-  for event in after_retry {
-    @test.assert_eq(event.seq, expected_seq)
-    expected_seq = expected_seq + 1
+  for index in 0..<prefix_len {
+    @test.assert_eq(after_retry[index].to_json(), before_events[index].to_json())
   }
+  let retry_seq = before_events[before_events.length() - 1].seq + 1
+  @test.assert_eq(after_retry[prefix_len].seq, retry_seq)
   @test.assert_eq(after_retry[after_retry.length() - 1].method_name, "hook/audited")
   @test.assert_eq(
     json_string_field(after_retry[after_retry.length() - 1].data, "event"),
@@ -367,7 +367,7 @@ async test "retry and edit keep user prompt hook audits and monotonic notificati
   let retry_note_params = json_field(retry_notes[0], "params")
   @test.assert_eq(
     json_number_field(retry_note_params, "seq"),
-    after_retry.length().to_double(),
+    retry_seq.to_double(),
   )
   @test.assert_eq(json_string_field(retry_note_params, "status"), "allowed")
   let _ = server.emit_event(
@@ -403,16 +403,16 @@ async test "retry and edit keep user prompt hook audits and monotonic notificati
     json_string_field(after_edit[prefix_len + 1].data, "status"),
     "allowed",
   )
-  let mut edit_expected_seq = 1
-  for event in after_edit {
-    @test.assert_eq(event.seq, edit_expected_seq)
-    edit_expected_seq = edit_expected_seq + 1
+  for index in 0..<(prefix_len + 1) {
+    @test.assert_eq(after_edit[index].to_json(), after_retry[index].to_json())
   }
+  let edit_seq = after_retry[after_retry.length() - 1].seq + 1
+  @test.assert_eq(after_edit[prefix_len + 1].seq, edit_seq)
   let edit_notes = server.take_pending_notifications()
   @test.assert_eq(edit_notes.length(), 1)
   @test.assert_eq(
     json_number_field(json_field(edit_notes[0], "params"), "seq"),
-    after_edit.length().to_double(),
+    edit_seq.to_double(),
   )
   let _ = server.emit_event(
     "sess_rewrite",
@@ -473,7 +473,7 @@ async test "retry and edit keep user prompt hook audits and monotonic notificati
   @test.assert_eq(block_notes.length(), 1)
   @test.assert_eq(
     json_number_field(json_field(block_notes[0], "params"), "seq"),
-    after_block.length().to_double(),
+    after_block[after_block.length() - 1].seq.to_double(),
   )
   @test.assert_eq(
     json_string_field(json_field(block_notes[0], "params"), "status"),

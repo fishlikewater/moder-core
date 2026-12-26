@@ -1,4 +1,4 @@
-// Generated file, DON'T EDIT IT
+// Generated using `moon info`, DON'T EDIT IT
 package "moder/core/protocol"
 
 import {
@@ -201,6 +201,7 @@ pub async fn Server::emit_session_updated(Self, String, UInt64) -> Unit
 pub fn Server::enable_session_root_lock(Self, Bool) -> Unit
 pub fn Server::events(Self, String) -> Array[@session.SessionEvent]
 pub async fn Server::finish_derived_turn_background(Self, String, String) -> Unit
+pub async fn Server::finish_turn(Self, TurnJob, String, error? : @json.Json) -> Unit
 pub async fn Server::handle_frame(Self, @json.Json) -> @json.Json?
 pub async fn Server::handle_line(Self, String) -> String?
 pub async fn Server::handle_mcp_set(Self, @json.Json, Map[String, @json.Json]) -> @json.Json

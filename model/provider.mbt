@@ -1027,6 +1027,7 @@ async fn run_sse_stream(
   let mut cache_write = 0
   let mut error_event = false
   let mut saw_data = false
+  let mut finished = false
   let mut plain_error : String? = None
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
@@ -1074,6 +1075,16 @@ async fn run_sse_stream(
             saw_data = true
             if error_event {
               return (Failed(provider_failure(status, response_detail(payload), config)), 0)
+            }
+            if sse_finish_reason(payload) is Some(reason) && !reason.is_empty() {
+              if reason == "incomplete" {
+                return (Failed({
+                  message: "模型服务未完成本次响应，请检查输出限制后重试。",
+                  status, retryable: false, category: "provider_error",
+                  provider_code: Some("response_incomplete"),
+                }), 0)
+              }
+              finished = true
             }
             let delta = parse(payload)
             match delta {
@@ -1158,7 +1169,10 @@ async fn run_sse_stream(
                 cache_read = next_read
                 cache_write = next_write
               }
-              Done => break
+              Done => {
+                finished = true
+                break
+              }
               ErrorDelta(_) =>
                 return (Failed(provider_failure(status, response_detail(payload), config)), 0)
               Noop => ()
@@ -1174,6 +1188,9 @@ async fn run_sse_stream(
   if !saw_data {
     let detail = response_detail(plain_error.unwrap_or(""))
     return (Failed(provider_failure(status, detail, config)), 0)
+  }
+  if !finished {
+    return (Failed(ProviderFailure::network(message="模型响应流提前结束，未收到完成标记，请重试。", status~)), 0)
   }
   (
     Ok({

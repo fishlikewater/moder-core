@@ -212,7 +212,9 @@
       "properties": {
         "status": { "$ref": "#/$defs/text" }, "titleSource": { "type": "string" }, "toolSources": { "$ref": "#/$defs/toolSources" },
         "createdAt": { "$ref": "#/$defs/count" }, "updatedAt": { "$ref": "#/$defs/count" },
-        "lastSeq": { "$ref": "#/$defs/count" }, "goal": { "$ref": "#/$defs/goal" }
+        "lastSeq": { "$ref": "#/$defs/count", "description": "实时序号上界，重启后可能包含跳过的预留序号，不是持久事件数量。" },
+        "lastDurableSeq": { "$ref": "#/$defs/count", "description": "最后一条可回放事件的序号，无事件时为 0。" },
+        "goal": { "$ref": "#/$defs/goal" }
       }
     },
     "sessionResult": { "type": "object", "required": ["session"], "properties": { "session": { "$ref": "#/$defs/session" } } },
@@ -223,7 +225,19 @@
       "fromSeq": { "$ref": "#/$defs/positive" }, "limit": { "type": "integer", "minimum": 1, "maximum": 2000 }
     } },
     "replay": { "type": "object", "required": ["lastSeq", "status"], "properties": {
-      "lastSeq": { "$ref": "#/$defs/count" }, "status": { "enum": ["ok", "repaired"] }
+      "lastSeq": { "$ref": "#/$defs/count" }, "lastDurableSeq": { "$ref": "#/$defs/count" },
+      "status": { "enum": ["ok", "repaired"] },
+      "recovery": { "type": "object", "required": ["historyTruncated"], "properties": {
+        "historyTruncated": { "type": "boolean", "description": "发现持久日志损坏或丢失，不包括正常序号空洞。" },
+        "interruptedTurnId": { "$ref": "#/$defs/text" }, "partialMessageAvailable": { "type": "boolean" }
+      } }
+    } },
+    "eventPage": { "type": "object", "required": ["events", "nextSeq"], "properties": {
+      "events": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+      "nextSeq": { "$ref": "#/$defs/positive", "description": "末条返回事件的 seq + 1，空页时为 lastDurableSeq + 1。" },
+      "lastSeq": { "$ref": "#/$defs/count" }, "lastDurableSeq": { "$ref": "#/$defs/count" },
+      "hasMore": { "type": "boolean", "description": "当前还有未返回的持久事件。" },
+      "resyncRequired": { "type": "boolean", "description": "fromSeq 超过 lastSeq + 1，请重新加载会话并核对本地历史。" }
     } },
     "compacted": { "type": "object", "required": ["compacted", "summarySeq", "droppedBeforeSeq"], "properties": {
       "compacted": { "const": true }, "summarySeq": { "$ref": "#/$defs/count" }, "droppedBeforeSeq": { "$ref": "#/$defs/count" }
@@ -345,7 +359,7 @@
         { "properties": { "method": { "const": "session/get" }, "params": { "$ref": "#/$defs/sessionId" },
           "result": { "$ref": "#/$defs/sessionResult", "type": "object", "required": ["usage"], "properties": { "usage": { "$ref": "#/$defs/usage" }, "goal": { "$ref": "#/$defs/goal" }, "context": { "$ref": "#/$defs/contextBudget" } } } } },
         { "properties": { "method": { "const": "session/events" }, "params": { "$ref": "#/$defs/page" },
-          "result": { "type": "object", "required": ["events", "nextSeq"], "properties": { "events": { "type": "array", "items": { "$ref": "#/$defs/event" } }, "nextSeq": { "$ref": "#/$defs/positive" } } } } },
+          "result": { "$ref": "#/$defs/eventPage" } } },
         { "properties": { "method": { "const": "session/fork" },
           "params": { "$ref": "#/$defs/sessionId", "type": "object", "properties": { "fromSeq": { "$ref": "#/$defs/count" }, "title": { "type": "string" } } },
           "result": { "$ref": "#/$defs/sessionResult", "type": "object", "required": ["forkedFromSeq"], "properties": { "forkedFromSeq": { "$ref": "#/$defs/count" } } } } },
@@ -462,9 +476,12 @@
       "$ref": "#/$defs/turnId", "type": "object", "required": ["stopReason"],
       "properties": {
         "stopReason": { "enum": ["end_turn", "cancelled", "max_steps", "error"] }, "messageId": { "type": "string" },
+        "partialMessage": { "type": "object", "required": ["status", "text"], "description": "当前模型步骤的未完成正文，按 turnId 替换流式草稿，不作为完成消息。", "properties": {
+          "status": { "enum": ["cancelled", "failed", "interrupted"] }, "text": { "$ref": "#/$defs/text" }
+        } },
         "error": { "allOf": [{ "$ref": "#/$defs/failure" }, { "$ref": "#/$defs/providerFailureData" }], "type": "object", "required": ["code"] }
       },
-      "if": { "required": ["error"] }, "then": { "properties": { "stopReason": { "enum": ["error", "cancelled"] } } }
+      "if": { "anyOf": [{ "required": ["error"] }, { "required": ["partialMessage"] }] }, "then": { "properties": { "stopReason": { "enum": ["error", "cancelled"] } } }
     },
     "eventHeader": { "$ref": "#/$defs/sessionId", "type": "object", "required": ["seq", "ts"], "properties": {
       "seq": { "$ref": "#/$defs/positive" }, "ts": { "$ref": "#/$defs/count" }

@@ -361,18 +361,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             job.mode,
             is_cancelled,
           )
-          server.complete_turn_for(session_id, turn_id, generation)
-          server.emit_event(
-            session_id,
-            generation,
-            "turn/completed",
-            make_obj([
-              ("turnId", Json::string(turn_id)),
-              ("stopReason", Json::string("end_turn")),
-              ("messageId", Json::string(job.message_id)),
-            ]),
-          )
-          server.emit_session_updated(session_id, generation)
+          server.finish_turn(job, "end_turn")
           server.maybe_enqueue_title_generation(
             session_id,
             generation,
@@ -400,36 +389,15 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   }
   match failure {
     Some(failed) => {
-      server.complete_turn_for(session_id, turn_id, generation)
       let error = @protocol.provider_error_data(failed)
       error.set("code", Json::string("provider_error"))
       error.set("message", Json::string(failed.message))
-      server.emit_event(
-        session_id,
-        generation,
-        "turn/completed",
-        make_obj([
-          ("turnId", Json::string(turn_id)),
-          ("stopReason", Json::string("error")),
-          ("error", Json::object(error)),
-        ]),
-      )
-      server.emit_session_updated(session_id, generation)
+      server.finish_turn(job, "error", error=Json::object(error))
       server.finish_derived_turn_background(session_id, "failed")
     }
     None =>
       if cancelled || is_cancelled() {
-        server.complete_turn_for(session_id, turn_id, generation)
-        server.emit_event(
-          session_id,
-          generation,
-          "turn/completed",
-          make_obj([
-            ("turnId", Json::string(turn_id)),
-            ("stopReason", Json::string("cancelled")),
-          ]),
-        )
-        server.emit_session_updated(session_id, generation)
+        server.finish_turn(job, "cancelled")
         server.finish_derived_turn_background(session_id, "cancelled")
       } else {
         if turn_usage.total() > 0 {
@@ -456,17 +424,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             make_obj(usage_entries),
           )
         }
-        server.complete_turn_for(session_id, turn_id, generation)
-        server.emit_event(
-          session_id,
-          generation,
-          "turn/completed",
-          make_obj([
-            ("turnId", Json::string(turn_id)),
-            ("stopReason", Json::string("max_steps")),
-          ]),
-        )
-        server.emit_session_updated(session_id, generation)
+        server.finish_turn(job, "max_steps")
         server.finish_derived_turn_background(session_id, "failed")
       }
   }
@@ -485,29 +443,15 @@ pub async fn run_turn_chain(
       false
     } catch {
       _ => {
-        server.complete_turn_for(
-          job.session_id,
-          job.turn_id,
-          job.session_generation,
-        )
-        server.emit_event(
-          job.session_id,
-          job.session_generation,
-          "turn/completed",
-          make_obj([
-            ("turnId", Json::string(job.turn_id)),
-            ("stopReason", Json::string("error")),
-            (
-              "error",
-              make_obj([
-                ("code", Json::string("internal_error")),
-                ("message", Json::string("turn execution failed")),
-                ("retryable", Json::boolean(false)),
-              ]),
-            ),
+        server.finish_turn(
+          job,
+          "error",
+          error=make_obj([
+            ("code", Json::string("internal_error")),
+            ("message", Json::string("turn execution failed")),
+            ("retryable", Json::boolean(false)),
           ]),
         )
-        server.emit_session_updated(job.session_id, job.session_generation)
         server.finish_derived_turn_background(job.session_id, "failed")
         true
       }

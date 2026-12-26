@@ -51,6 +51,8 @@ pub(all) struct ReplayResult {
   events : Array[SessionEvent]
   status : String
   last_seq : Int32
+  last_durable_seq : Int32
+  recovery : @json.Json?
 }
 
 pub(all) struct SessionEvent {
@@ -77,6 +79,7 @@ pub(all) struct SessionMeta {
   created_at : UInt64
   mut updated_at : UInt64
   mut last_seq : Int32
+  mut last_durable_seq : Int32?
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
@@ -89,7 +92,9 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
-  events_loaded : Map[String, Bool]
+  reservations : Map[String, Int32]
+  recoveries : Map[String, @json.Json]
+  drafts : Map[String, StreamDraft]
   lock : @async.Mutex
 }
 pub async fn SessionStore::append_event(Self, String, String, @json.Json) -> SessionEvent?
@@ -109,6 +114,14 @@ pub async fn SessionStore::replace_events(Self, String, Array[SessionEvent]) -> 
 pub fn SessionStore::session_dir_path(Self, String) -> String
 pub async fn SessionStore::update_meta(Self, String) -> Bool
 pub fn SessionStore::usage(Self, String) -> Usage
+
+pub struct StreamDraft {
+  turn_id : String
+  text : StringBuilder
+  mut pending : StringBuilder
+  mut pending_length : Int32
+  mut checkpoint_at : UInt64
+}
 
 pub(all) struct Usage {
   input_tokens : Int32

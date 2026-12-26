@@ -792,6 +792,7 @@ async fn Server::handle_session_create(
     created_at: now,
     updated_at: now,
     last_seq: 0,
+    last_durable_seq: Some(0),
     goal: None,
     tool_allowlist: tool_allowlist,
     tool_denylist: tool_denylist,
@@ -826,20 +827,21 @@ async fn Server::handle_session_load(
   }
   match self.store.load(session_id) {
     None => session_not_found_response(id, session_id)
-    Some(replay) =>
+    Some(replay) => {
+      let info : Array[(String, Json)] = [
+        ("lastSeq", json_int(replay.last_seq)),
+        ("lastDurableSeq", json_int(replay.last_durable_seq)),
+        ("status", Json::string(replay.status)),
+      ]
+      if replay.recovery is Some(recovery) { info.push(("recovery", recovery)) }
       success_response(
         id,
         make_object([
           ("session", replay.meta.to_json()),
-          (
-            "replay",
-            make_object([
-              ("lastSeq", json_int(replay.last_seq)),
-              ("status", Json::string(replay.status)),
-            ]),
-          ),
+          ("replay", make_object(info)),
         ]),
       )
+    }
   }
 }
 
@@ -966,7 +968,7 @@ async fn Server::handle_session_fork(
             "invalid_params: fromSeq must be an integer",
           )
       }
-    None => replay.last_seq
+    None => replay.last_durable_seq
   }
   let (title, fork_title_source) = match params.get("title") {
     Some(String(value)) => (value, "custom")
@@ -996,6 +998,7 @@ async fn Server::handle_session_fork(
     created_at: now,
     updated_at: now,
     last_seq: 0,
+    last_durable_seq: Some(0),
     goal: None,
     tool_allowlist: if self.is_custom_agent() {
       replay.meta.tool_allowlist.copy()
@@ -1040,6 +1043,35 @@ async fn Server::handle_session_fork(
       ("forkedFromSeq", json_int(from_seq)),
     ]),
   )
+}
+
+fn durable_page(replay : @session.ReplayResult, from_seq : Int, limit : Int) -> Json {
+  let events = replay.events
+  let mut low = 0
+  let mut high = events.length()
+  while low < high {
+    let mid = low + (high - low) / 2
+    if events[mid].seq < from_seq {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  let items : Array[Json] = []
+  let mut next_seq = replay.last_durable_seq + 1
+  while low < events.length() && items.length() < limit {
+    items.push(events[low].to_json())
+    next_seq = events[low].seq + 1
+    low += 1
+  }
+  make_object([
+    ("events", Json::array(items)),
+    ("nextSeq", json_int(next_seq)),
+    ("lastSeq", json_int(replay.last_seq)),
+    ("lastDurableSeq", json_int(replay.last_durable_seq)),
+    ("hasMore", Json::boolean(low < events.length())),
+    ("resyncRequired", Json::boolean(from_seq > replay.last_seq + 1)),
+  ])
 }
 
 async fn Server::handle_session_events(
@@ -1107,31 +1139,7 @@ async fn Server::handle_session_events(
   }
   match self.store.load(session_id) {
     None => session_not_found_response(id, session_id)
-    Some(replay) => {
-      let items : Array[Json] = []
-      let mut last_returned = 0
-      let mut index = 0
-      while index < replay.events.length() && items.length() < limit {
-        let event = replay.events[index]
-        index = index + 1
-        if event.seq >= from_seq {
-          items.push(event.to_json())
-          last_returned = event.seq
-        }
-      }
-      let next_seq = if last_returned > 0 {
-        last_returned + 1
-      } else {
-        replay.last_seq + 1
-      }
-      success_response(
-        id,
-        make_object([
-          ("events", Json::array(items)),
-          ("nextSeq", json_int(next_seq)),
-        ]),
-      )
-    }
+    Some(replay) => success_response(id, durable_page(replay, from_seq, limit))
   }
 }
 

@@ -156,6 +156,7 @@ pub(all) struct SessionMeta {
   created_at : UInt64
   mut updated_at : UInt64
   mut last_seq : Int
+  mut last_durable_seq : Int?
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
@@ -193,6 +194,9 @@ pub fn SessionMeta::to_json(self : SessionMeta) -> Json {
     ("updatedAt", json_uint(self.updated_at)),
     ("lastSeq", json_int(self.last_seq)),
   ]
+  if self.last_durable_seq is Some(seq) {
+    entries.push(("lastDurableSeq", json_int(seq)))
+  }
   match self.goal {
     Some(goal) => entries.push(("goal", goal.to_json()))
     None => ()
@@ -246,6 +250,8 @@ pub(all) struct ReplayResult {
   events : Array[SessionEvent]
   status : String
   last_seq : Int
+  last_durable_seq : Int
+  recovery : Json?
 }
 
 pub fn is_safe_session_id(session_id : String) -> Bool {
@@ -417,6 +423,7 @@ pub fn parse_session_meta(text : String) -> SessionMeta? {
             Some(True) => true
             _ => true
           }
+          let reserved = int_field(obj, "reservedThrough").unwrap_or(last_seq)
           Some({
             session_id: session_id,
             workspace_id: workspace_id,
@@ -431,7 +438,8 @@ pub fn parse_session_meta(text : String) -> SessionMeta? {
             kind: kind,
             created_at: created_at,
             updated_at: updated_at,
-            last_seq: last_seq,
+            last_seq: if reserved > last_seq { reserved } else { last_seq },
+            last_durable_seq: int_field(obj, "lastDurableSeq"),
             goal: goal,
             tool_allowlist: tool_allowlist,
             tool_denylist: tool_denylist,

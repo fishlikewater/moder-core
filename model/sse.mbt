@@ -12,6 +12,24 @@ fn int_field(obj : Map[String, Json], key : String) -> Int? {
   }
 }
 
+fn sse_finish_reason(payload : String) -> String? {
+  if !payload.contains("finish_reason") && !payload.contains("response.completed") &&
+    !payload.contains("response.incomplete") {
+    return None
+  }
+  let doc = try @json.parse(payload) catch { _ => return None }
+  guard doc is Object(fields) else { return None }
+  match string_field(fields, "type") {
+    Some("response.completed") => Some("stop")
+    Some("response.incomplete") => Some("incomplete")
+    _ => {
+      guard fields.get("choices") is Some(Array(choices)) && !choices.is_empty() &&
+        choices[0] is Object(choice) else { return None }
+      string_field(choice, "finish_reason")
+    }
+  }
+}
+
 pub fn openai_parse_data(data : String) -> SseDelta {
   let trimmed = data.trim().to_owned()
   if trimmed.is_empty() {

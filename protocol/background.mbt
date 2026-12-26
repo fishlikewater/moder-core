@@ -405,6 +405,7 @@ pub async fn Server::create_subagent_turn(
     created_at: now,
     updated_at: now,
     last_seq: 0,
+    last_durable_seq: Some(0),
     goal: None,
     tool_allowlist: tool_allowlist.copy(),
     tool_denylist: tool_denylist.copy(),

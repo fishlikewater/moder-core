@@ -111,6 +111,8 @@ async test "session methods persist and validate per contract" {
   )
   let page1_result = json_field(page1, "result")
   @test.assert_eq(json_number_field(page1_result, "nextSeq"), 2.0)
+  @test.assert_eq(json_field(page1_result, "hasMore"), Json::boolean(true))
+  @test.assert_eq(json_number_field(page1_result, "lastDurableSeq"), 2.0)
   let all_events = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_test_1\",\"fromSeq\":1,\"limit\":20}}",
@@ -590,10 +592,10 @@ async test "goal fork retry and edit control surface" {
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_ctrl\"}}",
   )
-  @test.assert_eq(
-    json_number_field(json_field(json_field(current_get, "result"), "session"), "lastSeq"),
-    event_count.to_double(),
-  )
+  let current = json_field(json_field(current_get, "result"), "session")
+  let tail = json_number_field(current, "lastSeq")
+  @test.assert_eq(tail > event_count.to_double(), true)
+  @test.assert_eq(json_number_field(current, "lastDurableSeq"), tail)
   let bad_retry = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"turn/retry\",\"params\":{\"sessionId\":\"sess_ctrl\",\"turnId\":\"turn_missing\"}}",
@@ -655,6 +657,53 @@ async test "goal fork retry and edit control surface" {
     active_turn,
     active_job.session_generation,
   )
+}
+
+async test "sparse replay empty page resumes after a process restart" {
+  let (server, root) = temp_session_server("moder-replay-")
+  defer { @async.protect_from_cancel(async fn() { cleanup_root(root) }) }
+  let _ = run_line(server, init_request(1))
+  let _ = run_line(server, configure_provider_line(2))
+  let _ = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_1\",\"sessionId\":\"sess_replay\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}")
+  let _ = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_replay\",\"input\":{\"text\":\"hello\"}}}")
+  guard server.take_pending_turn() is Some(job) else { fail("missing job") }
+  server.set_status(job.session_id, job.session_generation, "busy")
+  server.emit_session_updated(job.session_id, job.session_generation)
+  let data = Json::object(Map([("turnId", Json::string(job.turn_id)), ("startedAt", @protocol.json_int(1))]))
+  server.emit_event(job.session_id, job.session_generation, "turn/started", data)
+  for text in ["partial", " text"] {
+    server.emit_event(job.session_id, job.session_generation, "message/delta", Json::object(Map([
+      ("turnId", Json::string(job.turn_id)), ("partId", Json::string("part_1")),
+      ("channel", Json::string("text")), ("delta", Json::string(text)),
+    ])))
+  }
+  let events = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_replay\",\"fromSeq\":"
+  let empty = json_field(run_line(server, events + "3}}"), "result")
+  @test.assert_eq(json_number_field(empty, "nextSeq"), 3.0)
+  @test.assert_eq(json_number_field(empty, "lastSeq"), 4.0)
+  @test.assert_eq(json_number_field(empty, "lastDurableSeq"), 2.0)
+  @test.assert_eq(json_field(empty, "hasMore"), Json::boolean(false))
+  @test.assert_eq(json_field(empty, "resyncRequired"), Json::boolean(false))
+  @test.assert_eq(json_field(empty, "events"), Json::array([]))
+  let beyond = json_field(run_line(server, events + "999}}"), "result")
+  @test.assert_eq(json_number_field(beyond, "nextSeq"), 3.0)
+  @test.assert_eq(json_field(beyond, "resyncRequired"), Json::boolean(true))
+  let fresh = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(fresh, init_request(1))
+  let page = json_field(run_line(fresh, events + "5}}"), "result")
+  guard json_field(page, "events") is Array(items) else { fail("missing events") }
+  @test.assert_eq(items.length(), 1)
+  @test.assert_eq(json_string_field(items[0], "method"), "turn/completed")
+  let resumed = json_number_field(items[0], "seq")
+  @test.assert_eq(resumed > 4.0, true)
+  @test.assert_eq(json_number_field(page, "nextSeq"), resumed + 1.0)
+  let loaded = run_line(fresh, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/load\",\"params\":{\"sessionId\":\"sess_replay\"}}")
+  let replay = json_field(json_field(loaded, "result"), "replay")
+  @test.assert_eq(json_number_field(replay, "lastDurableSeq"), resumed)
+  let recovery = json_field(replay, "recovery")
+  @test.assert_eq(json_string_field(recovery, "interruptedTurnId"), job.turn_id)
+  @test.assert_eq(json_field(recovery, "partialMessageAvailable"), Json::boolean(true))
+  @test.assert_eq(json_field(recovery, "historyTruncated"), Json::boolean(false))
 }
 
 async test "stale turn cleanup cannot mutate recreated session" {
