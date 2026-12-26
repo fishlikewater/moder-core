@@ -31,7 +31,7 @@ fn title_test_provider(base_url : String) -> @model.ProviderConfig {
     base_url: base_url,
     api_key: "sk-title-test-secret",
     models: [
-      { id: "m1", context_window: 8192, max_output: 1024 },
+      { id: "m1", context_window: 8192, max_output: 1024, capabilities: [] },
     ],
     headers: Map([]),
   }

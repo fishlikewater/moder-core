@@ -81,8 +81,116 @@ pub async fn Server::handle_session_compact(
   self.active_compacts.set(session_id, job)
   self.compact_requests.set(request_key, job)
   self.pending_compact_jobs.push(job)
+  let _ = self.run_lifecycle_hook(
+    session_id,
+    generation,
+    "CompactionStart",
+    None,
+    None,
+    None,
+    fn() { false },
+  )
   self.defer_response = true
   Json::null()
+}
+
+pub async fn Server::compact_for_turn(
+  self : Server,
+  session_id : String,
+  generation : UInt64,
+  provider : @model.ProviderConfig,
+  model_id : String,
+) -> Bool {
+  let _ = self.run_lifecycle_hook(
+    session_id,
+    generation,
+    "CompactionStart",
+    None,
+    None,
+    None,
+    fn() { false },
+  )
+  let replay = match self.store.load(session_id) {
+    Some(value) => value
+    None => {
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "CompactionEnd",
+        None,
+        Some("automatic compaction session missing"),
+        None,
+        fn() { false },
+      )
+      return false
+    }
+  }
+  let (prompt, dropped_before) = @context.compact_prompt(replay.events, 8)
+  let noop : async (String, String) -> Unit = async fn(_channel, _delta) {
+    @async.sleep(0)
+  }
+  let outcome = try {
+    @model.stream_chat(
+      provider,
+      model_id,
+      prompt,
+      "You are a concise conversation summarizer.",
+      noop,
+      fn() { false },
+    )
+  } catch {
+    _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
+  }
+  match outcome {
+    @model.ModelOutcome::Ok(result) => {
+      let summary = result.text.trim().to_owned()
+      if summary.is_empty() {
+        let _ = self.run_lifecycle_hook(
+          session_id,
+          generation,
+          "CompactionEnd",
+          None,
+          Some("automatic compaction returned an empty summary"),
+          None,
+          fn() { false },
+        )
+        false
+      } else {
+        self.emit_event(
+          session_id,
+          generation,
+          "summary",
+          make_object([
+            ("summary", Json::string(summary)),
+            ("droppedBeforeSeq", json_int(dropped_before)),
+            ("automatic", Json::boolean(true)),
+          ]),
+        )
+        let _ = self.run_lifecycle_hook(
+          session_id,
+          generation,
+          "CompactionEnd",
+          None,
+          None,
+          None,
+          fn() { false },
+        )
+        true
+      }
+    }
+    _ => {
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "CompactionEnd",
+        None,
+        Some("automatic compaction failed"),
+        None,
+        fn() { false },
+      )
+      false
+    }
+  }
 }
 
 fn Server::compact_cancelled_data() -> Json {
@@ -193,6 +301,24 @@ pub async fn Server::complete_compact_job(
         )
     }
   }
+  self.remember_job_terminal(
+    job.request_key,
+    session_id,
+    "compact",
+    if job.cancelled || !self.is_generation_current(session_id, job.generation) {
+      "cancelled"
+    } else {
+      match response {
+        Object(map) =>
+          match map.get("error") {
+            Some(_) => "failed"
+            None => "completed"
+          }
+        _ => "failed"
+      }
+    },
+    None,
+  )
   match self.active_compacts.get(session_id) {
     Some(current) =>
       if current.request_key == job.request_key {
@@ -206,6 +332,22 @@ pub async fn Server::complete_compact_job(
     self.write_sink(notification.stringify())
   }
   self.output_lock.release()
+  let _ = self.run_lifecycle_hook(
+    session_id,
+    job.generation,
+    "CompactionEnd",
+    None,
+    match response {
+      Object(map) =>
+        match map.get("error") {
+          Some(_) => Some("compaction failed")
+          None => None
+        }
+      _ => None
+    },
+    None,
+    is_cancelled,
+  )
   response
 }
 
@@ -269,6 +411,10 @@ pub async fn Server::handle_session_rewind_files(
     make_object([
       ("restored", Json::array(restored_json)),
       ("failed", Json::array(failed_json)),
+      (
+        "notRestored",
+        Json::array([Json::string("external_side_effects")]),
+      ),
     ]),
   )
 }

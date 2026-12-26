@@ -157,6 +157,7 @@ pub(all) struct SessionMeta {
   mut updated_at : UInt64
   mut last_seq : Int
   mut last_durable_seq : Int?
+  max_steps : Int
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
@@ -196,6 +197,9 @@ pub fn SessionMeta::to_json(self : SessionMeta) -> Json {
   ]
   if self.last_durable_seq is Some(seq) {
     entries.push(("lastDurableSeq", json_int(seq)))
+  }
+  if self.max_steps != 64 {
+    entries.push(("limits", make_json_object([( "maxSteps", json_int(self.max_steps) )])))
   }
   match self.goal {
     Some(goal) => entries.push(("goal", goal.to_json()))
@@ -424,6 +428,14 @@ pub fn parse_session_meta(text : String) -> SessionMeta? {
             _ => true
           }
           let reserved = int_field(obj, "reservedThrough").unwrap_or(last_seq)
+          let max_steps = match obj.get("limits") {
+            Some(Object(limits)) =>
+              match int_field(limits, "maxSteps") {
+                Some(value) if value >= 1 && value <= 256 => value
+                _ => 64
+              }
+            _ => 64
+          }
           Some({
             session_id: session_id,
             workspace_id: workspace_id,
@@ -440,6 +452,7 @@ pub fn parse_session_meta(text : String) -> SessionMeta? {
             updated_at: updated_at,
             last_seq: if reserved > last_seq { reserved } else { last_seq },
             last_durable_seq: int_field(obj, "lastDurableSeq"),
+            max_steps: max_steps,
             goal: goal,
             tool_allowlist: tool_allowlist,
             tool_denylist: tool_denylist,

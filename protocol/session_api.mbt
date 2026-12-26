@@ -385,10 +385,24 @@ fn Server::handle_provider_set(
               }
             None => 0
           }
+          let capabilities : Array[String] = match model_obj.get("capabilities") {
+            Some(Array(items)) => {
+              let values : Array[String] = []
+              for item in items {
+                match item {
+                  String(value) if !value.trim().is_empty() => values.push(value.trim().to_owned())
+                  _ => ()
+                }
+              }
+              values
+            }
+            _ => []
+          }
           models.push({
             id: model_id,
             context_window: context_window,
             max_output: max_output,
+            capabilities: capabilities,
           })
         }
       }
@@ -650,6 +664,29 @@ async fn Server::handle_session_create(
       )
     None => "root"
   }
+  let max_steps = match params.get("limits") {
+    None => 64
+    Some(Object(limits)) =>
+      match limits.get("maxSteps") {
+        None => 64
+        Some(value) =>
+          match parse_integer(value) {
+            Some(number) if number >= 1 && number <= 256 => number
+            _ => return invalid_params_response(
+              id,
+              "limits.maxSteps",
+              "expected integer from 1 to 256",
+              "invalid_params: limits.maxSteps must be an integer from 1 to 256",
+            )
+          }
+      }
+    Some(_) => return invalid_params_response(
+      id,
+      "limits",
+      "expected object",
+      "invalid_params: limits must be an object",
+    )
+  }
   let parent_session_id : String? = match params.get("parentSessionId") {
     Some(String(value)) =>
       if value.is_empty() {
@@ -793,6 +830,7 @@ async fn Server::handle_session_create(
     updated_at: now,
     last_seq: 0,
     last_durable_seq: Some(0),
+    max_steps: max_steps,
     goal: None,
     tool_allowlist: tool_allowlist,
     tool_denylist: tool_denylist,
@@ -807,6 +845,7 @@ async fn Server::handle_session_create(
       make_object([("component", Json::string("session"))]),
     )
   }
+  let _ = self.set_max_turn_steps(session_id, max_steps)
   let _ = self.register_new_generation(session_id)
   let _ = self.run_session_start_hook(session_id, fn() { false })
   success_response(id, make_object([("session", meta.to_json())]))
@@ -999,6 +1038,7 @@ async fn Server::handle_session_fork(
     updated_at: now,
     last_seq: 0,
     last_durable_seq: Some(0),
+    max_steps: replay.meta.max_steps,
     goal: None,
     tool_allowlist: if self.is_custom_agent() {
       replay.meta.tool_allowlist.copy()
@@ -1170,6 +1210,15 @@ async fn Server::handle_session_delete(
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  let _ = self.run_lifecycle_hook(
+    session_id,
+    self.session_generation(session_id),
+    "SessionEnd",
+    None,
+    Some("session deleted"),
+    None,
+    fn() { false },
+  )
   self.cancel_media_jobs_for_session(session_id)
   self.cancel_background_jobs_for_session(session_id, "session_deleted")
   match self.active_turns.get(session_id) {

@@ -28,6 +28,7 @@ test "context budget includes prompt tools history and image estimate" {
     id: "vision-model",
     context_window: 4096,
     max_output: 512,
+    capabilities: [],
   }
   let budget = @context.estimate_context("You are helpful.", messages, tools, model)
   assert_eq(budget.window_tokens, 4096)
@@ -46,6 +47,7 @@ test "context budget reconciles provider input tokens without changing window" {
     id: "model",
     context_window: 128000,
     max_output: 4096,
+    capabilities: [],
   }
   let estimated = @context.estimate_context(
     "system",
@@ -62,7 +64,7 @@ test "context budget reconciles provider input tokens without changing window" {
 }
 
 test "context budget keeps unknown model window explicit" {
-  let model = @model.ProviderModel::{ id: "custom", context_window: 0, max_output: 0 }
+  let model = @model.ProviderModel::{ id: "custom", context_window: 0, max_output: 0, capabilities: [] }
   let budget = @context.estimate_context(
     "system",
     [budget_obj([("role", Json::string("user")), ("content", Json::string("hello"))])],
@@ -76,7 +78,7 @@ test "context budget keeps unknown model window explicit" {
 }
 
 test "context meter accumulates history incrementally" {
-  let model = @model.ProviderModel::{ id: "model", context_window: 8192, max_output: 1024 }
+  let model = @model.ProviderModel::{ id: "model", context_window: 8192, max_output: 1024, capabilities: [] }
   let meter = @context.ContextMeter::new()
   let first = [budget_obj([("role", Json::string("user")), ("content", Json::string("first"))])]
   let second = [budget_obj([("role", Json::string("assistant")), ("content", Json::string("second"))])]

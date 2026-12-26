@@ -196,10 +196,20 @@ fn parse_hook_config_doc(doc : Json) -> HookConfig {
   let events : Map[String, Array[HookCommand]] = Map([])
   let event_names = [
     "SessionStart",
+    "SessionEnd",
     "UserPromptSubmit",
+    "TurnStart",
+    "TurnEnd",
     "PreToolUse",
     "PostToolUse",
     "PostToolUseFailure",
+    "SubagentStart",
+    "SubagentEnd",
+    "BackgroundStart",
+    "BackgroundEnd",
+    "CompactionStart",
+    "CompactionEnd",
+    "ProviderError",
     "Stop",
   ]
   for event_name in event_names {

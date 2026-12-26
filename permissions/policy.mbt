@@ -120,3 +120,16 @@ pub fn evaluate_tool(
   }
   Ask("工具 " + tool + " 需审批")
 }
+
+pub fn evaluate_tool_with_execution_policy(
+  mode : String,
+  tool : String,
+  input : Json,
+  workspace_root : String,
+  execution_policy : ExecutionPolicy,
+) -> PermissionDecision {
+  match execution_policy_denies(execution_policy, tool) {
+    Some(reason) => Deny(reason)
+    None => evaluate_tool(mode, tool, input, workspace_root)
+  }
+}

@@ -8,6 +8,10 @@ import {
 // Values
 pub fn evaluate_tool(String, String, @json.Json, String) -> PermissionDecision
 
+pub fn evaluate_tool_with_execution_policy(String, String, @json.Json, String, ExecutionPolicy) -> PermissionDecision
+
+pub fn execution_policy_denies(ExecutionPolicy, String) -> String?
+
 pub fn is_high_risk_command(String) -> Bool
 
 pub fn is_valid_permission_mode(String) -> Bool
@@ -17,6 +21,20 @@ pub fn tool_category(String) -> String
 // Errors
 
 // Types and methods
+pub(all) struct ExecutionPolicy {
+  filesystem : String
+  network : String
+  process : String
+  environment : String
+  sandbox : String
+  max_output_bytes : Int32
+  max_duration_ms : Int32
+  max_processes : Int32
+}
+pub fn ExecutionPolicy::default() -> Self
+pub fn ExecutionPolicy::is_valid(Self) -> Bool
+pub fn ExecutionPolicy::to_json(Self) -> @json.Json
+
 pub(all) enum PermissionDecision {
   Allow
   Deny(String)

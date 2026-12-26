@@ -6,6 +6,7 @@ import {
   "moder/core/mcp",
   "moder/core/media",
   "moder/core/model",
+  "moder/core/permissions",
   "moder/core/session",
   "moder/core/subagent",
   "moder/core/workspace",
@@ -26,6 +27,8 @@ pub let err_internal_error : Int32
 pub let err_invalid_params : Int32
 
 pub let err_invalid_request : Int32
+
+pub let err_job_not_found : Int32
 
 pub let err_media_job_not_found : Int32
 
@@ -139,6 +142,7 @@ pub struct Server {
   started_ms : UInt64
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
+  mut execution_policy : @permissions.ExecutionPolicy
   mut image_models : Map[String, Array[String]]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
@@ -168,6 +172,8 @@ pub struct Server {
   mut id_counter : Int32
   mut generation_counter : UInt64
   session_generations : Map[String, UInt64]
+  session_max_steps : Map[String, Int32]
+  job_history : Map[String, @json.Json]
 }
 pub fn Server::agent_profile(Self) -> AgentProfile?
 pub async fn Server::append_notified_event(Self, String, String, @json.Json) -> @session.SessionEvent?
@@ -188,6 +194,7 @@ pub fn Server::client_supports_host_interactions(Self) -> Bool
 pub fn Server::client_supports_plugin_tools(Self) -> Bool
 pub async fn Server::close_mcp(Self) -> Unit
 pub fn Server::close_session_root_lock(Self) -> Unit
+pub async fn Server::compact_for_turn(Self, String, UInt64, @model.ProviderConfig, String) -> Bool
 pub async fn Server::complete_compact_job(Self, CompactJob) -> @json.Json
 pub async fn Server::complete_media_job(Self, MediaJob) -> Unit
 pub async fn Server::complete_turn(Self, String, String) -> Unit
@@ -200,6 +207,7 @@ pub async fn Server::emit_interaction_event(Self, String, UInt64, String, @json.
 pub async fn Server::emit_session_updated(Self, String, UInt64) -> Unit
 pub fn Server::enable_session_root_lock(Self, Bool) -> Unit
 pub fn Server::events(Self, String) -> Array[@session.SessionEvent]
+pub fn Server::execution_policy(Self) -> @permissions.ExecutionPolicy
 pub async fn Server::finish_derived_turn_background(Self, String, String) -> Unit
 pub async fn Server::finish_turn(Self, TurnJob, String, error? : @json.Json) -> Unit
 pub async fn Server::handle_frame(Self, @json.Json) -> @json.Json?
@@ -217,6 +225,7 @@ pub fn Server::is_custom_agent(Self) -> Bool
 pub fn Server::is_initialized(Self) -> Bool
 pub fn Server::is_shutdown_requested(Self) -> Bool
 pub fn Server::is_turn_cancelled(Self, String, String) -> Bool
+pub fn Server::max_turn_steps(Self, String) -> Int32
 pub fn Server::maybe_enqueue_title_generation(Self, String, UInt64, String, String, @model.ProviderConfig) -> Unit
 pub fn Server::mcp_has_tool(Self, String) -> Bool
 pub fn Server::mcp_tool_schema(Self, String) -> @json.Json?
@@ -226,7 +235,9 @@ pub fn Server::next_id(Self, String) -> String
 pub async fn Server::poll_background_jobs(Self) -> Unit
 pub async fn Server::process_line(Self, String) -> Unit
 pub fn Server::remember_allow_always(Self, String, String) -> Unit
+pub fn Server::remember_job_terminal(Self, String, String, String, String, String?) -> Unit
 pub async fn Server::reverse_call(Self, String, String, String, @json.Json, Int32, () -> Bool) -> ReverseOutcome
+pub async fn Server::run_lifecycle_hook(Self, String, UInt64, String, String?, String?, String?, () -> Bool) -> @hooks.HookOutcome
 pub async fn Server::run_post_tool_hook(Self, String, UInt64, String, String, String, @json.Json, Bool, String, String, String, () -> Bool) -> @hooks.HookOutcome
 pub async fn Server::run_pre_tool_hook(Self, String, UInt64, String, String, String, @json.Json, String, () -> Bool) -> @hooks.HookOutcome
 pub async fn Server::run_session_start_hook(Self, String, () -> Bool) -> @hooks.HookOutcome
@@ -237,6 +248,8 @@ pub fn Server::session_directory(Self, String) -> String
 pub fn Server::session_json(Self, String) -> @json.Json?
 pub fn Server::session_tool_source_enabled(Self, Array[String]?, String) -> Bool
 pub fn Server::session_usage(Self, String) -> @session.Usage
+pub fn Server::set_execution_policy(Self, @permissions.ExecutionPolicy) -> Bool
+pub fn Server::set_max_turn_steps(Self, String, Int32) -> Bool
 pub async fn Server::set_status(Self, String, UInt64, String) -> Unit
 pub fn Server::settle_reverse_response(Self, String, @json.Json) -> Bool
 pub fn Server::should_generate_title(Self, String, UInt64) -> Bool
@@ -277,6 +290,7 @@ pub(all) struct TurnJob {
   system_text : String
   system_prompt : String
   provider : @model.ProviderConfig
+  request_options : @json.Json?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
   tool_sources : Array[String]?

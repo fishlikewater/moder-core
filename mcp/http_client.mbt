@@ -234,7 +234,7 @@ async fn http_rpc(
 async fn http_connect(
   config : McpServerConfig,
   timeout_ms : Int,
-) -> (HttpConnection?, Array[McpTool], String) {
+) -> (HttpConnection?, Array[McpTool], Array[String], String) {
   let headers : Map[String, String] = Map([])
   for key, value in config.headers {
     headers.set(key, value)
@@ -249,18 +249,18 @@ async fn http_connect(
     io_lock: @async.Mutex(),
   }
   let never_cancelled = fn() { false }
-  match http_rpc(
+  let capabilities = match http_rpc(
     conn,
     "initialize",
     http_initialize_params(),
     timeout_ms,
     never_cancelled,
   ) {
-    RpcResult(_) => ()
-    RpcError(message) => return (None, [], message)
-    RpcTimeout => return (None, [], "MCP initialize timed out")
-    RpcCancelled => return (None, [], "MCP initialize cancelled")
-    RpcBroken(message) => return (None, [], message)
+    RpcResult(result) => parse_mcp_capabilities(result)
+    RpcError(message) => return (None, [], [], message)
+    RpcTimeout => return (None, [], [], "MCP initialize timed out")
+    RpcCancelled => return (None, [], [], "MCP initialize cancelled")
+    RpcBroken(message) => return (None, [], [], message)
   }
   if !http_notify(
     conn,
@@ -269,16 +269,16 @@ async fn http_connect(
     timeout_ms,
     never_cancelled,
   ) {
-    return (None, [], "MCP initialized notification failed")
+    return (None, [], [], "MCP initialized notification failed")
   }
   match http_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
     RpcResult(result) => {
       let tools = parse_mcp_tools(result, config.name)
-      (Some(conn), tools, "")
+      (Some(conn), tools, capabilities, "")
     }
-    RpcError(message) => (None, [], message)
-    RpcTimeout => (None, [], "MCP tools/list timed out")
-    RpcCancelled => (None, [], "MCP tools/list cancelled")
-    RpcBroken(message) => (None, [], message)
+    RpcError(message) => (None, [], [], message)
+    RpcTimeout => (None, [], [], "MCP tools/list timed out")
+    RpcCancelled => (None, [], [], "MCP tools/list cancelled")
+    RpcBroken(message) => (None, [], [], message)
   }
 }

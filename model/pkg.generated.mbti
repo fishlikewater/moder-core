@@ -24,7 +24,11 @@ pub fn retry_delay_ms(Int32, Int32) -> Int32
 
 pub async fn stream_agent(ProviderConfig, String, Array[@json.Json], Array[@json.Json], String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
 
+pub async fn stream_agent_with_options(ProviderConfig, String, Array[@json.Json], Array[@json.Json], String, @json.Json?, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
+
 pub async fn stream_chat(ProviderConfig, String, String, String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
+
+pub async fn stream_chat_with_options(ProviderConfig, String, String, String, @json.Json?, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
 
 // Errors
 
@@ -64,6 +68,27 @@ pub(all) struct ProviderModel {
   id : String
   context_window : Int32
   max_output : Int32
+  capabilities : Array[String]
+}
+pub fn ProviderModel::supports(Self, String) -> Bool
+
+pub(all) struct ProviderRequestOptions {
+  temperature : @json.Json?
+  top_p : @json.Json?
+  max_output_tokens : @json.Json?
+  reasoning_effort : String?
+  tool_choice : @json.Json?
+  response_format : @json.Json?
+  prompt_cache : String?
+  parallel_tool_calls : Bool?
+}
+pub fn ProviderRequestOptions::empty() -> Self
+
+pub(all) struct ProviderTelemetry {
+  request_id : String?
+  duration_ms : Int32
+  first_token_ms : Int32?
+  retries : Int32
 }
 
 pub(all) enum SseDelta {
@@ -91,6 +116,7 @@ pub(all) struct StreamResult {
   cache_write_tokens : Int32
   status : Int32
   tool_calls : Array[ModelToolCall]
+  telemetry : ProviderTelemetry
 }
 
 pub(all) struct ToolCallDeltaItem {

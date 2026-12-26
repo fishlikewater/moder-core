@@ -14,6 +14,35 @@ pub(all) struct ProviderModel {
   id : String
   context_window : Int
   max_output : Int
+  capabilities : Array[String]
+}
+
+pub(all) struct ProviderRequestOptions {
+  temperature : Json?
+  top_p : Json?
+  max_output_tokens : Json?
+  reasoning_effort : String?
+  tool_choice : Json?
+  response_format : Json?
+  prompt_cache : String?
+  parallel_tool_calls : Bool?
+}
+
+pub fn ProviderRequestOptions::empty() -> ProviderRequestOptions {
+  {
+    temperature: None,
+    top_p: None,
+    max_output_tokens: None,
+    reasoning_effort: None,
+    tool_choice: None,
+    response_format: None,
+    prompt_cache: None,
+    parallel_tool_calls: None,
+  }
+}
+
+pub fn ProviderModel::supports(self : ProviderModel, capability : String) -> Bool {
+  self.capabilities.length() == 0 || self.capabilities.contains(capability)
 }
 
 pub(all) struct ProviderConfig {
@@ -54,6 +83,14 @@ pub(all) struct StreamResult {
   cache_write_tokens : Int
   status : Int
   tool_calls : Array[ModelToolCall]
+  telemetry : ProviderTelemetry
+}
+
+pub(all) struct ProviderTelemetry {
+  request_id : String?
+  duration_ms : Int
+  first_token_ms : Int?
+  retries : Int
 }
 
 pub(all) struct ProviderFailure {

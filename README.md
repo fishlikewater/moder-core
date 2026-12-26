@@ -9,7 +9,7 @@
 
 [文档站点](https://fishlikewater.github.io/moder-core/) · [Releases](https://github.com/fishlikewater/moder-core/releases) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [CHANGELOG](CHANGELOG.md) · [Issues](https://github.com/fishlikewater/moder-core/issues)
 
-当前版本 `v0.1.6`（2026-12-25），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
+当前版本 `v0.1.7`（2026-12-26），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
 
 ## 包含什么
 
@@ -27,15 +27,15 @@
 
 | 平台 | 架构 | 下载 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.6-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.6-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.6-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.6/moder-core-0.1.6-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.7-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.7-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.7-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-darwin-arm64.tar.gz) |
 
 **Windows（PowerShell）**
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.6-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.7-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -44,7 +44,7 @@ tar -xzf moder-core-0.1.6-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.6-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.7-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -53,7 +53,7 @@ tar -xzf moder-core-0.1.6-linux-x64.tar.gz -C moder-core-linux-x64
 
 ```bash
 mkdir -p moder-core-darwin-arm64
-tar -xzf moder-core-0.1.6-darwin-arm64.tar.gz -C moder-core-darwin-arm64
+tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
 ./moder-core-darwin-arm64/moder-core doctor
 ```
@@ -71,7 +71,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\moder-core-0.1.6-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.7-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 ```text
@@ -103,6 +103,19 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 `session/compact` 会在独立后台任务中调用模型，期间 Core 仍可持续处理其他请求并输出事件；该会话在压缩完成前会拒绝新的 `turn/start` 或并发 `session/compact`（`-32002`）。请求结果（成功或结构化错误）仍按原请求 `id` 返回。Host 可用 `request/cancel` 发送相同的请求 `id` 取消进行中的压缩。
 
 `session/get` 在已有 `usage/updated` 时附带最近一次 `context` 预算快照。会话缓存避免重复全量解析，索引只在结构性变化或修复时刷新；图片物化按路径、mtime 与大小做有界内存缓存，不写入会话事件。
+
+### 通用 Harness Runtime
+
+- **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。
+- **统一任务查询**：`job/list`、`job/status`、`job/cancel` 覆盖回合、压缩、后台和媒体任务。任务结束后仍保留终态快照，`job/status` 不依赖实时通知是否已到达。
+- **工具授权**：有效工具集合按会话 `toolPolicy`、当前 Skill 的 `allowed-tools` 和 denylist 计算，再经过 `ExecutionPolicy`。`yolo` 不绕过进程、网络、输出和时长限制。`parallelReadOnlyTools=true` 只对 yolo 模式下标记为只读的内置工具启用；写工具、MCP、Host 工具保持串行。
+- **执行策略配置**：Host 可用 `workspace/configure.executionPolicy` 设置 `filesystem`、`network`、`process`、`environment`、`sandbox` 以及 `maxOutputBytes`、`maxDurationMs`、`maxProcesses`。Core 会校验整组策略并在响应中返回生效值；`sandbox=platform` 在没有原生适配器时明确返回 `sandbox_unavailable`，资源上限字段是 Core 的执行合同，具体 OS 隔离仍由平台适配层提供。
+- **沙箱边界**：`capabilities.sandbox=false` 表示当前 Core 没有原生 OS 沙箱适配器。请求 `sandbox=platform` 会返回 `sandbox_unavailable`，下游可以据此选择平台适配层。
+- **进度与待办**：工具统一发送 `tool/started`、`tool/progress` 和 `tool/completed`；`todo_write` 发送结构化 `todo/updated`，Host 不需要从自然语言推断执行状态。
+- **Provider 请求合同**：`turn/start.requestOptions` 支持 `temperature`、`topP`、`maxOutputTokens`、`reasoningEffort`、`toolChoice`、`responseFormat`、`promptCache` 和 `parallelToolCalls`。Core 会先校验模型能力；不支持的显式能力返回稳定的 `provider_capability` 错误，不静默丢弃参数。Anthropic 会把 `toolChoice` 的 `auto`、`required` 和指定工具映射到原生格式；当前协议无法等价表达的 `reasoningEffort`、`responseFormat`、`promptCache` 和 `parallelToolCalls` 会在发请求前返回 `invalid_request`。
+- **Provider telemetry**：`usage/updated.providerTelemetry` 记录脱敏的 `requestId`、请求耗时、首 token 延迟和重试次数。Core 不计算价格、余额或账单。
+- **MCP 与生命周期**：`mcp/status` 附带协商到的 `tools`、`resources`、`prompts` 等 capability；当前只执行 tools，其他能力仅报告，不会伪造调用。Hooks 支持 `SessionStart/End`、`TurnStart/End`、工具、后台、子代理、压缩和 `ProviderError` 生命周期名。
+- **检查点恢复**：`session/rewindFiles` 返回 `restored`、`failed` 和 `notRestored:["external_side_effects"]`。文件快照可以恢复，外部网络、进程和服务端副作用不会被误报为已回滚。
 
 ### 断点续读与中断恢复
 

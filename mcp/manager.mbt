@@ -1,6 +1,7 @@
 pub(all) struct McpEntry {
   config : McpServerConfig
   tools : Array[McpTool]
+  capabilities : Array[String]
   stdio : StdioConnection?
   http : HttpConnection?
   mut broken : Bool
@@ -28,13 +29,14 @@ async fn connect_entry(
   timeout_ms : Int,
 ) -> (McpEntry?, String) {
   if config.transport == "stdio" {
-    let (conn_opt, tools, error_message) = stdio_connect(config, cwd, timeout_ms)
+    let (conn_opt, tools, capabilities, error_message) = stdio_connect(config, cwd, timeout_ms)
     match conn_opt {
       Some(conn) =>
         (
           Some({
             config: config,
             tools: tools,
+            capabilities: capabilities,
             stdio: Some(conn),
             http: None,
             broken: false,
@@ -44,13 +46,14 @@ async fn connect_entry(
       None => (None, error_message)
     }
   } else {
-    let (conn_opt, tools, error_message) = http_connect(config, timeout_ms)
+    let (conn_opt, tools, capabilities, error_message) = http_connect(config, timeout_ms)
     match conn_opt {
       Some(conn) =>
         (
           Some({
             config: config,
             tools: tools,
+            capabilities: capabilities,
             stdio: None,
             http: Some(conn),
             broken: false,
@@ -111,6 +114,7 @@ pub async fn McpManager::apply(
         tool_count: 0,
         error_message: None,
         failure_kind: None,
+        capabilities: [],
       })
     } else {
       match self.entries.get(config.name) {
@@ -123,6 +127,7 @@ pub async fn McpManager::apply(
             tool_count: entry.tools.length(),
             error_message: None,
             failure_kind: None,
+            capabilities: entry.capabilities,
           })
         }
         None => {
@@ -148,6 +153,7 @@ pub async fn McpManager::apply(
                 tool_count: entry.tools.length(),
                 error_message: None,
                 failure_kind: None,
+                capabilities: entry.capabilities,
               })
             }
             None => {
@@ -162,6 +168,7 @@ pub async fn McpManager::apply(
                 tool_count: 0,
                 error_message: Some(error_message),
                 failure_kind: Some(mcp_connect_failure_kind(config, error_message)),
+                capabilities: [],
               })
             }
           }
@@ -203,6 +210,7 @@ pub fn McpManager::status_snapshots(
           tool_count: 0,
           error_message: Some("MCP server became unavailable"),
           failure_kind: Some("unexpected_disconnect"),
+          capabilities: status.capabilities,
         })
       _ => statuses.push(status)
     }

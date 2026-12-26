@@ -212,6 +212,7 @@ async fn Server::commit_goal_continuation(
     system_text: system_text,
     system_prompt: "",
     provider: provider,
+    request_options: None,
     tool_allowlist: tool_allowlist,
     tool_denylist: tool_denylist,
     tool_sources: tool_sources,

@@ -53,7 +53,12 @@
             "attachments": true,
             "media": true,
             "agentProfile": true,
-            "sessionToolPolicy": true
+            "sessionToolPolicy": true,
+            "jobs": true,
+            "executionPolicy": true,
+            "contextControl": true,
+            "parallelReadOnlyTools": true,
+            "sandbox": false
           },
           "uptimeMs": 1234
         }

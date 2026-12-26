@@ -141,6 +141,28 @@ fn json_error_object(code : String, message : String) -> Json {
   ])
 }
 
+async fn emit_tool_progress(
+  server : @protocol.Server,
+  job : @protocol.TurnJob,
+  call_id : String,
+  tool_name : String,
+  progress : Int,
+  message : String,
+) -> Unit {
+  server.emit_event(
+    job.session_id,
+    job.session_generation,
+    "tool/progress",
+    make_obj([
+      ("turnId", Json::string(job.turn_id)),
+      ("callId", Json::string(call_id)),
+      ("tool", Json::string(tool_name)),
+      ("progress", Json::number(progress.to_double(), repr=progress.to_string())),
+      ("message", Json::string(message)),
+    ]),
+  )
+}
+
 async fn finish_tool_event(
   server : @protocol.Server,
   job : @protocol.TurnJob,
@@ -153,6 +175,14 @@ async fn finish_tool_event(
   artifact_path : String?,
   started_ms : UInt64,
 ) -> Unit {
+  emit_tool_progress(
+    server,
+    job,
+    call_id,
+    tool_name,
+    100,
+    if ok { "tool completed" } else { "tool failed" },
+  )
   let now = @env.now()
   let duration_ms = if now >= started_ms {
     (now - started_ms).to_int()
@@ -348,6 +378,78 @@ pub fn filter_tool_specs_by_policy(
   filtered
 }
 
+async fn active_skill_allows(
+  server : @protocol.Server,
+  job : @protocol.TurnJob,
+  tool_name : String,
+) -> Bool {
+  if tool_name == "Skill" {
+    return true
+  }
+  let events = server.events(job.session_id)
+  let mut skill_name = ""
+  let mut call_id = ""
+  let mut index = events.length() - 1
+  while index >= 0 && skill_name.is_empty() {
+    let event = events[index]
+    if event.method_name == "tool/completed" {
+      match event.data {
+        Object(map) => {
+          let tool = match tool_json_string(map, "tool") {
+            Some(value) => value
+            None => ""
+          }
+          let ok = match map.get("ok") {
+            Some(True) => true
+            _ => false
+          }
+          if tool == "Skill" && ok {
+            call_id = match tool_json_string(map, "callId") {
+              Some(value) => value
+              None => ""
+            }
+          }
+        }
+        _ => ()
+      }
+    }
+    if !call_id.is_empty() && event.method_name == "tool/started" {
+      match event.data {
+        Object(map) => {
+          let started_call = match tool_json_string(map, "callId") {
+            Some(value) => value
+            None => ""
+          }
+          if started_call == call_id {
+            match map.get("input") {
+              Some(Object(input)) =>
+                match tool_json_string(input, "skill") {
+                  Some(value) => skill_name = value
+                  None => ()
+                }
+              _ => ()
+            }
+          }
+        }
+        _ => ()
+      }
+    }
+    index = index - 1
+  }
+  if skill_name.is_empty() {
+    return true
+  }
+  let catalog = @skills.SkillCatalog::discover(
+    server.workspace_root_path(),
+    server.workspace_skills_dirs(),
+  )
+  match catalog.find(skill_name) {
+    Some(skill) if skill.allowed_tools.length() > 0 =>
+      tool_policy_allows(tool_name, skill.allowed_tools, [])
+    _ => true
+  }
+}
+
 fn filter_ambiguous_tool_specs(specs : Array[Json]) -> Array[Json] {
   let counts : Map[String, Int] = Map([])
   for spec in specs {
@@ -474,6 +576,7 @@ pub async fn execute_tool_call(
       ("input", input),
     ]),
   )
+  emit_tool_progress(server, job, call_id, tool_name, 0, "tool started")
   if !tool_policy_allows(tool_name, job.tool_allowlist, job.tool_denylist) {
     finish_tool_event(
       server,
@@ -484,6 +587,21 @@ pub async fn execute_tool_call(
       "",
       Some("permission_denied"),
       Some("tool is not allowed by session toolPolicy"),
+      None,
+      started_ms,
+    )
+    return
+  }
+  if !active_skill_allows(server, job, tool_name) {
+    finish_tool_event(
+      server,
+      job,
+      call_id,
+      tool_name,
+      false,
+      "",
+      Some("permission_denied"),
+      Some("tool is not allowed by the active Skill"),
       None,
       started_ms,
     )
@@ -601,11 +719,12 @@ pub async fn execute_tool_call(
     return
   }
   let workspace_root = server.workspace_root()
-  let decision = @permissions.evaluate_tool(
+  let decision = @permissions.evaluate_tool_with_execution_policy(
     job.mode,
     tool_name,
     input,
     workspace_root,
+    server.execution_policy(),
   )
   let mut allowed = false
   let mut denial_code = "permission_denied"
@@ -815,6 +934,24 @@ pub async fn execute_tool_call(
             "tool_failed",
             "tool execution failed",
           )
+      }
+      if tool_name == "todo_write" && result.ok {
+        server.emit_event(
+          job.session_id,
+          job.session_generation,
+          "todo/updated",
+          make_obj([
+            ("turnId", Json::string(job.turn_id)),
+            ("callId", Json::string(call_id)),
+            ("todos", match input {
+              Object(map) => match map.get("todos") {
+                Some(value) => value
+                None => Json::array([])
+              }
+              _ => Json::array([])
+            }),
+          ]),
+        )
       }
       finish_tool_after_hooks(
         server,

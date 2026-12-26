@@ -205,7 +205,7 @@ async test "stream_agent aggregates openai tool call deltas into ordered calls" 
       kind: "openai-compatible",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: Map([]),
     }
     let messages = [
@@ -314,7 +314,7 @@ async test "stream_agent maps openai responses requests and aggregates events" {
       kind: "openai-responses",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: custom_headers,
     }
     let messages = [
@@ -457,7 +457,7 @@ async test "stream_agent aggregates anthropic tool_use blocks into calls" {
       kind: "anthropic",
       base_url: "http://127.0.0.1:" + port.to_string(),
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: Map([]),
     }
     let messages = [
@@ -572,7 +572,7 @@ async test "provider request serializers preserve roles and tool result IDs" {
       kind: "openai-compatible",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: Map([]),
     }
     let anthropic_config : @model.ProviderConfig = {
@@ -580,7 +580,7 @@ async test "provider request serializers preserve roles and tool result IDs" {
       kind: "anthropic",
       base_url: "http://127.0.0.1:" + port.to_string(),
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: Map([]),
     }
     let responses_config : @model.ProviderConfig = {
@@ -588,7 +588,7 @@ async test "provider request serializers preserve roles and tool result IDs" {
       kind: "openai-responses",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
       headers: Map([]),
     }
     let never_cancelled = fn() { false }
@@ -748,7 +748,7 @@ fn retry_test_config(port : UInt16) -> @model.ProviderConfig {
     kind: "openai-compatible",
     base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
     api_key: "sk-retry-test",
-    models: [{ id: "m1", context_window: 8192, max_output: 1024 }],
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
     headers: Map([]),
   }
 }

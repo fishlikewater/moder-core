@@ -9,6 +9,7 @@ pub(all) struct TurnJob {
   system_text : String
   system_prompt : String
   provider : @model.ProviderConfig
+  request_options : Json?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
   tool_sources : Array[String]?
@@ -155,6 +156,10 @@ async fn Server::enqueue_turn(
     Some(_) => return mode_invalid_response(id)
     None => meta.mode
   }
+  let request_options = match params.get("requestOptions") {
+    None => None
+    Some(value) => Some(value)
+  }
   let mut system_prompt = ""
   let mut instructions = ""
   let mut memory = ""
@@ -295,6 +300,7 @@ async fn Server::enqueue_turn(
     system_text: system_text,
     system_prompt: system_prompt,
     provider: provider,
+    request_options: request_options,
     tool_allowlist: meta.tool_allowlist.copy(),
     tool_denylist: meta.tool_denylist.copy(),
     tool_sources: copy_tool_sources(meta.tool_sources),

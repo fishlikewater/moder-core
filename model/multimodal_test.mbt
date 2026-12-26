@@ -33,7 +33,7 @@ fn multimodal_config(kind : String, port : Int) -> @model.ProviderConfig {
     kind: kind,
     base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
     api_key: "sk-image-test",
-    models: [{ id: "vision", context_window: 8192, max_output: 512 }],
+    models: [{ id: "vision", context_window: 8192, max_output: 512, capabilities: ["vision", "tools"] }],
     headers: Map([]),
   }
 }

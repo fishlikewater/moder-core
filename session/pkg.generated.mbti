@@ -80,6 +80,7 @@ pub(all) struct SessionMeta {
   mut updated_at : UInt64
   mut last_seq : Int32
   mut last_durable_seq : Int32?
+  max_steps : Int32
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]

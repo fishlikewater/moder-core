@@ -135,6 +135,39 @@ pub async fn Server::run_user_prompt_hook(
   outcome
 }
 
+pub async fn Server::run_lifecycle_hook(
+  self : Server,
+  session_id : String,
+  generation : UInt64,
+  event_name : String,
+  turn_id : String?,
+  error_message : String?,
+  response_text : String?,
+  is_cancelled : () -> Bool,
+) -> @hooks.HookOutcome {
+  let runner = self.current_hook_runner()
+  if !runner.is_active() {
+    return @hooks.HookOutcome::empty()
+  }
+  let event : @hooks.HookEvent = {
+    event_name: event_name,
+    session_id: session_id,
+    turn_id: turn_id,
+    tool_name: None,
+    call_id: None,
+    tool_input: None,
+    tool_output: None,
+    error: error_message,
+    prompt: None,
+    response_text: response_text,
+    mode: Some(self.workspace_default_mode()),
+    workspace_root: self.workspace_root_path(),
+  }
+  let outcome = runner.run(event, is_cancelled)
+  self.publish_hook_audits(session_id, generation, turn_id, outcome.audits)
+  outcome
+}
+
 pub async fn Server::run_pre_tool_hook(
   self : Server,
   session_id : String,

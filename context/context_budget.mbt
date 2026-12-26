@@ -117,6 +117,12 @@ pub fn ContextMeter::add_messages(
   self.image_tokens = self.image_tokens + image_tokens_in_messages(messages)
 }
 
+pub fn ContextMeter::reset(self : ContextMeter, messages : Array[Json]) -> Unit {
+  self.history_tokens = 0
+  self.image_tokens = 0
+  self.add_messages(messages)
+}
+
 pub fn ContextMeter::budget(
   self : ContextMeter,
   system_tokens : Int,

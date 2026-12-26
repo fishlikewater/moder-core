@@ -18,6 +18,8 @@ pub fn parse_json_option(String) -> @json.Json?
 
 pub fn parse_mcp_call_result(@json.Json) -> McpToolCallResult
 
+pub fn parse_mcp_capabilities(@json.Json) -> Array[String]
+
 pub fn parse_mcp_tools(@json.Json, String) -> Array[McpTool]
 
 pub fn parse_sse_messages(String) -> Array[@json.Json]
@@ -50,6 +52,7 @@ pub(all) struct McpConnectError {
 pub(all) struct McpEntry {
   config : McpServerConfig
   tools : Array[McpTool]
+  capabilities : Array[String]
   stdio : StdioConnection?
   http : HttpConnection?
   mut broken : Bool
@@ -89,6 +92,7 @@ pub(all) struct McpServerStatus {
   tool_count : Int32
   error_message : String?
   failure_kind : String?
+  capabilities : Array[String]
 }
 
 pub(all) struct McpTool {

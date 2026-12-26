@@ -137,6 +137,125 @@ fn read_workspace_string_list(
   }
 }
 
+fn execution_policy_string_value(
+  map : Map[String, Json],
+  key : String,
+  current : String,
+) -> (String, Bool) {
+  match map.get(key) {
+    None => (current, true)
+    Some(String(value)) if !value.trim().is_empty() => (value.trim().to_owned(), true)
+    _ => (current, false)
+  }
+}
+
+fn execution_policy_integer_value(
+  map : Map[String, Json],
+  key : String,
+  current : Int,
+) -> (Int, Bool) {
+  match map.get(key) {
+    None => (current, true)
+    Some(Number(value, ..)) if value == value.to_int64().to_double() =>
+      (value.to_int64().to_int(), true)
+    _ => (current, false)
+  }
+}
+
+fn read_execution_policy(
+  id : Json,
+  params : Map[String, Json],
+  current : @permissions.ExecutionPolicy,
+) -> (@permissions.ExecutionPolicy, Json?) {
+  match params.get("executionPolicy") {
+    None => (current, None)
+    Some(Object(map)) => {
+      for key, _ in map {
+        if key != "filesystem" && key != "network" && key != "process" &&
+          key != "environment" && key != "sandbox" && key != "maxOutputBytes" &&
+          key != "maxDurationMs" && key != "maxProcesses" {
+          return (
+            current,
+            Some(
+              invalid_params_response(
+                id,
+                "executionPolicy." + key,
+                "unknown execution policy field",
+                "invalid_params: executionPolicy." + key + " is not supported",
+              ),
+            ),
+          )
+        }
+      }
+      let (filesystem, filesystem_ok) = execution_policy_string_value(
+        map,
+        "filesystem",
+        current.filesystem,
+      )
+      let (network, network_ok) = execution_policy_string_value(map, "network", current.network)
+      let (process, process_ok) = execution_policy_string_value(map, "process", current.process)
+      let (environment, environment_ok) = execution_policy_string_value(
+        map,
+        "environment",
+        current.environment,
+      )
+      let (sandbox, sandbox_ok) = execution_policy_string_value(map, "sandbox", current.sandbox)
+      let (max_output_bytes, max_output_ok) = execution_policy_integer_value(
+        map,
+        "maxOutputBytes",
+        current.max_output_bytes,
+      )
+      let (max_duration_ms, max_duration_ok) = execution_policy_integer_value(
+        map,
+        "maxDurationMs",
+        current.max_duration_ms,
+      )
+      let (max_processes, max_processes_ok) = execution_policy_integer_value(
+        map,
+        "maxProcesses",
+        current.max_processes,
+      )
+      let policy : @permissions.ExecutionPolicy = {
+        filesystem: filesystem,
+        network: network,
+        process: process,
+        environment: environment,
+        sandbox: sandbox,
+        max_output_bytes: max_output_bytes,
+        max_duration_ms: max_duration_ms,
+        max_processes: max_processes,
+      }
+      if !filesystem_ok || !network_ok || !process_ok || !environment_ok ||
+        !sandbox_ok || !max_output_ok || !max_duration_ok || !max_processes_ok ||
+        !policy.is_valid() {
+        return (
+          current,
+          Some(
+            invalid_params_response(
+              id,
+              "executionPolicy",
+              "expected valid policy values and positive resource limits",
+              "invalid_params: executionPolicy is invalid",
+            ),
+          ),
+        )
+      }
+      (policy, None)
+    }
+    Some(_) => (
+      current,
+      Some(
+        invalid_params_response(
+          id,
+          "executionPolicy",
+          "expected object",
+          "invalid_params: executionPolicy must be an object",
+        ),
+      ),
+    )
+  }
+}
+
 pub fn Server::handle_workspace_configure(
   self : Server,
   id : Json,
@@ -154,6 +273,15 @@ pub fn Server::handle_workspace_configure(
   let mut hooks_trusted_explicit = false
   let mut permission_mode = self.workspace_config.permission_mode
   let mut shell_program = self.workspace_config.shell_program
+  let (execution_policy, execution_policy_error) = read_execution_policy(
+    id,
+    params,
+    self.execution_policy,
+  )
+  match execution_policy_error {
+    Some(response) => return response
+    None => ()
+  }
 
   match read_optional_string_field(id, params, "workspaceId") {
     (Some(value), None) => {
@@ -370,6 +498,13 @@ pub fn Server::handle_workspace_configure(
   self.workspace_config.hooks_trusted = hooks_trusted
   self.workspace_config.permission_mode = permission_mode
   self.workspace_config.shell_program = shell_program
+  self.execution_policy = execution_policy
   self.workspace_root = root
-  success_response(id, make_object([("applied", Json::boolean(true))]))
+  success_response(
+    id,
+    make_object([
+      ("applied", Json::boolean(true)),
+      ("executionPolicy", self.execution_policy.to_json()),
+    ]),
+  )
 }

@@ -55,6 +55,16 @@ fn append_hook_context_text(base : String, contexts : Array[String]) -> String {
   builder.to_string()
 }
 
+fn can_parallelize_tool_call(job : @protocol.TurnJob, call : @model.ModelToolCall) -> Bool {
+  if job.mode != "yolo" {
+    return false
+  }
+  match @tools.find_builtin_definition(call.name) {
+    Some(definition) => definition.source == "builtin" && definition.category == "read"
+    None => false
+  }
+}
+
 pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Unit {
   let session_id = job.session_id
   let generation = job.session_generation
@@ -149,10 +159,42 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       server.workspace_instruction_files(),
     )
   }
-  let turn_system_text = append_hook_context_text(
+  let mut turn_system_text = append_hook_context_text(
     job.system_text,
     server.consume_hook_contexts(session_id),
   )
+  let turn_start_hook = server.run_lifecycle_hook(
+    session_id,
+    generation,
+    "TurnStart",
+    Some(turn_id),
+    None,
+    None,
+    is_cancelled,
+  )
+  if turn_start_hook.contexts.length() > 0 {
+    turn_system_text = append_hook_context_text(
+      turn_system_text,
+      turn_start_hook.contexts,
+    )
+  }
+  if turn_start_hook.blocked {
+    let reason = if turn_start_hook.reason.is_empty() {
+      "blocked by TurnStart hook"
+    } else {
+      turn_start_hook.reason
+    }
+    server.finish_turn(
+      job,
+      "error",
+      error=make_obj([
+        ("code", Json::string("hook_blocked")),
+        ("message", Json::string(reason)),
+      ]),
+    )
+    server.finish_derived_turn_background(session_id, "failed")
+    return
+  }
   let profile_prompt = match agent_profile {
     Some(profile) => profile.system_prompt
     None => ""
@@ -172,12 +214,14 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let system_prompt = prompt_plan.render()
   let mut turn_usage = @session.Usage::zero()
   let mut step = 0
-  let max_steps = 64
+  let max_steps = server.max_turn_steps(session_id)
   let mut done = false
   let mut cancelled = false
   let mut failure : @model.ProviderFailure? = None
   let mut current_context : @context.ContextBudget? = None
-  let messages = @context.build_messages(
+  let mut compacted = false
+  let provider_telemetry : Array[Json] = []
+  let mut messages = @context.build_messages(
     server.events(session_id),
     turn_system_text,
   )
@@ -191,6 +235,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       id: job.model_id,
       context_window: 0,
       max_output: 0,
+      capabilities: [],
     }
   }
   while step < max_steps && !done {
@@ -203,13 +248,61 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       tool_tokens,
       context_model,
     )
+    match @context.ContextPolicy::default().decide(estimated_context, compacted).action {
+      @context.ContextAction::Compact => {
+        server.emit_event(
+          session_id,
+          generation,
+          "context/pressure",
+          make_obj([
+            ("turnId", Json::string(turn_id)),
+            ("action", Json::string("compact")),
+          ]),
+        )
+        if server.compact_for_turn(
+          session_id,
+          generation,
+          job.provider,
+          job.model_id,
+        ) {
+          compacted = true
+          messages = @context.build_messages(
+            server.events(session_id),
+            turn_system_text,
+          )
+          context_meter.reset(messages)
+          continue
+        } else {
+          failure = Some({
+            message: "上下文窗口不足，自动压缩失败，请减少历史内容后重试。",
+            status: 0,
+            retryable: false,
+            category: "context",
+            provider_code: Some("context_compaction_failed"),
+          })
+          break
+        }
+      }
+      @context.ContextAction::Overflow => {
+        failure = Some({
+          message: "上下文窗口不足，自动压缩后仍无法继续。",
+          status: 0,
+          retryable: false,
+          category: "context",
+          provider_code: Some("context_overflow"),
+        })
+        break
+      }
+      _ => ()
+    }
     let outcome = try {
-      @model.stream_agent(
+      @model.stream_agent_with_options(
         job.provider,
         job.model_id,
         messages,
         tool_specs,
         system_prompt,
+        job.request_options,
         on_delta,
         is_cancelled,
       )
@@ -218,6 +311,18 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     }
     match outcome {
       @model.ModelOutcome::Ok(result) => {
+        let telemetry_entries : Array[(String, Json)] = []
+        match result.telemetry.request_id {
+          Some(value) => telemetry_entries.push(("requestId", Json::string(value)))
+          None => ()
+        }
+        telemetry_entries.push(("durationMs", @protocol.json_int(result.telemetry.duration_ms)))
+        match result.telemetry.first_token_ms {
+          Some(value) => telemetry_entries.push(("firstTokenMs", @protocol.json_int(value)))
+          None => ()
+        }
+        telemetry_entries.push(("retries", @protocol.json_int(result.telemetry.retries)))
+        provider_telemetry.push(make_obj(telemetry_entries))
         current_context = Some(estimated_context.reconcile(result.input_tokens))
         let step_usage : @session.Usage = {
           input_tokens: result.input_tokens,
@@ -258,7 +363,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             None => ()
           }
           let events_before_tools = server.events(session_id).length()
-          for call in result.tool_calls {
+          let run_call : async (@model.ModelToolCall) -> Unit = async fn(call) {
             if is_cancelled() {
               finish_tool_event(
                 server,
@@ -293,6 +398,28 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
                   @env.now(),
                 )
               }
+            }
+          }
+          let mut parallel = result.tool_calls.length() > 1
+          if parallel {
+            for call in result.tool_calls {
+              if !can_parallelize_tool_call(job, call) {
+                parallel = false
+              }
+            }
+          }
+          if parallel {
+            @async.with_task_group(group => {
+              for call in result.tool_calls {
+                let current_call = call
+                group.spawn_bg(no_wait=true, async fn() {
+                  run_call(current_call)
+                })
+              }
+            })
+          } else {
+            for call in result.tool_calls {
+              run_call(call)
             }
           }
           let all_events = server.events(session_id)
@@ -347,6 +474,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             Some(context) => usage_entries.push(("context", context.to_json()))
             None => ()
           }
+          usage_entries.push(("providerTelemetry", Json::array(provider_telemetry)))
           server.emit_event(
             session_id,
             generation,
@@ -359,6 +487,15 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             turn_id,
             result.text,
             job.mode,
+            is_cancelled,
+          )
+          let _ = server.run_lifecycle_hook(
+            session_id,
+            generation,
+            "TurnEnd",
+            Some(turn_id),
+            None,
+            Some(result.text),
             is_cancelled,
           )
           server.finish_turn(job, "end_turn")
@@ -389,17 +526,60 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   }
   match failure {
     Some(failed) => {
+      let _ = server.run_lifecycle_hook(
+        session_id,
+        generation,
+        "ProviderError",
+        Some(turn_id),
+        Some(failed.message),
+        None,
+        is_cancelled,
+      )
+      let _ = server.run_lifecycle_hook(
+        session_id,
+        generation,
+        "TurnEnd",
+        Some(turn_id),
+        Some(failed.message),
+        None,
+        is_cancelled,
+      )
       let error = @protocol.provider_error_data(failed)
-      error.set("code", Json::string("provider_error"))
+      error.set(
+        "code",
+        Json::string(if failed.category == "context" {
+          "context_overflow"
+        } else {
+          "provider_error"
+        }),
+      )
       error.set("message", Json::string(failed.message))
       server.finish_turn(job, "error", error=Json::object(error))
       server.finish_derived_turn_background(session_id, "failed")
     }
     None =>
       if cancelled || is_cancelled() {
+        let _ = server.run_lifecycle_hook(
+          session_id,
+          generation,
+          "TurnEnd",
+          Some(turn_id),
+          Some("turn cancelled"),
+          None,
+          is_cancelled,
+        )
         server.finish_turn(job, "cancelled")
         server.finish_derived_turn_background(session_id, "cancelled")
       } else {
+        let _ = server.run_lifecycle_hook(
+          session_id,
+          generation,
+          "TurnEnd",
+          Some(turn_id),
+          Some("maximum turn steps reached"),
+          None,
+          is_cancelled,
+        )
         if turn_usage.total() > 0 {
           let session_usage = server.session_usage(session_id).add(turn_usage)
           let usage_entries : Array[(String, Json)] = [
@@ -417,6 +597,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
               ).to_json(),
             ),
           )
+          usage_entries.push(("providerTelemetry", Json::array(provider_telemetry)))
           server.emit_event(
             session_id,
             generation,

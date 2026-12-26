@@ -2,6 +2,29 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.7] - 2026-12-26
+
+补齐通用 Harness Runtime 能力：上下文压力与自动压缩、任务查询、工具授权与执行策略、Provider 请求参数和 telemetry、MCP/Hooks 生命周期，以及文件检查点恢复边界。
+
+### Added
+
+- 新增 `context/pressure` 与上下文预算控制：已知模型窗口接近上限时自动压缩一次，压缩后仍超限返回 `context_overflow`；未知窗口明确返回 `source=unknown`。
+- 新增 `job/list`、`job/status`、`job/cancel`，统一查询回合、压缩、后台和媒体任务，并保留终态快照。
+- 新增 `workspace/configure.executionPolicy`，覆盖 filesystem、network、process、environment、sandbox 和输出、时长、进程数上限；无原生 OS 沙箱时明确返回 `sandbox_unavailable`。
+- 新增统一工具进度事件、结构化 `todo/updated`、MCP capability 协商、Hooks 生命周期和 `session/rewindFiles` 恢复结果。
+- `turn/start.requestOptions` 支持受校验的生成参数、tool choice、结构化输出、prompt cache、reasoning effort 和并行工具调用；模型能力不支持时返回稳定错误。
+- `usage/updated.providerTelemetry` 提供脱敏的 request ID、请求耗时、首 token 延迟和重试次数，不计算价格或余额。
+
+### Changed
+
+- 统一工具集合按会话策略、Skill `allowed-tools`、denylist 和 `ExecutionPolicy` 计算；`yolo` 仍受资源和安全边界约束，只有只读内置工具可以按配置并行。
+- 会话、压缩、后台、MCP 和工作区路径流程补充生命周期状态与结构化响应，继续兼容 `mbp/1`。
+
+### Security
+
+- 执行策略在 Core 层校验并返回生效值；平台级 sandbox 由适配层提供，Core 不伪造隔离能力。
+- Provider telemetry、工具事件和任务状态不包含 API Key 或原始第三方响应。
+
 ## [v0.1.6] - 2026-12-25
 
 新增正式 MBP 图片生成协议与 `image_generate` 内置工具：生图任务通过异步媒体协议管理，图片安全落盘为会话 artifacts，协议只返回元数据；同时保持 `mbp/1` 既有聊天、压缩和错误处理行为兼容。
@@ -131,3 +154,4 @@
 [v0.1.4]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.4
 [v0.1.5]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.5
 [v0.1.6]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.6
+[v0.1.7]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.7

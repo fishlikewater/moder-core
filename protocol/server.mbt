@@ -20,6 +20,7 @@ pub struct Server {
   started_ms : UInt64
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
+  mut execution_policy : @permissions.ExecutionPolicy
   mut image_models : Map[String, Array[String]]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
@@ -49,6 +50,8 @@ pub struct Server {
   mut id_counter : Int
   mut generation_counter : UInt64
   session_generations : Map[String, UInt64]
+  session_max_steps : Map[String, Int]
+  job_history : Map[String, Json]
 }
 
 fn env_workspace_root() -> String {
@@ -90,6 +93,7 @@ fn create_server(
     started_ms: @env.now(),
     store: @session.SessionStore::new(normalized_session_root),
     providers: Map([]),
+    execution_policy: @permissions.ExecutionPolicy::default(),
     image_models: Map([]),
     active_turns: Map([]),
     pending_jobs: [],
@@ -119,6 +123,8 @@ fn create_server(
     id_counter: 0,
     generation_counter: 0,
     session_generations: Map([]),
+    session_max_steps: Map([]),
+    job_history: Map([]),
   }
 }
 
@@ -152,6 +158,67 @@ pub fn Server::with_sink(
 
 pub fn Server::is_initialized(self : Server) -> Bool {
   self.initialized
+}
+
+pub fn Server::execution_policy(self : Server) -> @permissions.ExecutionPolicy {
+  self.execution_policy
+}
+
+pub fn Server::set_execution_policy(
+  self : Server,
+  policy : @permissions.ExecutionPolicy,
+) -> Bool {
+  if !policy.is_valid() {
+    false
+  } else {
+    self.execution_policy = policy
+    true
+  }
+}
+
+pub fn Server::max_turn_steps(self : Server, session_id : String) -> Int {
+  match self.session_max_steps.get(session_id) {
+    Some(value) if value > 0 => value
+    _ =>
+      match self.store.get_meta(session_id) {
+        Some(meta) if meta.max_steps >= 1 && meta.max_steps <= 256 => meta.max_steps
+        _ => 64
+      }
+  }
+}
+
+pub fn Server::remember_job_terminal(
+  self : Server,
+  job_id : String,
+  session_id : String,
+  kind : String,
+  status : String,
+  error : String?,
+) -> Unit {
+  let entries : Array[(String, Json)] = [
+    ("jobId", Json::string(job_id)),
+    ("sessionId", Json::string(session_id)),
+    ("kind", Json::string(kind)),
+    ("status", Json::string(status)),
+  ]
+  match error {
+    Some(value) => entries.push(("error", Json::string(value)))
+    None => ()
+  }
+  self.job_history.set(job_id, make_object(entries))
+}
+
+pub fn Server::set_max_turn_steps(
+  self : Server,
+  session_id : String,
+  value : Int,
+) -> Bool {
+  if value < 1 || value > 256 {
+    false
+  } else {
+    self.session_max_steps.set(session_id, value)
+    true
+  }
 }
 
 pub fn Server::is_shutdown_requested(self : Server) -> Bool {
@@ -249,6 +316,11 @@ fn Server::capabilities(self : Server) -> Json {
     ("media", Json::boolean(true)),
     ("agentProfile", Json::boolean(true)),
     ("sessionToolPolicy", Json::boolean(self.session_tool_policy)),
+    ("jobs", Json::boolean(true)),
+    ("executionPolicy", Json::boolean(true)),
+    ("contextControl", Json::boolean(true)),
+    ("parallelReadOnlyTools", Json::boolean(true)),
+    ("sandbox", Json::boolean(false)),
   ])
 }
 
@@ -636,6 +708,16 @@ pub async fn Server::finish_turn(
   if stop_reason == "end_turn" { entries.push(("messageId", Json::string(job.message_id))) }
   if error is Some(detail) { entries.push(("error", detail)) }
   let event = self.store.append_event(session_id, "turn/completed", make_object(entries))
+  self.remember_job_terminal(
+    job.turn_id,
+    session_id,
+    "turn",
+    if stop_reason == "end_turn" { "completed" } else if stop_reason == "cancelled" { "cancelled" } else { "failed" },
+    match error {
+      Some(value) => Some(value.stringify())
+      None => None
+    },
+  )
   self.complete_turn_for(session_id, job.turn_id, job.session_generation)
   self.publish_event(event)
   self.publish_event(self.store.append_session_updated(session_id))
@@ -772,6 +854,12 @@ async fn Server::dispatch(
         ("uptimeMs", Json::number(uptime)),
       ]),
     )
+  }
+  if method_name.has_prefix("job/") {
+    match self.handle_job_api(id, method_name, params) {
+      Some(response) => return response
+      None => ()
+    }
   }
   if self.session_root_lock_enabled &&
     (method_name.has_prefix("session/") ||

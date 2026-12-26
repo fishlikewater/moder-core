@@ -47,6 +47,174 @@ fn json_obj_entries(entries : Array[(String, Json)]) -> Json {
   Json::object(map)
 }
 
+fn request_options_failure(message : String, code : String) -> ProviderFailure {
+  {
+    message: message,
+    status: 0,
+    retryable: false,
+    category: "invalid_request",
+    provider_code: Some(code),
+  }
+}
+
+fn request_option_number(
+  map : Map[String, Json],
+  key : String,
+  minimum : Double,
+  maximum : Double,
+) -> (Json?, ProviderFailure?) {
+  match map.get(key) {
+    None => (None, None)
+    Some(value) =>
+      match value {
+        Number(number, ..) if number >= minimum && number <= maximum =>
+          (Some(value), None)
+        _ =>
+          (
+            None,
+            Some(request_options_failure(
+              "requestOptions." + key + " must be between " +
+                minimum.to_string() + " and " + maximum.to_string(),
+              "invalid_" + key,
+            )),
+          )
+      }
+  }
+}
+
+fn request_options_from_json(value : Json?) -> (ProviderRequestOptions, ProviderFailure?) {
+  let options = ProviderRequestOptions::empty()
+  match value {
+    None => return (options, None)
+    Some(Null) => return (options, None)
+    Some(Object(map)) => {
+      for key, _ in map {
+        if key != "temperature" && key != "topP" && key != "maxOutputTokens" &&
+          key != "reasoningEffort" && key != "toolChoice" &&
+          key != "responseFormat" && key != "promptCache" &&
+          key != "parallelToolCalls" {
+          return (
+            options,
+            Some(request_options_failure(
+              "不支持 requestOptions." + key,
+              "unknown_request_option",
+            )),
+          )
+        }
+      }
+      let (temperature, temperature_error) = request_option_number(map, "temperature", 0.0, 2.0)
+      if temperature_error is Some(error) { return (options, Some(error)) }
+      let (top_p, top_p_error) = request_option_number(map, "topP", 0.0, 1.0)
+      if top_p_error is Some(error) { return (options, Some(error)) }
+      let max_output_tokens = match map.get("maxOutputTokens") {
+        None => None
+        Some(Number(number, ..)) if number >= 1.0 && number == number.to_int().to_double() =>
+          Some(Json::number(number, repr=number.to_int().to_string()))
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.maxOutputTokens must be a positive integer",
+          "invalid_maxOutputTokens",
+        )))
+      }
+      let reasoning_effort = match map.get("reasoningEffort") {
+        None => None
+        Some(String(value)) if value == "low" || value == "medium" || value == "high" => Some(value)
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.reasoningEffort must be low, medium, or high",
+          "invalid_reasoningEffort",
+        )))
+      }
+      let tool_choice = match map.get("toolChoice") {
+        None => None
+        Some(String(value)) if value == "auto" || value == "none" || value == "required" => Some(Json::string(value))
+        Some(Object(_)) => map.get("toolChoice")
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.toolChoice must be auto, none, required, or an object",
+          "invalid_toolChoice",
+        )))
+      }
+      let response_format = match map.get("responseFormat") {
+        None => None
+        Some(Object(_)) => map.get("responseFormat")
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.responseFormat must be an object",
+          "invalid_responseFormat",
+        )))
+      }
+      let prompt_cache = match map.get("promptCache") {
+        None => None
+        Some(String(value)) if value == "auto" || value == "disabled" => Some(value)
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.promptCache must be auto or disabled",
+          "invalid_promptCache",
+        )))
+      }
+      let parallel_tool_calls = match map.get("parallelToolCalls") {
+        None => None
+        Some(True) => Some(true)
+        Some(False) => Some(false)
+        _ => return (options, Some(request_options_failure(
+          "requestOptions.parallelToolCalls must be boolean",
+          "invalid_parallelToolCalls",
+        )))
+      }
+      (
+        {
+          temperature: temperature,
+          top_p: top_p,
+          max_output_tokens: max_output_tokens,
+          reasoning_effort: reasoning_effort,
+          tool_choice: tool_choice,
+          response_format: response_format,
+          prompt_cache: prompt_cache,
+          parallel_tool_calls: parallel_tool_calls,
+        },
+        None,
+      )
+    }
+    Some(_) => (
+      options,
+      Some(request_options_failure(
+        "requestOptions must be an object",
+        "invalid_requestOptions",
+      )),
+    )
+  }
+}
+
+fn add_common_openai_options(
+  entries : Array[(String, Json)],
+  options : ProviderRequestOptions,
+) -> Unit {
+  match options.temperature {
+    Some(value) => entries.push(("temperature", value))
+    None => ()
+  }
+  match options.top_p {
+    Some(value) => entries.push(("top_p", value))
+    None => ()
+  }
+  match options.max_output_tokens {
+    Some(value) => entries.push(("max_tokens", value))
+    None => ()
+  }
+  match options.tool_choice {
+    Some(value) => entries.push(("tool_choice", value))
+    None => ()
+  }
+  match options.response_format {
+    Some(value) => entries.push(("response_format", value))
+    None => ()
+  }
+  match options.parallel_tool_calls {
+    Some(value) => entries.push(("parallel_tool_calls", Json::boolean(value)))
+    None => ()
+  }
+  match options.prompt_cache {
+    Some("auto") => entries.push(("prompt_cache_key", Json::string("moder")))
+    _ => ()
+  }
+}
+
 fn openai_tool_schema(tool : Json) -> Json {
   match tool {
     Object(map) => {
@@ -110,6 +278,7 @@ fn openai_responses_body_from_messages(
   tools : Array[Json],
   system_text : String,
   max_tokens : Int,
+  options : ProviderRequestOptions,
 ) -> Json {
   let input_items : Array[Json] = []
   for message in messages {
@@ -222,6 +391,34 @@ fn openai_responses_body_from_messages(
   if max_tokens > 0 {
     entries.push(("max_output_tokens", json_int(max_tokens)))
   }
+  match options.max_output_tokens {
+    Some(value) => entries.push(("max_output_tokens", value))
+    None => ()
+  }
+  match options.reasoning_effort {
+    Some(value) => entries.push(("reasoning", json_obj_entries([("effort", Json::string(value))])) )
+    None => ()
+  }
+  match options.temperature {
+    Some(value) => entries.push(("temperature", value))
+    None => ()
+  }
+  match options.top_p {
+    Some(value) => entries.push(("top_p", value))
+    None => ()
+  }
+  match options.tool_choice {
+    Some(value) => entries.push(("tool_choice", value))
+    None => ()
+  }
+  match options.parallel_tool_calls {
+    Some(value) => entries.push(("parallel_tool_calls", Json::boolean(value)))
+    None => ()
+  }
+  match options.prompt_cache {
+    Some("auto") => entries.push(("prompt_cache_key", Json::string("moder")))
+    _ => ()
+  }
   if tools.length() > 0 {
     let converted : Array[Json] = []
     for tool in tools {
@@ -255,6 +452,7 @@ fn openai_body_from_messages(
   messages : Array[Json],
   tools : Array[Json],
   system_text : String,
+  options : ProviderRequestOptions,
 ) -> Json {
   let all_messages : Array[Json] = []
   if !system_text.is_empty() {
@@ -277,6 +475,7 @@ fn openai_body_from_messages(
       json_obj_entries([("include_usage", Json::boolean(true))]),
     ),
   ]
+  add_common_openai_options(entries, options)
   if tools.length() > 0 {
     let converted : Array[Json] = []
     for tool in tools {
@@ -309,6 +508,41 @@ fn anthropic_tool_schema(tool : Json) -> Json {
       ])
     }
     _ => Json::null()
+  }
+}
+
+fn anthropic_tool_choice(value : Json) -> Json? {
+  match value {
+    String(choice) if choice == "auto" =>
+      Some(json_obj_entries([("type", Json::string("auto"))]))
+    String(choice) if choice == "required" =>
+      Some(json_obj_entries([("type", Json::string("any"))]))
+    String(choice) if choice == "none" => None
+    Object(map) => {
+      let name = match map.get("name") {
+        Some(String(value)) => Some(value)
+        _ =>
+          match map.get("function") {
+            Some(Object(function)) =>
+              match function.get("name") {
+                Some(String(value)) => Some(value)
+                _ => None
+              }
+            _ => None
+          }
+      }
+      match name {
+        Some(value) if !value.trim().is_empty() =>
+          Some(
+            json_obj_entries([
+              ("type", Json::string("tool")),
+              ("name", Json::string(value)),
+            ]),
+          )
+        _ => None
+      }
+    }
+    _ => None
   }
 }
 
@@ -548,6 +782,7 @@ fn anthropic_body_from_messages(
   tools : Array[Json],
   system_text : String,
   max_tokens : Int,
+  options : ProviderRequestOptions,
 ) -> Json {
   let roles : Array[String] = []
   let block_lists : Array[Array[Json]] = []
@@ -685,12 +920,36 @@ fn anthropic_body_from_messages(
   if !system_text.is_empty() {
     entries.push(("system", Json::string(system_text)))
   }
-  if tools.length() > 0 {
+  match options.temperature {
+    Some(value) => entries.push(("temperature", value))
+    None => ()
+  }
+  match options.top_p {
+    Some(value) => entries.push(("top_p", value))
+    None => ()
+  }
+  match options.max_output_tokens {
+    Some(value) => entries.push(("max_tokens", value))
+    None => ()
+  }
+  let tools_enabled = match options.tool_choice {
+    Some(String(choice)) if choice == "none" => false
+    _ => true
+  }
+  if tools_enabled && tools.length() > 0 {
     let converted_tools : Array[Json] = []
     for tool in tools {
       converted_tools.push(anthropic_tool_schema(tool))
     }
     entries.push(("tools", Json::array(converted_tools)))
+  }
+  match options.tool_choice {
+    Some(value) if tools_enabled && tools.length() > 0 =>
+      match anthropic_tool_choice(value) {
+        Some(choice) => entries.push(("tool_choice", choice))
+        None => ()
+      }
+    _ => ()
   }
   json_obj_entries(entries)
 }
@@ -974,7 +1233,9 @@ async fn run_sse_stream(
   parse : (String) -> SseDelta,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
+  retries : Int,
 ) -> (ModelOutcome, Int) {
+  let started_at = @env.now()
   let conn = try @http.post_stream(url, headers=build_headers(config)) catch {
     _ =>
       return if @async.is_being_cancelled() || is_cancelled() {
@@ -1006,6 +1267,13 @@ async fn run_sse_stream(
       }
   }
   let status = resp.code.to_int()
+  let request_id : String? = match resp.headers.get(@http.CaseInsensitiveString("x-request-id")) {
+    Some(value) => Some(value)
+    None => match resp.headers.get(@http.CaseInsensitiveString("request-id")) {
+      Some(value) => Some(value)
+      None => None
+    }
+  }
   if status < 200 || status >= 300 {
     let retry_after_ms = match resp.headers.get(@http.CaseInsensitiveString("Retry-After")) {
       Some(value) => parse_retry_after_ms(value)
@@ -1028,6 +1296,7 @@ async fn run_sse_stream(
   let mut error_event = false
   let mut saw_data = false
   let mut finished = false
+  let mut first_token_ms : Int? = None
   let mut plain_error : String? = None
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
@@ -1072,6 +1341,10 @@ async fn run_sse_stream(
             }
           }
           Some(payload) => {
+            if first_token_ms is None && !payload.trim().is_empty() {
+              let elapsed = @env.now() - started_at
+              first_token_ms = Some(if elapsed > 2147483647UL { 2147483647 } else { elapsed.to_int() })
+            }
             saw_data = true
             if error_event {
               return (Failed(provider_failure(status, response_detail(payload), config)), 0)
@@ -1203,6 +1476,15 @@ async fn run_sse_stream(
       cache_write_tokens: cache_write,
       status: status,
       tool_calls: ordered_tool_calls(pending_tool_calls),
+      telemetry: {
+        request_id: request_id,
+        duration_ms: {
+          let elapsed = @env.now() - started_at
+          if elapsed > 2147483647UL { 2147483647 } else { elapsed.to_int() }
+        },
+        first_token_ms: first_token_ms,
+        retries: retries,
+      },
     }),
     0,
   )
@@ -1253,6 +1535,7 @@ async fn run_sse_with_retries(
       parse,
       tracked_on_delta,
       is_cancelled,
+      attempt,
     )
     match outcome {
       Failed(failure) =>
@@ -1305,15 +1588,158 @@ async fn stream_sse(
   }
 }
 
-pub async fn stream_agent(
+fn messages_have_images(messages : Array[Json]) -> Bool {
+  for message in messages {
+    match message {
+      Object(map) =>
+        match map.get("attachments") {
+          Some(Array(items)) =>
+            for item in items {
+              match item {
+                Object(attachment) =>
+                  match string_field(attachment, "mime") {
+                    Some(mime) if mime.to_lower().has_prefix("image/") => return true
+                    _ => ()
+                  }
+                _ => ()
+              }
+            }
+          _ => ()
+        }
+      _ => ()
+    }
+  }
+  false
+}
+
+fn unsupported_capability_failure(capability : String) -> ProviderFailure {
+  {
+    message: "当前模型不支持 " + capability + " 能力，请更换模型或更新模型配置。",
+    status: 0,
+    retryable: false,
+    category: "provider_capability",
+    provider_code: Some(capability + "_not_supported"),
+  }
+}
+
+fn validate_model_capabilities(
+  config : ProviderConfig,
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+) -> ProviderFailure? {
+  let model = match config.find_model(model_id) {
+    Some(value) => value
+    None => return None
+  }
+  if messages_have_images(messages) && !model.supports("vision") {
+    return Some(unsupported_capability_failure("vision"))
+  }
+  if tools.length() > 0 && !model.supports("tools") {
+    return Some(unsupported_capability_failure("tools"))
+  }
+  None
+}
+
+fn validate_request_capabilities(
+  config : ProviderConfig,
+  model_id : String,
+  tools : Array[Json],
+  options : ProviderRequestOptions,
+) -> ProviderFailure? {
+  let model = match config.find_model(model_id) {
+    Some(value) => value
+    None => return None
+  }
+  if options.reasoning_effort is Some(_) && !model.supports("reasoning") {
+    return Some(unsupported_capability_failure("reasoning"))
+  }
+  if options.response_format is Some(_) && !model.supports("structuredOutput") {
+    return Some(unsupported_capability_failure("structured_output"))
+  }
+  if options.prompt_cache is Some("auto") && !model.supports("promptCache") {
+    return Some(unsupported_capability_failure("prompt_cache"))
+  }
+  if options.parallel_tool_calls is Some(true) &&
+    tools.length() > 0 && !model.supports("parallelToolCalls") {
+    return Some(unsupported_capability_failure("parallel_tool_calls"))
+  }
+  None
+}
+
+fn validate_provider_adapter_options(
+  config : ProviderConfig,
+  options : ProviderRequestOptions,
+) -> ProviderFailure? {
+  if config.kind != "anthropic" {
+    return None
+  }
+  if options.reasoning_effort is Some(_) {
+    return Some(request_options_failure(
+      "Anthropic adapter cannot map reasoningEffort without changing model semantics",
+      "unsupported_reasoningEffort",
+    ))
+  }
+  if options.response_format is Some(_) {
+    return Some(request_options_failure(
+      "Anthropic adapter does not support responseFormat in this protocol version",
+      "unsupported_responseFormat",
+    ))
+  }
+  if options.prompt_cache is Some(_) {
+    return Some(request_options_failure(
+      "Anthropic adapter does not support promptCache in this protocol version",
+      "unsupported_promptCache",
+    ))
+  }
+  if options.parallel_tool_calls is Some(_) {
+    return Some(request_options_failure(
+      "Anthropic adapter does not expose parallelToolCalls",
+      "unsupported_parallelToolCalls",
+    ))
+  }
+  match options.tool_choice {
+    Some(String(choice)) if choice == "none" => None
+    Some(value) =>
+      if anthropic_tool_choice(value) is None {
+        Some(request_options_failure(
+          "Anthropic toolChoice must be auto, required, none, or name a tool",
+          "invalid_anthropic_toolChoice",
+        ))
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+pub async fn stream_agent_with_options(
   config : ProviderConfig,
   model_id : String,
   messages : Array[Json],
   tools : Array[Json],
   system_text : String,
+  request_options : Json?,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
 ) -> ModelOutcome {
+  let (options, options_error) = request_options_from_json(request_options)
+  match options_error {
+    Some(failure) => return Failed(failure)
+    None => ()
+  }
+  match validate_model_capabilities(config, model_id, messages, tools) {
+    Some(failure) => return Failed(failure)
+    None => ()
+  }
+  match validate_request_capabilities(config, model_id, tools, options) {
+    Some(failure) => return Failed(failure)
+    None => ()
+  }
+  match validate_provider_adapter_options(config, options) {
+    Some(failure) => return Failed(failure)
+    None => ()
+  }
   let max_tokens = match config.find_model(model_id) {
     Some(model) => model.max_output
     None => 1024
@@ -1333,6 +1759,7 @@ pub async fn stream_agent(
         tools,
         system_text,
         max_tokens,
+        options,
       ).stringify(),
       anthropic_parse_data,
       on_delta,
@@ -1342,7 +1769,7 @@ pub async fn stream_agent(
     stream_sse(
       openai_url(config.base_url),
       config,
-      openai_body_from_messages(model_id, prepared_messages, tools, system_text).stringify(),
+      openai_body_from_messages(model_id, prepared_messages, tools, system_text, options).stringify(),
       openai_parse_data,
       on_delta,
       is_cancelled,
@@ -1357,6 +1784,7 @@ pub async fn stream_agent(
         tools,
         system_text,
         max_tokens,
+        options,
       ).stringify(),
       responses_parse_data,
       on_delta,
@@ -1373,11 +1801,33 @@ pub async fn stream_agent(
   }
 }
 
-pub async fn stream_chat(
+pub async fn stream_agent(
+  config : ProviderConfig,
+  model_id : String,
+  messages : Array[Json],
+  tools : Array[Json],
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  stream_agent_with_options(
+    config,
+    model_id,
+    messages,
+    tools,
+    system_text,
+    None,
+    on_delta,
+    is_cancelled,
+  )
+}
+
+pub async fn stream_chat_with_options(
   config : ProviderConfig,
   model_id : String,
   prompt : String,
   system_text : String,
+  request_options : Json?,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
 ) -> ModelOutcome {
@@ -1387,12 +1837,32 @@ pub async fn stream_chat(
       ("content", Json::string(prompt)),
     ]),
   ]
-  stream_agent(
+  stream_agent_with_options(
     config,
     model_id,
     messages,
     [],
     system_text,
+    request_options,
+    on_delta,
+    is_cancelled,
+  )
+}
+
+pub async fn stream_chat(
+  config : ProviderConfig,
+  model_id : String,
+  prompt : String,
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  stream_chat_with_options(
+    config,
+    model_id,
+    prompt,
+    system_text,
+    None,
     on_delta,
     is_cancelled,
   )

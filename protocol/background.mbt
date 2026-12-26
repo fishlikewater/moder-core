@@ -49,6 +49,15 @@ pub async fn Server::start_background_shell(
         "background/updated",
         @subagent.background_event_data(job, "running"),
       )
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "BackgroundStart",
+        Some(turn_id),
+        None,
+        None,
+        fn() { false },
+      )
       (
         Some(
           "background job started: " +
@@ -85,11 +94,27 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
                 } else {
                   "failed"
                 }
+                self.remember_job_terminal(
+                  job.id,
+                  job.session_id,
+                  "background:" + job.kind,
+                  status,
+                  if status == "completed" { None } else { Some("background job failed") },
+                )
                 self.emit_event(
                   job.session_id,
                   job.generation,
                   "background/updated",
                   @subagent.background_event_data(job, status),
+                )
+                let _ = self.run_lifecycle_hook(
+                  job.session_id,
+                  job.generation,
+                  "BackgroundEnd",
+                  Some(job.parent_turn_id),
+                  if status == "completed" { None } else { Some("background job failed") },
+                  None,
+                  fn() { false },
                 )
               }
             None => ()
@@ -136,6 +161,13 @@ async fn Server::cancel_background_job_with_notify(
           @subagent.background_event_data(job, "cancelled"),
         )
       }
+      self.remember_job_terminal(
+        job.id,
+        job.session_id,
+        "background:" + job.kind,
+        "cancelled",
+        Some(reason),
+      )
       true
     }
     None => false
@@ -344,11 +376,27 @@ pub async fn Server::finish_derived_turn_background(
     Some(job) =>
       if job.kind == "subagent" && job.actor_session_id == session_id {
         let _ = self.background_jobs.remove(session_id)
+        self.remember_job_terminal(
+          job.id,
+          job.session_id,
+          "background:subagent",
+          if status == "completed" { "completed" } else if status == "cancelled" { "cancelled" } else { "failed" },
+          None,
+        )
         self.emit_event(
           job.session_id,
           job.generation,
           "background/updated",
           @subagent.background_event_data(job, status),
+        )
+        let _ = self.run_lifecycle_hook(
+          job.session_id,
+          job.generation,
+          "SubagentEnd",
+          Some(job.parent_turn_id),
+          if status == "completed" { None } else { Some("subagent finished with " + status) },
+          None,
+          fn() { false },
         )
       }
     None => ()
@@ -406,6 +454,7 @@ pub async fn Server::create_subagent_turn(
     updated_at: now,
     last_seq: 0,
     last_durable_seq: Some(0),
+    max_steps: 64,
     goal: None,
     tool_allowlist: tool_allowlist.copy(),
     tool_denylist: tool_denylist.copy(),
@@ -425,6 +474,15 @@ pub async fn Server::create_subagent_turn(
     cancelled: false,
     goal_continuation: false,
   })
+  let _ = self.run_lifecycle_hook(
+    child_session_id,
+    child_generation,
+    "SubagentStart",
+    Some(turn_id),
+    None,
+    None,
+    fn() { false },
+  )
   (
     Some({
       session_id: child_session_id,
@@ -437,6 +495,7 @@ pub async fn Server::create_subagent_turn(
       system_text: "",
       system_prompt: "",
       provider: provider,
+      request_options: None,
       tool_allowlist: tool_allowlist.copy(),
       tool_denylist: tool_denylist.copy(),
       tool_sources: copy_tool_sources(tool_sources),

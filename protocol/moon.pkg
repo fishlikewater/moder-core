@@ -7,6 +7,7 @@ import {
   "moder/core/mcp",
   "moder/core/hooks",
   "moder/core/platform",
+  "moder/core/permissions",
   "moder/core/workspace",
   "moder/core/subagent",
   "moonbitlang/core/json",

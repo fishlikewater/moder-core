@@ -22,6 +22,7 @@ pub(all) struct McpServerStatus {
   tool_count : Int
   error_message : String?
   failure_kind : String?
+  capabilities : Array[String]
 }
 
 pub(all) struct McpTool {
@@ -226,6 +227,26 @@ pub fn parse_mcp_tools(result : Json, server_name : String) -> Array[McpTool] {
     _ => ()
   }
   tools
+}
+
+pub fn parse_mcp_capabilities(result : Json) -> Array[String] {
+  let capabilities : Array[String] = []
+  match result {
+    Object(map) =>
+      match map.get("capabilities") {
+        Some(Object(values)) => {
+          for key, _ in values {
+            if key == "tools" || key == "resources" || key == "prompts" ||
+              key == "logging" || key == "completions" || key == "sampling" {
+              capabilities.push(key)
+            }
+          }
+        }
+        _ => ()
+      }
+    _ => ()
+  }
+  capabilities
 }
 
 fn join_text_parts(parts : Array[String], separator : String) -> String {

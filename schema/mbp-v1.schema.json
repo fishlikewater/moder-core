@@ -57,7 +57,9 @@
             "streaming": { "type": "boolean" }, "cancellation": { "type": "boolean" }, "tools": { "type": "boolean" },
             "mcp": { "type": "boolean" }, "skills": { "type": "boolean" }, "hooks": { "type": "boolean" },
             "subagents": { "type": "boolean" }, "attachments": { "type": "boolean" }, "media": { "type": "boolean" },
-            "agentProfile": { "type": "boolean" }, "sessionToolPolicy": { "type": "boolean" }
+            "agentProfile": { "type": "boolean" }, "sessionToolPolicy": { "type": "boolean" },
+            "jobs": { "type": "boolean" }, "executionPolicy": { "type": "boolean" }, "contextControl": { "type": "boolean" },
+            "parallelReadOnlyTools": { "type": "boolean" }, "sandbox": { "type": "boolean" }
           }
         }
       }
@@ -78,7 +80,8 @@
         "baseUrl": { "$ref": "#/$defs/text" }, "apiKey": { "type": "string" }, "headers": { "$ref": "#/$defs/stringMap" },
         "imageModels": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/mediaModel" }, "uniqueItems": true, "description": "同一 Provider 内的 id 去除首尾空白后须唯一；顺序决定默认图片模型。" },
         "models": { "type": "array", "items": { "type": "object", "required": ["id"], "properties": {
-          "id": { "$ref": "#/$defs/text" }, "contextWindow": { "type": "integer" }, "maxOutput": { "type": "integer" }
+          "id": { "$ref": "#/$defs/text" }, "contextWindow": { "type": "integer" }, "maxOutput": { "type": "integer" },
+          "capabilities": { "type": "array", "uniqueItems": true, "items": { "enum": ["text", "vision", "tools", "reasoning", "structuredOutput", "promptCache", "parallelToolCalls"] } }
         } } }
       }
     },
@@ -167,7 +170,8 @@
       "type": "object", "required": ["name", "status", "transport", "toolCount"],
       "properties": {
         "name": { "$ref": "#/$defs/text" }, "status": { "type": "string" }, "transport": { "$ref": "#/$defs/transport" },
-        "toolCount": { "$ref": "#/$defs/count" }, "error": { "type": "string" }, "failureKind": { "type": "string" }
+        "toolCount": { "$ref": "#/$defs/count" }, "error": { "type": "string" }, "failureKind": { "type": "string" },
+        "capabilities": { "$ref": "#/$defs/strings" }
       }
     },
     "workspace": {
@@ -175,7 +179,21 @@
         "workspaceId": { "$ref": "#/$defs/nonBlank" }, "root": { "$ref": "#/$defs/nonBlank" },
         "additionalDirs": { "$ref": "#/$defs/strings" }, "instructionsFiles": { "$ref": "#/$defs/strings" },
         "skillsDirs": { "$ref": "#/$defs/strings" }, "hooksFile": { "type": "string" }, "hooksTrusted": { "type": "boolean" },
-        "permissionMode": { "$ref": "#/$defs/mode" }, "shell": { "type": "object", "properties": { "program": { "type": "string" } } }
+        "permissionMode": { "$ref": "#/$defs/mode" }, "shell": { "type": "object", "properties": { "program": { "type": "string" } } },
+        "executionPolicy": { "$ref": "#/$defs/executionPolicy" }
+      }
+    },
+    "executionPolicy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "filesystem": { "enum": ["workspace", "additional-dirs", "unrestricted"] },
+        "network": { "enum": ["deny", "approval", "allowlist", "unrestricted"] },
+        "process": { "enum": ["deny", "restricted", "unrestricted"] },
+        "environment": { "enum": ["inherited", "allowlist", "stripped"] },
+        "sandbox": { "enum": ["none", "platform"] },
+        "maxOutputBytes": { "type": "integer", "minimum": 1 },
+        "maxDurationMs": { "type": "integer", "minimum": 1 },
+        "maxProcesses": { "type": "integer", "minimum": 1 }
       }
     },
     "model": {
@@ -189,6 +207,10 @@
         "cacheReadTokens": { "$ref": "#/$defs/count" }, "cacheWriteTokens": { "$ref": "#/$defs/count" }, "totalTokens": { "$ref": "#/$defs/count" }
       }
     },
+    "providerTelemetry": { "type": "array", "items": { "type": "object", "properties": {
+      "requestId": { "type": "string" }, "durationMs": { "$ref": "#/$defs/count" },
+      "firstTokenMs": { "$ref": "#/$defs/count" }, "retries": { "$ref": "#/$defs/count" }
+    } } },
     "goal": {
       "type": "object", "required": ["status", "objective", "createdAt", "updatedAt"],
       "properties": {
@@ -203,7 +225,8 @@
       "properties": {
         "workspaceId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" }, "title": { "type": "string" },
         "titleGenerationEnabled": { "type": "boolean" }, "model": { "$ref": "#/$defs/model" }, "mode": { "$ref": "#/$defs/mode" },
-        "kind": { "$ref": "#/$defs/kind" }, "parentSessionId": { "type": ["string", "null"] }, "toolPolicy": { "$ref": "#/$defs/toolPolicy" }
+        "kind": { "$ref": "#/$defs/kind" }, "parentSessionId": { "type": ["string", "null"] }, "toolPolicy": { "$ref": "#/$defs/toolPolicy" },
+        "limits": { "type": "object", "properties": { "maxSteps": { "type": "integer", "minimum": 1, "maximum": 256 } } }
       }
     },
     "session": {
@@ -251,7 +274,18 @@
     "turnId": { "type": "object", "required": ["turnId"], "properties": { "turnId": { "$ref": "#/$defs/text" } } },
     "turn": { "allOf": [{ "$ref": "#/$defs/sessionId" }, { "$ref": "#/$defs/turnId" }] },
     "turnOptions": { "$ref": "#/$defs/sessionId", "type": "object", "properties": {
-      "model": { "$ref": "#/$defs/model" }, "mode": { "$ref": "#/$defs/mode" }
+      "model": { "$ref": "#/$defs/model" }, "mode": { "$ref": "#/$defs/mode" },
+      "requestOptions": { "$ref": "#/$defs/providerRequestOptions" }
+    } },
+    "providerRequestOptions": { "type": "object", "additionalProperties": false, "properties": {
+      "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+      "topP": { "type": "number", "minimum": 0, "maximum": 1 },
+      "maxOutputTokens": { "type": "integer", "minimum": 1 },
+      "reasoningEffort": { "enum": ["low", "medium", "high"] },
+      "toolChoice": { "oneOf": [{ "enum": ["auto", "none", "required"] }, { "type": "object" }] },
+      "responseFormat": { "type": "object" },
+      "promptCache": { "enum": ["auto", "disabled"] },
+      "parallelToolCalls": { "type": "boolean" }
     } },
     "start": {
       "$ref": "#/$defs/turnOptions", "type": "object", "required": ["input"],
@@ -375,7 +409,7 @@
           "params": { "$ref": "#/$defs/sessionId", "type": "object", "required": ["title"], "properties": { "title": { "$ref": "#/$defs/nonBlank" } } },
           "result": { "type": "object", "required": ["title", "titleSource"], "properties": { "title": { "$ref": "#/$defs/nonBlank" }, "titleSource": { "const": "custom" } } } } },
         { "properties": { "method": { "const": "session/rewindFiles" }, "params": { "$ref": "#/$defs/turn" },
-          "result": { "type": "object", "required": ["restored", "failed"], "properties": { "restored": { "$ref": "#/$defs/strings" }, "failed": { "$ref": "#/$defs/strings" } } } } },
+          "result": { "type": "object", "required": ["restored", "failed"], "properties": { "restored": { "$ref": "#/$defs/strings" }, "failed": { "$ref": "#/$defs/strings" }, "notRestored": { "$ref": "#/$defs/strings" } } } } },
         { "properties": { "method": { "const": "turn/start" }, "params": { "$ref": "#/$defs/start" }, "result": { "$ref": "#/$defs/accepted", "type": "object", "required": ["sessionId"] } } },
         { "properties": { "method": { "const": "turn/interrupt" },
           "params": { "$ref": "#/$defs/sessionId", "type": "object", "properties": { "turnId": { "$ref": "#/$defs/text" } } },
@@ -392,6 +426,11 @@
         { "properties": { "method": { "const": "media/status" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" } } }, "result": { "$ref": "#/$defs/mediaJob" } } },
         { "properties": { "method": { "const": "media/cancel" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" }, "reason": { "$ref": "#/$defs/nonBlank" } } },
           "result": { "type": "object", "required": ["jobId", "cancelled", "status"], "properties": { "jobId": { "$ref": "#/$defs/text" }, "cancelled": { "type": "boolean" }, "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] } } } } },
+        { "properties": { "method": { "const": "job/list" }, "params": { "type": "object", "properties": { "sessionId": { "$ref": "#/$defs/text" } } },
+          "result": { "type": "object", "required": ["jobs"], "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } } } } } },
+        { "properties": { "method": { "const": "job/status" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" } } }, "result": { "$ref": "#/$defs/job" } } },
+        { "properties": { "method": { "const": "job/cancel" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" }, "reason": { "$ref": "#/$defs/nonBlank" } } },
+          "result": { "type": "object", "required": ["jobId", "cancelled"], "properties": { "jobId": { "$ref": "#/$defs/text" }, "cancelled": { "type": "boolean" } } } } },
         { "properties": { "method": { "const": "host/tool/list" }, "params": { "type": "object", "properties": { "sessionId": { "$ref": "#/$defs/text" } } },
           "result": { "type": "object", "required": ["tools"], "properties": { "tools": { "type": "array", "items": { "$ref": "#/$defs/tool" } } } } } },
         { "properties": { "method": { "const": "host/tool/invoke" }, "params": { "allOf": [{ "$ref": "#/$defs/turn" }, { "$ref": "#/$defs/invoke" }] }, "result": { "$ref": "#/$defs/toolResult" } } },
@@ -401,7 +440,7 @@
     "error": {
       "type": "object", "required": ["code", "message", "data"],
       "properties": {
-        "code": { "type": "integer", "enum": [-32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008, -32009, -32010, -32011, -32012, -32013] },
+        "code": { "type": "integer", "enum": [-32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32008, -32009, -32010, -32011, -32012, -32013, -32014] },
         "message": { "$ref": "#/$defs/text" }, "data": { "type": "object" }
       },
       "if": { "properties": { "code": { "const": -32005 } } },
@@ -446,7 +485,12 @@
     "toolStarted": { "allOf": [{ "$ref": "#/$defs/turnId" }, { "$ref": "#/$defs/invoke" }], "type": "object", "required": ["source"],
       "properties": { "source": { "enum": ["builtin", "mcp", "plugin", "bridge", "subagent"] } } },
     "toolEvent": { "$ref": "#/$defs/turnId", "type": "object", "required": ["callId"], "properties": { "callId": { "$ref": "#/$defs/text" } } },
-    "progress": { "$ref": "#/$defs/toolEvent", "type": "object", "properties": { "outputDelta": { "type": "string" } } },
+    "progress": { "$ref": "#/$defs/toolEvent", "type": "object", "properties": {
+      "progress": { "type": "integer", "minimum": 0, "maximum": 100 }, "message": { "type": "string" }, "outputDelta": { "type": "string" }
+    } },
+    "todoUpdated": { "$ref": "#/$defs/turnId", "type": "object", "required": ["todos"], "properties": {
+      "callId": { "$ref": "#/$defs/text" }, "todos": { "type": "array", "items": { "type": "object" } }
+    } },
     "toolCompleted": { "$ref": "#/$defs/toolEvent", "type": "object", "required": ["ok", "output", "durationMs"], "properties": {
       "ok": { "type": "boolean" }, "output": { "type": "string" }, "durationMs": { "$ref": "#/$defs/count" },
       "artifactPath": { "type": "string" }, "error": { "$ref": "#/$defs/failure", "type": "object", "required": ["code"] }
@@ -459,11 +503,15 @@
       "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] }
     } },
     "usageUpdated": { "type": "object", "required": ["usage"], "dependentRequired": { "turnId": ["turnUsage"] }, "properties": {
-      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "context": { "$ref": "#/$defs/contextBudget" }
+      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "context": { "$ref": "#/$defs/contextBudget" }, "providerTelemetry": { "$ref": "#/$defs/providerTelemetry" }
     } },
     "background": { "type": "object", "required": ["kind", "id", "status"], "properties": {
       "kind": { "enum": ["bash", "subagent"] }, "id": { "$ref": "#/$defs/text" }, "status": { "enum": ["running", "completed", "failed", "cancelled"] },
       "parentTurnId": { "type": "string" }, "summary": { "type": "string" }
+    } },
+    "job": { "type": "object", "required": ["jobId", "sessionId", "kind", "status"], "properties": {
+      "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" },
+      "kind": { "$ref": "#/$defs/text" }, "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] }
     } },
     "requested": { "allOf": [{ "$ref": "#/$defs/turnId" }, { "$ref": "#/$defs/permission" }] },
     "resolved": { "allOf": [{ "$ref": "#/$defs/turnId" }, { "$ref": "#/$defs/call" }], "type": "object", "required": ["decision"],
@@ -494,6 +542,7 @@
         { "properties": { "method": { "const": "message/completed" }, "params": { "$ref": "#/$defs/messageCompleted" }, "data": { "$ref": "#/$defs/messageCompleted" } } },
         { "properties": { "method": { "const": "tool/started" }, "params": { "$ref": "#/$defs/toolStarted" }, "data": { "$ref": "#/$defs/toolStarted" } } },
         { "properties": { "method": { "const": "tool/progress" }, "params": { "$ref": "#/$defs/progress" }, "data": { "$ref": "#/$defs/progress" } } },
+        { "properties": { "method": { "const": "todo/updated" }, "params": { "$ref": "#/$defs/todoUpdated" }, "data": { "$ref": "#/$defs/todoUpdated" } } },
         { "properties": { "method": { "const": "tool/completed" }, "params": { "$ref": "#/$defs/toolCompleted" }, "data": { "$ref": "#/$defs/toolCompleted" } } },
         { "properties": { "method": { "const": "usage/updated" }, "params": { "$ref": "#/$defs/usageUpdated" }, "data": { "$ref": "#/$defs/usageUpdated" } } },
         { "properties": { "method": { "const": "goal/updated" }, "params": { "$ref": "#/$defs/goalResult" }, "data": { "$ref": "#/$defs/goalResult" } } },
@@ -516,6 +565,7 @@
         { "if": { "required": ["method"], "properties": { "method": { "const": "message/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/messageCompleted" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/started" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/toolStarted" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/progress" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/progress" } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "todo/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/todoUpdated" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/completed" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/toolCompleted" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "usage/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/usageUpdated" } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "goal/updated" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/goalResult" } } } },
@@ -543,6 +593,7 @@
         { "if": { "required": ["method"], "properties": { "method": { "const": "message/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/messageCompleted" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/started" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/toolStarted" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/progress" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/progress" }] } } } },
+        { "if": { "required": ["method"], "properties": { "method": { "const": "todo/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/todoUpdated" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "tool/completed" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/toolCompleted" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "usage/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/usageUpdated" }] } } } },
         { "if": { "required": ["method"], "properties": { "method": { "const": "goal/updated" } } }, "then": { "properties": { "params": { "allOf": [{ "$ref": "#/$defs/eventHeader" }, { "$ref": "#/$defs/goalResult" }] } } } },

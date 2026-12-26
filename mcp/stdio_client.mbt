@@ -258,7 +258,7 @@ async fn stdio_connect(
   config : McpServerConfig,
   cwd : String,
   timeout_ms : Int,
-) -> (StdioConnection?, Array[McpTool], String) {
+) -> (StdioConnection?, Array[McpTool], Array[String], String) {
   let working_dir = if cwd.is_empty() { "." } else { cwd }
   let (launch_command, launch_args, launch_env) = resolve_windows_mcp_launch(
     config.command,
@@ -299,7 +299,7 @@ async fn stdio_connect(
   }
   let process = match spawned {
     Some(value) => value
-    None => return (None, [], "failed to start MCP server")
+    None => return (None, [], [], "failed to start MCP server")
   }
   let conn : StdioConnection = {
     process: process,
@@ -320,23 +320,23 @@ async fn stdio_connect(
     ),
   ])
   let never_cancelled = fn() { false }
-  match stdio_rpc(conn, "initialize", init_params, timeout_ms, never_cancelled) {
-    RpcResult(_) => ()
+  let capabilities = match stdio_rpc(conn, "initialize", init_params, timeout_ms, never_cancelled) {
+    RpcResult(result) => parse_mcp_capabilities(result)
     RpcError(message) => {
       close_stdio(conn)
-      return (None, [], message)
+      return (None, [], [], message)
     }
     RpcTimeout => {
       close_stdio(conn)
-      return (None, [], "MCP initialize timed out")
+      return (None, [], [], "MCP initialize timed out")
     }
     RpcCancelled => {
       close_stdio(conn)
-      return (None, [], "MCP initialize cancelled")
+      return (None, [], [], "MCP initialize cancelled")
     }
     RpcBroken(message) => {
       close_stdio(conn)
-      return (None, [], message)
+      return (None, [], [], message)
     }
   }
   if !stdio_notify(
@@ -345,28 +345,28 @@ async fn stdio_connect(
     mcp_make_object([]),
   ) {
     close_stdio(conn)
-    return (None, [], "MCP initialized notification failed")
+    return (None, [], [], "MCP initialized notification failed")
   }
   match stdio_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
     RpcResult(result) => {
       let tools = parse_mcp_tools(result, config.name)
-      (Some(conn), tools, "")
+      (Some(conn), tools, capabilities, "")
     }
     RpcError(message) => {
       close_stdio(conn)
-      (None, [], message)
+      (None, [], [], message)
     }
     RpcTimeout => {
       close_stdio(conn)
-      (None, [], "MCP tools/list timed out")
+      (None, [], [], "MCP tools/list timed out")
     }
     RpcCancelled => {
       close_stdio(conn)
-      (None, [], "MCP tools/list cancelled")
+      (None, [], [], "MCP tools/list cancelled")
     }
     RpcBroken(message) => {
       close_stdio(conn)
-      (None, [], message)
+      (None, [], [], message)
     }
   }
 }

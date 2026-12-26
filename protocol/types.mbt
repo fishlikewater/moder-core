@@ -40,6 +40,8 @@ pub let err_unsupported_protocol_version : Int32 = -32012
 
 pub let err_media_job_not_found : Int32 = -32013
 
+pub let err_job_not_found : Int32 = -32014
+
 pub type FrameSink = async (String) -> Unit
 
 fn make_object(entries : Array[(String, Json)]) -> Json {

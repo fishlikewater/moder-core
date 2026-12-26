@@ -350,6 +350,7 @@ pub fn Server::handle_mcp_status(
       ("status", Json::string(status.status)),
       ("transport", Json::string(status.transport)),
       ("toolCount", Json::number(status.tool_count.to_double())),
+      ("capabilities", Json::array(status.capabilities.map(fn(value) { Json::string(value) }))),
     ]
     match status.error_message {
       Some(message) => entries.push(("error", Json::string(message)))
