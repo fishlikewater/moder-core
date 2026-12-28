@@ -52,7 +52,8 @@ jobs:
         run: moon check --target native --deny-warn
 
       - name: Prepare clean dist
-        run: node -e "require('node:fs').rmSync('dist', { recursive: true, force: true })"
+        run: |
+          node -e "require('node:fs').rmSync('dist', { recursive: true, force: true })"
 
       - name: Build package
         run: node scripts/build.mjs --json
