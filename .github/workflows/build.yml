@@ -51,17 +51,25 @@ jobs:
       - name: Check
         run: moon check --target native --deny-warn
 
+      - name: Prepare clean dist
+        run: node -e "require('node:fs').rmSync('dist', { recursive: true, force: true })"
+
       - name: Build package
         run: node scripts/build.mjs --json
 
       - name: Test build scripts
-        run: node --test scripts/test/build.test.mjs
+        run: node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs
+
+      - name: Verify platform smoke test and package contract
+        run: node scripts/verify-release.mjs --dir dist --current
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           name: moder-core-${{ matrix.os }}
-          path: dist/
+          path: |
+            dist/**
+            !dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
 
@@ -77,6 +85,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -84,10 +97,8 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Publish release
+      - name: Generate release checksums
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mapfile -t archives < <(find release-assets -maxdepth 1 -type f -name 'moder-core-*.tar.gz' | sort)
@@ -97,6 +108,17 @@ jobs:
             exit 1
           fi
           (cd release-assets && sha256sum moder-core-*.tar.gz > SHA256SUMS)
+
+      - name: Verify release assets before publishing
+        run: node scripts/verify-release.mjs --dir release-assets --release "${{ github.ref_name }}"
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t archives < <(find release-assets -maxdepth 1 -type f -name 'moder-core-*.tar.gz' | sort)
           notes=".github/release-notes/${GITHUB_REF_NAME}.md"
           notes_args=(--generate-notes)
           if [ -f "$notes" ]; then
@@ -108,3 +130,28 @@ jobs:
             --title "moder-core ${GITHUB_REF_NAME}" \
             "${notes_args[@]}" \
             --verify-tag
+
+  verify-release:
+    name: Verify published GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Download published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ github.ref_name }}" --dir release-assets --clobber
+
+      - name: Verify published assets
+        run: node scripts/verify-release.mjs --dir release-assets --release "${{ github.ref_name }}"

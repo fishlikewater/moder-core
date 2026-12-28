@@ -8,6 +8,7 @@ fn test_json_object(entries : Array[(String, Json)]) -> Json {
 
 fn fake_stdio_mcp_script() -> String {
   let lines : Array[String] = [
+    "const fs = require('node:fs');",
     "const readline = require('node:readline');",
     "const rl = readline.createInterface({ input: process.stdin });",
     "let initialized = false;",
@@ -18,9 +19,10 @@ fn fake_stdio_mcp_script() -> String {
     "  if (!line.trim()) return;",
     "  let msg;",
     "  try { msg = JSON.parse(line); } catch (e) { return; }",
+    "  if (process.env.MCP_RECEIPT_PATH) fs.appendFileSync(process.env.MCP_RECEIPT_PATH, line.trim() + '\\n', 'utf8');",
     "  const id = msg.id;",
     "  if (msg.method === 'initialize') {",
-    "    send({ jsonrpc: '2.0', id: id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1.0' } } });",
+    "    send({ jsonrpc: '2.0', id: id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: 'fake', version: '1.0' } } });",
     "  } else if (msg.method === 'notifications/initialized') {",
     "    initialized = true;",
     "  } else if (msg.method === 'tools/list') {",
@@ -33,6 +35,14 @@ fn fake_stdio_mcp_script() -> String {
     "      { name: 'pid', description: 'Process id', inputSchema: { type: 'object' } },",
     "      { name: 'mode', description: 'Env mode', inputSchema: { type: 'object' } }",
     "    ] } });",
+    "  } else if (msg.method === 'resources/list') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { resources: [ { uri: 'file:///fake-resource.txt', name: 'fake', description: 'Fake resource', mimeType: 'text/plain' } ] } });",
+    "  } else if (msg.method === 'resources/read') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { contents: [ { uri: msg.params.uri, mimeType: 'text/plain', text: 'resource:' + msg.params.uri } ] } });",
+    "  } else if (msg.method === 'prompts/list') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { prompts: [ { name: 'fake-prompt', description: 'Fake prompt', arguments: [ { name: 'who', required: false } ] } ] } });",
+    "  } else if (msg.method === 'prompts/get') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { description: 'Fake prompt', messages: [ { role: 'user', content: { type: 'text', text: 'prompt:' + ((msg.params.arguments && msg.params.arguments.who) || '') } } ] } });",
     "  } else if (msg.method === 'tools/call') {",
     "    const name = msg.params.name;",
     "    const args = msg.params.arguments || {};",
@@ -226,6 +236,24 @@ test "mcp helpers parse tools call results and sse messages" {
   }
   let error_doc = @json.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"nope\"}}")
   @test.assert_eq(@mcp.jsonrpc_error_message(error_doc), Some("nope"))
+  let missing_message = @json.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"data\":{\"secret\":\"peer-secret-marker\"}}}")
+  @test.assert_eq(@mcp.jsonrpc_error_message(missing_message), Some("MCP JSON-RPC error"))
+  let long_doc = StringBuilder()
+  long_doc.write_string("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"")
+  let mut long_index = 0
+  while long_index < 600 {
+    long_doc.write_char('x')
+    long_index = long_index + 1
+  }
+  long_doc.write_string("\\nsecond line\"}}")
+  let long_message = @json.parse(long_doc.to_string())
+  match @mcp.jsonrpc_error_message(long_message) {
+    Some(message) => {
+      @test.assert_eq(message.char_length() <= 512, true)
+      @test.assert_eq(message.contains("\n"), false)
+    }
+    None => @test.fail("error object should produce a bounded message")
+  }
 }
 
 fn stdio_mode_config(
@@ -480,6 +508,84 @@ async test "stdio manager applies diff isolates failures and calls tools" {
   @test.assert_eq(echo_again.output, "echo:again")
   manager.close_all()
   @test.assert_eq(test_pid_alive(pid3), false)
+}
+
+async test "cancelled stdio request waiting for connection lock is not sent" {
+  let root = @fs.tmpdir(prefix="moder-mcp-lock-cancel-")
+  let root_norm = @platform.normalize_path(root)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+    })
+  }
+  let script = @platform.path_join(root_norm, "fake_mcp.cjs")
+  let receipt_path = @platform.path_join(root_norm, "received_frames.jsonl")
+  @fs.write_text(script, fake_stdio_mcp_script())
+  let manager = @mcp.McpManager::new()
+  defer {
+    @async.protect_from_cancel(async fn() {
+      manager.close_all()
+    })
+  }
+  let env : Map[String, String] = Map([])
+  env.set("MCP_MODE", "one")
+  env.set("MCP_RECEIPT_PATH", receipt_path)
+  let config : @mcp.McpServerConfig = {
+    name: "fs",
+    transport: "stdio",
+    command: "node",
+    args: [script],
+    env,
+    cwd: "",
+    timeout_ms: 30000,
+    url: "",
+    headers: Map([]),
+    enabled: true,
+  }
+  let applied = manager.apply(
+    [config],
+    root_norm,
+  )
+  @test.assert_eq(applied.connected, ["fs"])
+  let mut slow_ok = false
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, async fn() {
+      let slow = manager.call_tool(
+        "mcp__fs__slow",
+        @json.parse("{}"),
+        2000,
+        fn() { false },
+      )
+      slow_ok = slow.ok
+    })
+    @async.sleep(80)
+    let started = @env.now()
+    let waiting = manager.read_resource(
+      "file:///fake-resource.txt",
+      3000,
+      fn() { @env.now() - started >= 140UL },
+    )
+    match waiting {
+      @mcp.McpCancelled => ()
+      _ => @test.fail("waiting resources/read must return cancelled")
+    }
+  })
+  @test.assert_eq(slow_ok, true)
+  let after = manager.call_tool(
+    "mcp__fs__echo",
+    @json.parse("{\"text\":\"after-cancel\"}"),
+    2000,
+    fn() { false },
+  )
+  @test.assert_eq(after.ok, true)
+  @test.assert_eq(after.output, "echo:after-cancel")
+  let received = @fs.read_text(receipt_path)
+  @test.assert_eq(received.contains("\"method\":\"resources/list\""), true)
+  @test.assert_eq(received.contains("\"method\":\"prompts/list\""), true)
+  @test.assert_eq(received.contains("slow"), true)
+  @test.assert_eq(received.contains("after-cancel"), true)
+  @test.assert_eq(received.contains("\"method\":\"resources/read\""), false)
+  manager.close_all()
 }
 
 #cfg(platform="windows")
@@ -741,7 +847,10 @@ async test "http manager applies session headers parses sse and maps errors" {
                   "result",
                   test_json_object([
                     ("protocolVersion", Json::string("2024-11-05")),
-                    ("capabilities", test_json_object([])),
+                    (
+                      "capabilities",
+                      test_json_object([("tools", test_json_object([]))]),
+                    ),
                     (
                       "serverInfo",
                       test_json_object([
@@ -966,4 +1075,661 @@ async test "http manager applies session headers parses sse and maps errors" {
     @test.assert_eq(manager.has_tool("mcp__httpfs__echo"), false)
     manager.close_all()
   })
+}
+
+fn capability_limited_mcp_script(capabilities_js : String) -> String {
+  let lines : Array[String] = [
+    "const readline = require('node:readline');",
+    "const rl = readline.createInterface({ input: process.stdin });",
+    "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+    "process.stdout.on('error', () => process.exit(0));",
+    "rl.on('line', (line) => {",
+    "  if (!line.trim()) return;",
+    "  const msg = JSON.parse(line);",
+    "  if (msg.method === 'initialize') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: " + capabilities_js + ", serverInfo: { name: 'limited', version: '1.0' } } });",
+    "  } else if (msg.method === 'tools/list') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'echo', description: 'Echo', inputSchema: { type: 'object' } }] } });",
+    "  } else if (msg.method === 'resources/list') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { resources: [{ uri: 'file:///only-resource.txt', name: 'only', description: 'Only resource', mimeType: 'text/plain' }] } });",
+    "  } else if (msg.method === 'resources/read') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { contents: [{ uri: msg.params.uri, mimeType: 'text/plain', text: 'resource payload' }] } });",
+    "  } else if (msg.method === 'prompts/list') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { prompts: [{ name: 'only-prompt', description: 'Only prompt', arguments: [{ name: 'who', required: true }] }] } });",
+    "  } else if (msg.method === 'prompts/get') {",
+    "    send({ jsonrpc: '2.0', id: msg.id, result: { description: 'Only prompt', messages: [{ role: 'user', content: { type: 'text', text: 'prompt ' + (msg.params.arguments && msg.params.arguments.who || '') } }] } });",
+    "  }",
+    "});",
+  ]
+  let builder = StringBuilder()
+  for line in lines {
+    builder.write_string(line)
+    builder.write_string("\n")
+  }
+  builder.to_string()
+}
+
+async test "stdio mcp connects to resources-only and prompts-only servers" {
+  let root = @fs.tmpdir(prefix="moder-mcp-capability-")
+  let root_norm = @platform.normalize_path(root)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+    })
+  }
+  let resources_script = @platform.path_join(root_norm, "resources_only.cjs")
+  let prompts_script = @platform.path_join(root_norm, "prompts_only.cjs")
+  @fs.write_text(resources_script, capability_limited_mcp_script("{ resources: {} }"))
+  @fs.write_text(prompts_script, capability_limited_mcp_script("{ prompts: {} }"))
+  let manager = @mcp.McpManager::new()
+  defer {
+    @async.protect_from_cancel(async fn() {
+      manager.close_all()
+    })
+  }
+  let resources_config : @mcp.McpServerConfig = {
+    name: "resources_only",
+    transport: "stdio",
+    command: "node",
+    args: [resources_script],
+    env: Map([]),
+    cwd: "",
+    timeout_ms: 30000,
+    url: "",
+    headers: Map([]),
+    enabled: true,
+  }
+  let prompts_config : @mcp.McpServerConfig = {
+    name: "prompts_only",
+    transport: "stdio",
+    command: "node",
+    args: [prompts_script],
+    env: Map([]),
+    cwd: "",
+    timeout_ms: 30000,
+    url: "",
+    headers: Map([]),
+    enabled: true,
+  }
+  let applied = manager.apply([resources_config, prompts_config], root_norm)
+  @test.assert_eq(applied.errors.length(), 0)
+  @test.assert_eq(applied.connected.length(), 2)
+  @test.assert_eq(manager.has_tool("mcp__resources_only__echo"), false)
+  @test.assert_eq(manager.has_tool("mcp__prompts_only__echo"), false)
+  @test.assert_eq(manager.resource_snapshots().length(), 1)
+  @test.assert_eq(manager.prompt_snapshots().length(), 1)
+  @test.assert_eq(manager.has_capability("tools"), false)
+  let never_cancelled = fn() { false }
+  let resource = manager.read_resource(
+    "file:///only-resource.txt",
+    2000,
+    never_cancelled,
+  )
+  match resource {
+    @mcp.McpResult(value) =>
+      @test.assert_eq(value.stringify().contains("resource payload"), true)
+    _ => @test.fail("resources-only server should serve resources/read")
+  }
+  let prompt = manager.get_prompt(
+    "only-prompt",
+    @json.parse("{\"who\":\"Ada\"}"),
+    2000,
+    never_cancelled,
+  )
+  match prompt {
+    @mcp.McpResult(value) =>
+      @test.assert_eq(value.stringify().contains("prompt Ada"), true)
+    _ => @test.fail("prompts-only server should serve prompts/get")
+  }
+}
+
+async test "http mcp connects to resources-only server" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let mut tools_requested = false
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        let doc = @json.parse(body_text)
+        match doc {
+          Object(map) => {
+            let method_name = match map.get("method") {
+              Some(String(value)) => value
+              _ => ""
+            }
+            let id_value = match map.get("id") {
+              Some(value) => value
+              None => Json::null()
+            }
+            if method_name == "initialize" {
+              let result = test_json_object([
+                ("protocolVersion", Json::string("2024-11-05")),
+                ("capabilities", test_json_object([("resources", test_json_object([]))])),
+                ("serverInfo", test_json_object([("name", Json::string("http-resources")), ("version", Json::string("1.0"))])),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", id_value),
+                ("result", result),
+              ])
+              test_http_respond(conn, 200, "application/json", response.stringify(), "sess-http-2")
+            } else if method_name == "notifications/initialized" {
+              test_http_respond(conn, 202, "application/json", "", "sess-http-2")
+            } else if method_name == "resources/list" {
+              let result = test_json_object([
+                ("resources", Json::array([
+                  test_json_object([
+                    ("uri", Json::string("file:///http-only.txt")),
+                    ("name", Json::string("http-only")),
+                    ("description", Json::string("HTTP only resource")),
+                    ("mimeType", Json::string("text/plain")),
+                  ]),
+                ])),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", id_value),
+                ("result", result),
+              ])
+              test_http_respond(conn, 200, "application/json", response.stringify(), "sess-http-2")
+            } else if method_name == "tools/list" {
+              tools_requested = true
+              test_http_respond(conn, 500, "application/json", "", "sess-http-2")
+            }
+          }
+          _ => ()
+        }
+      })
+    })
+    let manager = @mcp.McpManager::new()
+    let config : @mcp.McpServerConfig = {
+      name: "http_resources",
+      transport: "http",
+      command: "",
+      args: [],
+      env: Map([]),
+      cwd: "",
+      timeout_ms: 30000,
+      url: "http://127.0.0.1:" + port.to_string() + "/mcp",
+      headers: Map([]),
+      enabled: true,
+    }
+    let applied = manager.apply([config], ".")
+    @test.assert_eq(applied.errors.length(), 0)
+    @test.assert_eq(applied.connected, ["http_resources"])
+    @test.assert_eq(tools_requested, false)
+    @test.assert_eq(manager.resource_snapshots().length(), 1)
+    @test.assert_eq(manager.has_capability("resources"), true)
+    manager.close_all()
+  })
+}
+
+async test "http mcp rejects json responses with mismatched ids" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        let doc = @json.parse(body_text)
+        match doc {
+          Object(map) => {
+            let method_name = match map.get("method") {
+              Some(String(value)) => value
+              _ => ""
+            }
+            let id_value = match map.get("id") {
+              Some(value) => value
+              None => Json::null()
+            }
+            if method_name == "initialize" {
+              let result = test_json_object([
+                ("protocolVersion", Json::string("2024-11-05")),
+                (
+                  "capabilities",
+                  test_json_object([
+                    ("resources", test_json_object([])),
+                    ("prompts", test_json_object([])),
+                  ]),
+                ),
+                (
+                  "serverInfo",
+                  test_json_object([
+                    ("name", Json::string("http-mismatch")),
+                    ("version", Json::string("1.0")),
+                  ]),
+                ),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", id_value),
+                ("result", result),
+              ])
+              test_http_respond(
+                conn,
+                200,
+                "application/json",
+                response.stringify(),
+                "sess-http-3",
+              )
+            } else if method_name == "notifications/initialized" {
+              test_http_respond(conn, 202, "application/json", "", "sess-http-3")
+            } else if method_name == "resources/list" {
+              let result = test_json_object([
+                (
+                  "resources",
+                  Json::array([
+                    test_json_object([
+                      ("uri", Json::string("file:///mismatch.txt")),
+                      ("name", Json::string("mismatch")),
+                      ("description", Json::string("Mismatch resource")),
+                      ("mimeType", Json::string("text/plain")),
+                    ]),
+                  ]),
+                ),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", id_value),
+                ("result", result),
+              ])
+              test_http_respond(
+                conn,
+                200,
+                "application/json",
+                response.stringify(),
+                "sess-http-3",
+              )
+            } else if method_name == "prompts/list" {
+              let result = test_json_object([
+                (
+                  "prompts",
+                  Json::array([
+                    test_json_object([
+                      ("name", Json::string("mismatch-prompt")),
+                      ("description", Json::string("Mismatch prompt")),
+                      ("arguments", Json::array([])),
+                    ]),
+                  ]),
+                ),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", id_value),
+                ("result", result),
+              ])
+              test_http_respond(
+                conn,
+                200,
+                "application/json",
+                response.stringify(),
+                "sess-http-3",
+              )
+            } else if method_name == "resources/read" {
+              let result = test_json_object([
+                (
+                  "contents",
+                  Json::array([
+                    test_json_object([
+                      ("uri", Json::string("file:///other.txt")),
+                      ("mimeType", Json::string("text/plain")),
+                      ("text", Json::string("wrong-resource-marker")),
+                    ]),
+                  ]),
+                ),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", Json::number(999.0)),
+                ("result", result),
+              ])
+              test_http_respond(
+                conn,
+                200,
+                "application/json",
+                response.stringify(),
+                "sess-http-3",
+              )
+            } else if method_name == "prompts/get" {
+              let result = test_json_object([
+                ("description", Json::string("wrong prompt")),
+                (
+                  "messages",
+                  Json::array([
+                    test_json_object([
+                      ("role", Json::string("user")),
+                      (
+                        "content",
+                        test_json_object([
+                          ("type", Json::string("text")),
+                          ("text", Json::string("wrong-prompt-marker")),
+                        ]),
+                      ),
+                    ]),
+                  ]),
+                ),
+              ])
+              let response = test_json_object([
+                ("jsonrpc", Json::string("2.0")),
+                ("id", Json::number(999.0)),
+                ("result", result),
+              ])
+              test_http_respond(
+                conn,
+                200,
+                "application/json",
+                response.stringify(),
+                "sess-http-3",
+              )
+            }
+          }
+          _ => ()
+        }
+      })
+    })
+    let manager = @mcp.McpManager::new()
+    let config : @mcp.McpServerConfig = {
+      name: "http_mismatch",
+      transport: "http",
+      command: "",
+      args: [],
+      env: Map([]),
+      cwd: "",
+      timeout_ms: 30000,
+      url: "http://127.0.0.1:" + port.to_string() + "/mcp",
+      headers: Map([]),
+      enabled: true,
+    }
+    let applied = manager.apply([config], ".")
+    @test.assert_eq(applied.errors.length(), 0)
+    @test.assert_eq(applied.connected, ["http_mismatch"])
+    match manager.read_resource(
+      "file:///mismatch.txt",
+      5000,
+      fn() { false },
+    ) {
+      @mcp.McpUpstreamError(message) =>
+        @test.assert_eq(message.contains("mismatched id"), true)
+      _ => @test.fail("resources/read must reject a mismatched response id")
+    }
+    match manager.get_prompt(
+      "mismatch-prompt",
+      @json.parse("{}"),
+      5000,
+      fn() { false },
+    ) {
+      @mcp.McpUpstreamError(message) =>
+        @test.assert_eq(message.contains("mismatched id"), true)
+      _ => @test.fail("prompts/get must reject a mismatched response id")
+    }
+    manager.close_all()
+  })
+}
+
+fn assert_bounded_mcp_error(
+  outcome : @mcp.McpRequestOutcome,
+  needle : String,
+) -> Unit {
+  match outcome {
+    @mcp.McpError(message) =>
+      if !message.contains(needle) {
+        abort("expected MCP error containing " + needle + ", got: " + message)
+      }
+    _ => abort("expected MCP error containing " + needle)
+  }
+}
+
+test "MCP text metadata and errors do not forward signed links or credentials" {
+  for secret in [
+    "download: https://example.test/item?sig=private-marker",
+    "https://example.test/file?X-Amz-Signature=private-marker",
+    "Authorization: Bearer private-marker",
+    "data:image/png;base64,private-marker",
+  ] {
+    let resource = test_json_object([("contents", Json::array([
+      test_json_object([("uri", Json::string("file:///test")), ("text", Json::string(secret))]),
+    ]))])
+    let prompt = test_json_object([("description", Json::string(secret)), ("messages", Json::array([]))])
+    for outcome in [
+      @mcp.bounded_mcp_request_result("resources/read", resource),
+      @mcp.bounded_mcp_request_result("prompts/get", prompt),
+    ] {
+      guard outcome is @mcp.McpError(message) else { @test.fail("unsafe MCP result accepted") }
+      @test.assert_eq(message.contains("private-marker"), false)
+    }
+    @test.assert_eq(@mcp.sanitize_mcp_error_text(secret).contains("private-marker"), false)
+  }
+  let prompt = @json.parse("{\"messages\":[{\"role\":\"system\",\"content\":{\"type\":\"text\",\"text\":\"not a user message\"}}]}")
+  assert_bounded_mcp_error(@mcp.bounded_mcp_request_result("prompts/get", prompt), "invalid_mcp_result")
+}
+
+test "bounded MCP results reject binary oversized sensitive and malformed payloads" {
+  let valid_resource = test_json_object([
+    (
+      "contents",
+      Json::array([
+        test_json_object([
+          ("uri", Json::string("file:///hello.txt")),
+          ("mimeType", Json::string("text/plain")),
+          ("text", Json::string("hello")),
+          ("unexpected", Json::string("drop-me")),
+        ]),
+      ]),
+    ),
+    ("unexpectedTop", Json::string("drop-top")),
+  ])
+  match @mcp.bounded_mcp_request_result("resources/read", valid_resource) {
+    @mcp.McpResult(value) => {
+      let text = value.stringify()
+      @test.assert_eq(text.contains("hello"), true)
+      @test.assert_eq(text.contains("drop-"), false)
+    }
+    _ => @test.fail("valid text resource must remain readable")
+  }
+
+  let blob_resource = test_json_object([
+    (
+      "contents",
+      Json::array([
+        test_json_object([
+          ("uri", Json::string("file:///binary.bin")),
+          ("mimeType", Json::string("application/octet-stream")),
+          ("blob", Json::string("A".repeat(512 * 1024))),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("resources/read", blob_resource),
+    "binary",
+  )
+
+  let huge_resource = test_json_object([
+    (
+      "contents",
+      Json::array([
+        test_json_object([
+          ("uri", Json::string("file:///huge.txt")),
+          ("text", Json::string("x".repeat(70 * 1024))),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("resources/read", huge_resource),
+    "too_large",
+  )
+
+  let total_overflow_items : Array[Json] = []
+  for index in 0..<5 {
+    total_overflow_items.push(
+      test_json_object([
+        ("uri", Json::string("file:///piece" + index.to_string())),
+        ("text", Json::string("x".repeat(60 * 1024))),
+      ]),
+    )
+  }
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result(
+      "resources/read",
+      test_json_object([("contents", Json::array(total_overflow_items))]),
+    ),
+    "too_large",
+  )
+
+  let valid_prompt = test_json_object([
+    ("description", Json::string("Greeting")),
+    (
+      "messages",
+      Json::array([
+        test_json_object([
+          ("role", Json::string("user")),
+          (
+            "content",
+            Json::array([
+              test_json_object([
+                ("type", Json::string("text")),
+                ("text", Json::string("hello")),
+              ]),
+            ]),
+          ),
+        ]),
+      ]),
+    ),
+  ])
+  match @mcp.bounded_mcp_request_result("prompts/get", valid_prompt) {
+    @mcp.McpResult(value) =>
+      @test.assert_eq(value.stringify().contains("hello"), true)
+    _ => @test.fail("valid text prompt must remain readable")
+  }
+
+  let image_prompt = test_json_object([
+    (
+      "messages",
+      Json::array([
+        test_json_object([
+          ("role", Json::string("user")),
+          (
+            "content",
+            test_json_object([
+              ("type", Json::string("image")),
+              ("mimeType", Json::string("image/png")),
+              ("data", Json::string("A".repeat(512 * 1024))),
+            ]),
+          ),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("prompts/get", image_prompt),
+    "image or audio",
+  )
+
+  let audio_prompt = test_json_object([
+    (
+      "messages",
+      Json::array([
+        test_json_object([
+          ("role", Json::string("user")),
+          (
+            "content",
+            test_json_object([
+              ("type", Json::string("audio")),
+              ("mimeType", Json::string("audio/mpeg")),
+              ("data", Json::string("A".repeat(512 * 1024))),
+            ]),
+          ),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("prompts/get", audio_prompt),
+    "image or audio",
+  )
+
+  let embedded_blob_prompt = test_json_object([
+    (
+      "messages",
+      Json::array([
+        test_json_object([
+          ("role", Json::string("user")),
+          (
+            "content",
+            test_json_object([
+              ("type", Json::string("resource")),
+              (
+                "resource",
+                test_json_object([
+                  ("uri", Json::string("file:///binary.bin")),
+                  ("blob", Json::string("A".repeat(1024))),
+                ]),
+              ),
+            ]),
+          ),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("prompts/get", embedded_blob_prompt),
+    "binary",
+  )
+
+  let signed_link_prompt = test_json_object([
+    (
+      "messages",
+      Json::array([
+        test_json_object([
+          ("role", Json::string("user")),
+          (
+            "content",
+            test_json_object([
+              ("type", Json::string("resource_link")),
+              ("uri", Json::string("https://example.test/file?token=secret")),
+              ("name", Json::string("secret file")),
+            ]),
+          ),
+        ]),
+      ]),
+    ),
+  ])
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("prompts/get", signed_link_prompt),
+    "signed URL",
+  )
+
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result("resources/read", Json::string("bad")),
+    "invalid_mcp_result",
+  )
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result(
+      "prompts/get",
+      test_json_object([("description", Json::string("missing messages"))]),
+    ),
+    "missing messages",
+  )
+  assert_bounded_mcp_error(
+    @mcp.bounded_mcp_request_result(
+      "prompts/get",
+      test_json_object([
+        (
+          "messages",
+          Json::array([
+            test_json_object([
+              ("role", Json::string("user")),
+              (
+                "content",
+                test_json_object([("type", Json::string("unknown"))]),
+              ),
+            ]),
+          ]),
+        ),
+      ]),
+    ),
+    "unsupported content",
+  )
 }

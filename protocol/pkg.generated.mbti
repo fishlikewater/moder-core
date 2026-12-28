@@ -92,6 +92,7 @@ pub(all) struct AgentProfile {
 pub(all) struct CompactJob {
   request_id : @json.Json
   request_key : String
+  job_id : String
   session_id : String
   generation : UInt64
   provider : @model.ProviderConfig
@@ -105,6 +106,15 @@ pub(all) enum ImageGenerationTarget {
   Ready(@model.ProviderConfig, @media.ImageGenerationRequest)
   InvalidParams(String, String)
   Unavailable(String, String, String)
+}
+
+pub(all) struct McpRequestJob {
+  id : @json.Json
+  method_name : String
+  target : String
+  server : String?
+  arguments : @json.Json
+  request_key : String
 }
 
 type MediaJob
@@ -150,11 +160,14 @@ pub struct Server {
   pending_compact_jobs : Array[CompactJob]
   active_compacts : Map[String, CompactJob]
   compact_requests : Map[String, CompactJob]
+  mcp_requests : Map[String, Bool]
+  pending_mcp_jobs : Array[McpRequestJob]
   media_jobs : Map[String, MediaState]
   completed_media_ids : Array[String]
   pending_media_jobs : Array[MediaJob]
   mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
+  background_record_ids : Map[String, String]
   mut pending_notifications : Array[@json.Json]
   mut pending_raw_notifications : Array[@json.Json]
   mut workspace_root : String
@@ -173,20 +186,19 @@ pub struct Server {
   mut generation_counter : UInt64
   session_generations : Map[String, UInt64]
   session_max_steps : Map[String, Int32]
-  job_history : Map[String, @json.Json]
 }
 pub fn Server::agent_profile(Self) -> AgentProfile?
 pub async fn Server::append_notified_event(Self, String, String, @json.Json) -> @session.SessionEvent?
 pub async fn Server::apply_generated_title(Self, String, UInt64, String) -> Bool
-pub async fn Server::begin_derived_turn_background(Self, String, String, UInt64) -> Unit
+pub async fn Server::begin_derived_turn_background(Self, String, String, UInt64) -> Bool
 pub async fn Server::call_host_interaction(Self, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json
 pub async fn Server::call_host_tool_invoke(Self, String, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json
 pub async fn Server::call_host_tool_list(Self, String, () -> Bool) -> Array[@json.Json]
 pub async fn Server::call_mcp_tool(Self, String, @json.Json, Int32, () -> Bool) -> @mcp.McpToolCallResult
 pub fn Server::cancel_all_turns(Self) -> Unit
 pub async fn Server::cancel_background_job(Self, String, String) -> Bool
-pub async fn Server::cancel_background_jobs_for_parent_turn(Self, String, String, String) -> Unit
-pub async fn Server::cancel_background_jobs_for_session(Self, String, String) -> Unit
+pub async fn Server::cancel_background_jobs_for_parent_turn(Self, String, String, String) -> Bool
+pub async fn Server::cancel_background_jobs_for_session(Self, String, String) -> Bool
 pub fn Server::cancel_media_job(Self, String, String) -> Bool
 pub fn Server::cancel_reverse_for_turn(Self, String, String, String) -> Unit
 pub fn Server::cancel_reverse_request(Self, String, String) -> Bool
@@ -196,6 +208,7 @@ pub async fn Server::close_mcp(Self) -> Unit
 pub fn Server::close_session_root_lock(Self) -> Unit
 pub async fn Server::compact_for_turn(Self, String, UInt64, @model.ProviderConfig, String) -> Bool
 pub async fn Server::complete_compact_job(Self, CompactJob) -> @json.Json
+pub async fn Server::complete_mcp_job(Self, McpRequestJob) -> @json.Json
 pub async fn Server::complete_media_job(Self, MediaJob) -> Unit
 pub async fn Server::complete_turn(Self, String, String) -> Unit
 pub async fn Server::complete_turn_for(Self, String, String, UInt64) -> Unit
@@ -212,6 +225,10 @@ pub async fn Server::finish_derived_turn_background(Self, String, String) -> Uni
 pub async fn Server::finish_turn(Self, TurnJob, String, error? : @json.Json) -> Unit
 pub async fn Server::handle_frame(Self, @json.Json) -> @json.Json?
 pub async fn Server::handle_line(Self, String) -> String?
+pub fn Server::handle_mcp_prompts_get(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::handle_mcp_prompts_list(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::handle_mcp_resources_list(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::handle_mcp_resources_read(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub async fn Server::handle_mcp_set(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub fn Server::handle_mcp_status(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub async fn Server::handle_request_cancel(Self, Map[String, @json.Json]) -> Unit
@@ -235,7 +252,8 @@ pub fn Server::next_id(Self, String) -> String
 pub async fn Server::poll_background_jobs(Self) -> Unit
 pub async fn Server::process_line(Self, String) -> Unit
 pub fn Server::remember_allow_always(Self, String, String) -> Unit
-pub fn Server::remember_job_terminal(Self, String, String, String, String, String?) -> Unit
+pub async fn Server::remember_job_snapshot(Self, @json.Json) -> Bool
+pub async fn Server::remember_job_terminal(Self, String, String, String, String, String?) -> Bool
 pub async fn Server::reverse_call(Self, String, String, String, @json.Json, Int32, () -> Bool) -> ReverseOutcome
 pub async fn Server::run_lifecycle_hook(Self, String, UInt64, String, String?, String?, String?, () -> Bool) -> @hooks.HookOutcome
 pub async fn Server::run_post_tool_hook(Self, String, UInt64, String, String, String, @json.Json, Bool, String, String, String, () -> Bool) -> @hooks.HookOutcome
@@ -256,6 +274,7 @@ pub fn Server::should_generate_title(Self, String, UInt64) -> Bool
 pub async fn Server::start_background_shell(Self, String, UInt64, String, String) -> (String?, String?)
 pub fn Server::store_hook_contexts(Self, String, Array[String]) -> Unit
 pub fn Server::take_pending_compact(Self) -> CompactJob?
+pub fn Server::take_pending_mcp(Self) -> McpRequestJob?
 pub fn Server::take_pending_media(Self) -> MediaJob?
 pub fn Server::take_pending_notifications(Self) -> Array[@json.Json]
 pub fn Server::take_pending_raw_notifications(Self) -> Array[@json.Json]

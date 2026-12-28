@@ -3,6 +3,9 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
+  mut job_history : Map[String, Json]
+  mut job_aliases : Map[String, String]
+  mut next_job_seq : Int
   reservations : Map[String, Int]
   recoveries : Map[String, Json]
   drafts : Map[String, StreamDraft]
@@ -15,6 +18,9 @@ pub fn SessionStore::new(root : String) -> SessionStore {
     loaded: false,
     sessions: Map([]),
     events_cache: Map([]),
+    job_history: Map([]),
+    job_aliases: Map([]),
+    next_job_seq: 0,
     reservations: Map([]),
     recoveries: Map([]),
     drafts: Map([]),
@@ -43,6 +49,214 @@ fn SessionStore::meta_path(self : SessionStore, session_id : String) -> String {
 
 fn SessionStore::events_path(self : SessionStore, session_id : String) -> String {
   self.session_dir(session_id) + "/events.jsonl"
+}
+
+fn SessionStore::jobs_path(self : SessionStore, session_id : String) -> String {
+  self.session_dir(session_id) + "/jobs.json"
+}
+
+fn job_snapshot_field(snapshot : Json, key : String) -> String? {
+  match snapshot {
+    Object(fields) =>
+      match fields.get(key) {
+        Some(String(value)) if !value.trim().is_empty() => Some(value)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+fn job_snapshot_status(snapshot : Json) -> String? {
+  job_snapshot_field(snapshot, "status")
+}
+
+fn job_snapshot_seq(snapshot : Json) -> Int {
+  match snapshot {
+    Object(fields) =>
+      match fields.get("_seq") {
+        Some(Number(value, ..)) if value >= 0.0 && value <= 9007199254740991.0 =>
+          value.to_int()
+        _ => 0
+      }
+    _ => 0
+  }
+}
+
+fn job_snapshot_with_meta(
+  snapshot : Json,
+  seq : Int,
+  job_alias : String?,
+) -> Json {
+  match snapshot {
+    Object(fields) => {
+      let stored = fields.copy()
+      stored.set("_seq", json_int(seq))
+      match job_alias {
+        Some(value) if !value.trim().is_empty() =>
+          stored.set("_alias", Json::string(value))
+        _ => stored.remove("_alias")
+      }
+      Json::object(stored)
+    }
+    _ => snapshot
+  }
+}
+
+fn job_snapshot_public(snapshot : Json) -> Json {
+  match snapshot {
+    Object(fields) => {
+      let public_fields = fields.copy()
+      public_fields.remove("_seq")
+      public_fields.remove("_alias")
+      Json::object(public_fields)
+    }
+    _ => snapshot
+  }
+}
+
+fn job_snapshot_is_terminal(snapshot : Json) -> Bool {
+  match job_snapshot_status(snapshot) {
+    Some(status) =>
+      status == "completed" || status == "failed" || status == "cancelled"
+    None => false
+  }
+}
+
+fn recovered_job_snapshot(snapshot : Json, previous_status : String) -> Json? {
+  match snapshot {
+    Object(fields) => {
+      let recovered = fields.copy()
+      recovered.set("status", Json::string("failed"))
+      recovered.set("error", Json::string("job_recovery_failed"))
+      recovered.set(
+        "recovery",
+        make_json_object([
+          ("code", Json::string("core_restart")),
+          ("previousStatus", Json::string(previous_status)),
+          ("reason", Json::string("job was active when Core stopped")),
+        ]),
+      )
+      Some(Json::object(recovered))
+    }
+    _ => None
+  }
+}
+
+async fn SessionStore::load_job_history(self : SessionStore, session_id : String) -> Unit {
+  let path = self.jobs_path(session_id)
+  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
+  if !exists {
+    return
+  }
+  let text = try @fs.read_text(@platform.to_os_path(path)) catch { _ => return }
+  let document = try @json.parse(text) catch { _ => return }
+  match document {
+    Object(fields) => match fields.get("jobs") {
+      Some(Array(items)) => {
+        let loaded_ids : Array[String] = []
+        for snapshot in items {
+          match (job_snapshot_field(snapshot, "jobId"), job_snapshot_field(snapshot, "sessionId")) {
+            (Some(job_id), Some(owner)) if owner == session_id => {
+              let existing_seq = job_snapshot_seq(snapshot)
+              let seq = if existing_seq > 0 {
+                if existing_seq > self.next_job_seq {
+                  self.next_job_seq = existing_seq
+                }
+                existing_seq
+              } else {
+                self.next_job_seq = self.next_job_seq + 1
+                self.next_job_seq
+              }
+              self.job_history.set(
+                job_id,
+                job_snapshot_with_meta(
+                  snapshot,
+                  seq,
+                  job_snapshot_alias(snapshot),
+                ),
+              )
+              loaded_ids.push(job_id)
+            }
+            _ => ()
+          }
+        }
+        let mut replacements = false
+        for job_id in loaded_ids {
+          match self.job_history.get(job_id) {
+            Some(snapshot) =>
+              match job_snapshot_status(snapshot) {
+                Some(status) if status == "queued" || status == "running" =>
+                  match recovered_job_snapshot(snapshot, status) {
+                    Some(recovered) => {
+                      self.job_history.set(
+                        job_id,
+                        job_snapshot_with_meta(
+                          recovered,
+                          job_snapshot_seq(snapshot),
+                          job_snapshot_alias(snapshot),
+                        ),
+                      )
+                      replacements = true
+                    }
+                    None => ()
+                  }
+                _ => ()
+              }
+            None => ()
+          }
+        }
+        if replacements {
+          let _ = write_atomic(
+            self.jobs_path(session_id),
+            self.job_history_text(session_id),
+          )
+        }
+      }
+      _ => ()
+    }
+    _ => ()
+  }
+  self.rebuild_job_aliases_unlocked()
+}
+
+fn job_snapshot_alias(snapshot : Json) -> String? {
+  job_snapshot_field(snapshot, "_alias")
+}
+
+fn SessionStore::rebuild_job_aliases_unlocked(self : SessionStore) -> Unit {
+  self.job_aliases = Map([])
+  for job_id, snapshot in self.job_history {
+    match job_snapshot_alias(snapshot) {
+      Some(job_alias) if !job_alias.trim().is_empty() => {
+        let seq = job_snapshot_seq(snapshot)
+        let previous_seq = match self.job_aliases.get(job_alias) {
+          Some(previous_id) =>
+            match self.job_history.get(previous_id) {
+              Some(previous) => job_snapshot_seq(previous)
+              None => -1
+            }
+          None => -1
+        }
+        if seq >= previous_seq {
+          self.job_aliases.set(job_alias, job_id)
+        }
+      }
+      _ => ()
+    }
+  }
+}
+
+fn SessionStore::job_history_text(self : SessionStore, session_id : String) -> String {
+  let jobs : Array[Json] = []
+  for _job_id, snapshot in self.job_history {
+    if job_snapshot_field(snapshot, "sessionId") == Some(session_id) {
+      jobs.push(snapshot)
+    }
+  }
+  make_json_object([
+    ("version", json_int(1)),
+    ("jobs", Json::array(jobs)),
+  ]).stringify()
 }
 
 fn SessionStore::index_path(self : SessionStore) -> String {
@@ -103,6 +317,7 @@ async fn SessionStore::ensure_loaded_unlocked(self : SessionStore) -> Unit {
       match parse_session_meta(text) {
         Some(meta) if meta.session_id == entry && is_safe_session_id(entry) => {
           self.sessions.set(meta.session_id, meta)
+          self.load_job_history(entry)
           if meta.status == "busy" || meta.status == "running" {
             if self.restore_history(meta) is Some(events) && self.recover_turn(meta, events) {
               repaired = true
@@ -122,6 +337,207 @@ pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
   self.lock.acquire()
   defer { self.lock.release() }
   self.ensure_loaded_unlocked()
+}
+
+async fn SessionStore::record_job_snapshots_impl(
+  self : SessionStore,
+  updates : Array[JobSnapshotUpdate],
+  keep_memory_on_failure : Bool,
+) -> JobRecordOutcome {
+  self.lock.acquire()
+  defer { self.lock.release() }
+  self.ensure_loaded_unlocked()
+  if updates.is_empty() {
+    return JobRecordFailed
+  }
+  for update in updates {
+    if update.record_id.trim().is_empty() {
+      return JobRecordFailed
+    }
+    let session_id = match job_snapshot_field(update.snapshot, "sessionId") {
+      Some(value) => value
+      None => return JobRecordFailed
+    }
+    if !self.sessions.contains(session_id) {
+      return JobRecordFailed
+    }
+  }
+  let previous_history = self.job_history.copy()
+  let previous_aliases = self.job_aliases.copy()
+  let previous_next_seq = self.next_job_seq
+  let changed_sessions : Array[String] = []
+  let mut recorded_any = false
+  let mut skipped_terminal = false
+  let mut next_seq = self.next_job_seq
+  for update in updates {
+    let session_id = match job_snapshot_field(update.snapshot, "sessionId") {
+      Some(value) => value
+      None => return JobRecordFailed
+    }
+    let existing = self.job_history.get(update.record_id)
+    match existing {
+      Some(existing_snapshot) if job_snapshot_is_terminal(existing_snapshot) => {
+        skipped_terminal = true
+        continue
+      }
+      _ => ()
+    }
+    let seq = match existing {
+      Some(existing_snapshot) => {
+        let existing_seq = job_snapshot_seq(existing_snapshot)
+        if existing_seq > 0 {
+          existing_seq
+        } else {
+          next_seq = next_seq + 1
+          next_seq
+        }
+      }
+      None => {
+        next_seq = next_seq + 1
+        next_seq
+      }
+    }
+    let job_alias = match update.job_alias {
+      Some(value) if !value.trim().is_empty() => Some(value)
+      _ =>
+        match existing {
+          Some(existing_snapshot) => job_snapshot_alias(existing_snapshot)
+          None => None
+        }
+    }
+    let stored = match job_snapshot_with_meta(update.snapshot, seq, job_alias) {
+      Object(fields) => {
+        let copy = fields.copy()
+        copy.set("jobId", Json::string(update.record_id))
+        Json::object(copy)
+      }
+      _ => update.snapshot
+    }
+    self.job_history.set(update.record_id, stored)
+    match job_alias {
+      Some(value) if !value.trim().is_empty() =>
+        self.job_aliases.set(value, update.record_id)
+      _ => ()
+    }
+    if !changed_sessions.contains(session_id) {
+      changed_sessions.push(session_id)
+    }
+    recorded_any = true
+  }
+  if !recorded_any {
+    self.job_history = previous_history
+    self.job_aliases = previous_aliases
+    self.next_job_seq = previous_next_seq
+    return if skipped_terminal {
+      JobRecordAlreadyTerminal
+    } else {
+      JobRecordFailed
+    }
+  }
+  self.next_job_seq = next_seq
+  let written_sessions : Array[String] = []
+  for session_id in changed_sessions {
+    if write_atomic(self.jobs_path(session_id), self.job_history_text(session_id)) {
+      written_sessions.push(session_id)
+    } else if keep_memory_on_failure {
+      return JobRecordFailed
+    } else {
+      self.job_history = previous_history
+      self.job_aliases = previous_aliases
+      self.next_job_seq = previous_next_seq
+      for written in written_sessions {
+        let _ = write_atomic(
+          self.jobs_path(written),
+          self.job_history_text(written),
+        )
+      }
+      return JobRecordFailed
+    }
+  }
+  JobRecordRecorded
+}
+
+pub async fn SessionStore::record_job_snapshot(
+  self : SessionStore,
+  snapshot : Json,
+  job_alias : String?,
+) -> JobRecordOutcome {
+  let record_id = match job_snapshot_field(snapshot, "jobId") {
+    Some(value) => value
+    None => return JobRecordFailed
+  }
+  self.record_job_snapshots_impl(
+    [{ record_id, job_alias, snapshot }],
+    false,
+  )
+}
+
+pub async fn SessionStore::record_job_snapshot_best_effort(
+  self : SessionStore,
+  snapshot : Json,
+  job_alias : String?,
+) -> JobRecordOutcome {
+  let record_id = match job_snapshot_field(snapshot, "jobId") {
+    Some(value) => value
+    None => return JobRecordFailed
+  }
+  self.record_job_snapshots_impl(
+    [{ record_id, job_alias, snapshot }],
+    true,
+  )
+}
+
+pub async fn SessionStore::record_job_snapshots(
+  self : SessionStore,
+  updates : Array[JobSnapshotUpdate],
+) -> JobRecordOutcome {
+  self.record_job_snapshots_impl(updates, false)
+}
+
+pub async fn SessionStore::remember_job_terminal(
+  self : SessionStore,
+  snapshot : Json,
+) -> Bool {
+  match self.record_job_snapshot(snapshot, None) {
+    JobRecordFailed => false
+    _ => true
+  }
+}
+
+pub fn SessionStore::job_snapshots(
+  self : SessionStore,
+  session_filter : String?,
+) -> Array[Json] {
+  let result : Array[Json] = []
+  for _job_id, snapshot in self.job_history {
+    match job_snapshot_field(snapshot, "sessionId") {
+      Some(session_id) =>
+        match session_filter {
+          Some(filter) if filter != session_id => ()
+          _ => result.push(job_snapshot_public(snapshot))
+        }
+      None => ()
+    }
+  }
+  result
+}
+
+pub fn SessionStore::find_job_snapshot(
+  self : SessionStore,
+  job_id : String,
+) -> Json? {
+  match self.job_history.get(job_id) {
+    Some(snapshot) => Some(job_snapshot_public(snapshot))
+    None =>
+      match self.job_aliases.get(job_id) {
+        Some(record_id) =>
+          match self.job_history.get(record_id) {
+            Some(snapshot) => Some(job_snapshot_public(snapshot))
+            None => None
+          }
+        None => None
+      }
+  }
 }
 
 pub fn SessionStore::exists(self : SessionStore, session_id : String) -> Bool {
@@ -359,8 +775,13 @@ pub async fn SessionStore::replace_events(
     None => return false
   }
   let path = self.events_path(session_id)
+  let previous_events = match self.restore_history(meta) {
+    Some(value) => value
+    None => return false
+  }
+  let previous_text = events_file_text(session_id, previous_events)
   let text = events_file_text(session_id, events)
-  if self.restore_history(meta) is None || !write_atomic(path, text) {
+  if !write_atomic(path, text) {
     return false
   }
   let stored : Array[SessionEvent] = []
@@ -373,17 +794,31 @@ pub async fn SessionStore::replace_events(
       data: event.data,
     })
   }
-  self.events_cache.set(session_id, stored)
-  self.reservations.remove(session_id)
-  self.recoveries.remove(session_id)
-  self.clear_draft(session_id)
+  let previous_last_seq = meta.last_seq
+  let previous_last_durable = meta.last_durable_seq
+  let previous_updated_at = meta.updated_at
+  let previous_reservation = self.reservations.get(session_id)
   let tail = durable_tail(stored)
   meta.last_durable_seq = Some(tail)
   if meta.last_seq < tail { meta.last_seq = tail }
   meta.updated_at = @env.now()
-  let saved = self.save_meta_file(meta)
+  self.reservations.remove(session_id)
+  if !self.save_meta_file(meta) {
+    meta.last_seq = previous_last_seq
+    meta.last_durable_seq = previous_last_durable
+    meta.updated_at = previous_updated_at
+    match previous_reservation {
+      Some(bound) => self.reservations.set(session_id, bound)
+      None => ()
+    }
+    let _ = write_atomic(path, previous_text)
+    return false
+  }
+  self.events_cache.set(session_id, stored)
+  self.recoveries.remove(session_id)
+  self.clear_draft(session_id)
   self.save_index()
-  saved
+  true
 }
 
 pub async fn SessionStore::fork(
@@ -606,6 +1041,16 @@ pub async fn SessionStore::delete(
   }
   self.sessions.remove(session_id)
   self.events_cache.remove(session_id)
+  let job_ids : Array[String] = []
+  for job_id, snapshot in self.job_history {
+    if job_snapshot_field(snapshot, "sessionId") == Some(session_id) {
+      job_ids.push(job_id)
+    }
+  }
+  for job_id in job_ids {
+    self.job_history.remove(job_id)
+  }
+  self.rebuild_job_aliases_unlocked()
   self.reservations.remove(session_id)
   self.recoveries.remove(session_id)
   self.drafts.remove(session_id)

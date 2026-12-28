@@ -8,4 +8,9 @@ import {
   "moonbitlang/core/env",
 }
 
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/test",
+} for "test"
+
 options("allow-experimental-packages": true)

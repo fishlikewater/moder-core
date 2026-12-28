@@ -282,6 +282,17 @@ pub fn Server::handle_workspace_configure(
     Some(response) => return response
     None => ()
   }
+  if execution_policy.sandbox == "platform" && !@platform.sandbox_available() {
+    return error_response(
+      id,
+      err_unsupported_capability,
+      "sandbox_unavailable: " + @platform.sandbox_unavailable_reason(),
+      make_object([
+        ("capability", Json::string("sandbox")),
+        ("reason", Json::string(@platform.sandbox_unavailable_reason())),
+      ]),
+    )
+  }
 
   match read_optional_string_field(id, params, "workspaceId") {
     (Some(value), None) => {

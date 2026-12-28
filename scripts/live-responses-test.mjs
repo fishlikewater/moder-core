@@ -49,8 +49,8 @@ const sessionRoot = mkdtempSync(path.join(os.tmpdir(), "moder-live-sessions-"));
 const workspacePtr = workspace.replaceAll("\\", "/");
 const agentsRule = "LIVE_AGENTS_RULE_91";
 const markerText = "LIVE_TOOL_MARKER_7f3a";
-writeFileSync(path.join(workspace, "AGENTS.md"), `${agentsRule}\n`);
-writeFileSync(path.join(workspace, "LIVE_MARKER.txt"), `${markerText}\n`);
+writeFileSync(path.join(workspace, "AGENTS.md"), `${agentsRule}\n`, "utf8");
+writeFileSync(path.join(workspace, "LIVE_MARKER.txt"), `${markerText}\n`, "utf8");
 
 const target = new URL(baseUrl);
 const recorded = [];

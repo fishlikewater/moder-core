@@ -130,6 +130,15 @@ export function parseBuildArgs(argv) {
   return args;
 }
 
+export function writeReleaseChecksums(directory, entries) {
+  const lines = entries
+    .map(({ name, sha256 }) => `${sha256}  ${name}`)
+    .join("\n");
+  const checksumsPath = path.join(directory, "SHA256SUMS");
+  writeFileSync(checksumsPath, lines.length > 0 ? `${lines}\n` : "", { encoding: "utf8" });
+  return checksumsPath;
+}
+
 export function hashFixtureCorpus(root) {
   const directory = path.join(root, "fixtures", "mbp");
   if (!existsSync(directory)) {
@@ -153,6 +162,21 @@ export function hashFixtureCorpus(root) {
   return { sha256: hash.digest("hex"), files: files.length };
 }
 
+export function releaseContract(root) {
+  const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
+  if (!existsSync(schemaPath)) {
+    throw new Error(`MBP schema not found: ${schemaPath}`);
+  }
+  const fixtures = hashFixtureCorpus(root);
+  return {
+    schema: "schema/mbp-v1.schema.json",
+    schemaSha256: sha256Buffer(readFileSync(schemaPath)),
+    fixtures: "fixtures/mbp",
+    fixturesSha256: fixtures.sha256,
+    fixtureCount: fixtures.files,
+  };
+}
+
 export function buildManifest({
   root,
   binaryPath,
@@ -162,12 +186,7 @@ export function buildManifest({
   platform = process.platform,
   arch = process.arch,
 }) {
-  const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
-  if (!existsSync(schemaPath)) {
-    throw new Error(`MBP schema not found: ${schemaPath}`);
-  }
   const binary = readFileSync(binaryPath);
-  const fixtures = hashFixtureCorpus(root);
   return {
     schemaVersion: 1,
     name: "moder-core",
@@ -179,13 +198,7 @@ export function buildManifest({
     commit: buildInfo.commit,
     builtAt: buildInfo.builtAt,
     moonVersion,
-    contract: {
-      schema: "schema/mbp-v1.schema.json",
-      schemaSha256: sha256Buffer(readFileSync(schemaPath)),
-      fixtures: "fixtures/mbp",
-      fixturesSha256: fixtures.sha256,
-      fixtureCount: fixtures.files,
-    },
+    contract: releaseContract(root),
   };
 }
 
@@ -372,6 +385,9 @@ function main() {
     ) {
       throw new Error("packed archive verification failed");
     }
+    const checksumsPath = writeReleaseChecksums(distRoot, [
+      { name: archiveName, sha256: packed.archiveSha256 },
+    ]);
     const result = {
       ok: true,
       version: versionResult.version,
@@ -383,6 +399,7 @@ function main() {
       archivePath,
       archiveSha256: packed.archiveSha256,
       archiveSize: packed.archiveSize,
+      checksumsPath,
       contract: packed.manifest.contract,
       buildInfo: info.fields,
       doctor: {

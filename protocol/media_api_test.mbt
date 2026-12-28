@@ -641,3 +641,144 @@ async test "request cancel and session delete cancel media jobs" {
     "cancelled",
   )
 }
+
+async test "media capabilities expose unsupported kinds without creating jobs" {
+  let root = @fs.tmpdir(prefix="moder-media-capabilities-")
+  let workspace = @fs.tmpdir(prefix="moder-media-capabilities-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(@platform.to_os_path(root), recursive=true, allow_missing=true) catch { _ => () }
+      let _ = try @fs.remove(@platform.to_os_path(workspace), recursive=true, allow_missing=true) catch { _ => () }
+    })
+  }
+  let server = @protocol.Server::new("0.1.7", "win32", "x64", root, true)
+  let _ = media_run_line(server, media_init_request(1, workspace_norm))
+  let capabilities = media_run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"media/capabilities\",\"params\":{}}",
+  )
+  let kinds = media_test_field(media_test_field(capabilities, "result"), "kinds")
+  @test.assert_eq(kinds.stringify().contains("image_generation"), true)
+  @test.assert_eq(kinds.stringify().contains("video_generation"), true)
+  let unsupported = media_run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"media/video\",\"params\":{\"prompt\":\"clip\"}}",
+  )
+  @test.assert_eq(media_test_error_code(unsupported), -32008)
+  @test.assert_eq(
+    media_test_string(media_test_field(unsupported, "error"), "message").contains("video_generation"),
+    true,
+  )
+  @test.assert_eq(server.take_pending_media() is None, true)
+}
+
+async test "media cancellation and completed snapshots include kind across restart" {
+  let root = @fs.tmpdir(prefix="moder-media-persist-")
+  let workspace = @fs.tmpdir(prefix="moder-media-persist-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(@platform.to_os_path(root), recursive=true, allow_missing=true) catch { _ => () }
+      let _ = try @fs.remove(@platform.to_os_path(workspace), recursive=true, allow_missing=true) catch { _ => () }
+    })
+  }
+  let server = @protocol.Server::new("0.1.7", "win32", "x64", root, true)
+  let _ = media_run_line(server, media_init_request(1, workspace_norm))
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(request, conn) {
+        let _ = conn.text.read_all()
+        if request.path == "/v1/images/generations" {
+          conn.send_response(200, "OK")
+          conn.text.write(
+            "{\"data\":[{\"b64_json\":\"iVBORw0KGgpwbmc=\"}]}",
+          )
+        } else {
+          conn.send_response(404, "Not Found")
+        }
+        conn.end_response()
+      })
+    })
+    let base_url = "http://127.0.0.1:" + port.to_string() + "/v1"
+    let _ = media_run_line(
+      server,
+      media_provider_set_json(2, base_url, "sk-media-secret"),
+    )
+    let _ = media_run_line(
+      server,
+      media_session_create_json(3, "sess_media_persist"),
+    )
+
+    let queued = media_run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"media/generate\",\"params\":{\"sessionId\":\"sess_media_persist\",\"prompt\":\"cancel before restart\"}}",
+    )
+    let cancelled_id = media_test_string(
+      media_test_field(queued, "result"),
+      "jobId",
+    )
+    let cancelled_reply = media_run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"media/cancel\",\"params\":{\"jobId\":\"" +
+      cancelled_id +
+      "\",\"reason\":\"user_cancelled\"}}",
+    )
+    @test.assert_eq(
+      media_test_field(media_test_field(cancelled_reply, "result"), "cancelled"),
+      Json::boolean(true),
+    )
+    let _ = server.take_pending_media()
+
+    let restarted = @protocol.Server::new("0.1.7", "win32", "x64", root, true)
+    let _ = media_run_line(restarted, media_init_request(6, workspace_norm))
+    let cancelled_status = media_run_line(
+      restarted,
+      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"job/status\",\"params\":{\"jobId\":\"" +
+      cancelled_id +
+      "\"}}",
+    )
+    let cancelled_result = media_test_field(cancelled_status, "result")
+    @test.assert_eq(media_test_string(cancelled_result, "kind"), "media")
+    @test.assert_eq(media_test_string(cancelled_result, "status"), "cancelled")
+    @test.assert_eq(media_test_string(cancelled_result, "error"), "user_cancelled")
+    let listed = media_run_line(
+      restarted,
+      "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"job/list\",\"params\":{\"sessionId\":\"sess_media_persist\"}}",
+    )
+    let listed_jobs = media_test_field(media_test_field(listed, "result"), "jobs")
+    @test.assert_eq(listed_jobs.stringify().contains("\"kind\":\"media\""), true)
+    @test.assert_eq(listed_jobs.stringify().contains("job_recovery_failed"), false)
+
+    let completed = media_run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"media/generate\",\"params\":{\"sessionId\":\"sess_media_persist\",\"prompt\":\"persist terminal snapshot\"}}",
+    )
+    let completed_id = media_test_string(
+      media_test_field(completed, "result"),
+      "jobId",
+    )
+    let job = match server.take_pending_media() {
+      Some(value) => value
+      None => abort("expected pending media job")
+    }
+    server.complete_media_job(job)
+    let reloaded = @protocol.Server::new("0.1.7", "win32", "x64", root, true)
+    let _ = media_run_line(reloaded, media_init_request(10, workspace_norm))
+    let completed_status = media_run_line(
+      reloaded,
+      "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"job/status\",\"params\":{\"jobId\":\"" +
+      completed_id +
+      "\"}}",
+    )
+    let completed_result = media_test_field(completed_status, "result")
+    @test.assert_eq(media_test_string(completed_result, "kind"), "media")
+    @test.assert_eq(media_test_string(completed_result, "status"), "completed")
+    @test.assert_eq(
+      completed_result.stringify().contains("\"prompt\":\"persist terminal snapshot\""),
+      true,
+    )
+  })
+}

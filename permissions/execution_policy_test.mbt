@@ -26,6 +26,6 @@ test "requested platform sandbox is rejected without a native adapter" {
   let policy = { ..@permissions.ExecutionPolicy::default(), sandbox: "platform" }
   assert_eq(
     @permissions.execution_policy_denies(policy, "read_file"),
-    Some("sandbox_unavailable"),
+    Some("sandbox_unavailable: " + @platform.sandbox_unavailable_reason()),
   )
 }

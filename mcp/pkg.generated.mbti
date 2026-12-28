@@ -8,9 +8,15 @@ import {
 }
 
 // Values
+pub fn bounded_mcp_request_result(String, @json.Json) -> McpRequestOutcome
+
 pub fn jsonrpc_error_message(@json.Json) -> String?
 
 pub fn jsonrpc_id_matches(@json.Json, Int32) -> Bool
+
+pub async fn mcp_http_request(HttpConnection, String, @json.Json, Int32, () -> Bool) -> McpRequestOutcome
+
+pub async fn mcp_stdio_request(StdioConnection, String, @json.Json, Int32, () -> Bool) -> McpRequestOutcome
 
 pub fn mcp_tool_name(String, String) -> String
 
@@ -20,9 +26,15 @@ pub fn parse_mcp_call_result(@json.Json) -> McpToolCallResult
 
 pub fn parse_mcp_capabilities(@json.Json) -> Array[String]
 
+pub fn parse_mcp_prompts(@json.Json) -> Array[McpPrompt]
+
+pub fn parse_mcp_resources(@json.Json) -> Array[McpResource]
+
 pub fn parse_mcp_tools(@json.Json, String) -> Array[McpTool]
 
 pub fn parse_sse_messages(String) -> Array[@json.Json]
+
+pub fn sanitize_mcp_error_text(String) -> String
 
 pub fn select_jsonrpc_response(Array[@json.Json], Int32) -> @json.Json?
 
@@ -52,6 +64,8 @@ pub(all) struct McpConnectError {
 pub(all) struct McpEntry {
   config : McpServerConfig
   tools : Array[McpTool]
+  resources : Array[McpResource]
+  prompts : Array[McpPrompt]
   capabilities : Array[String]
   stdio : StdioConnection?
   http : HttpConnection?
@@ -65,11 +79,40 @@ pub struct McpManager {
 pub async fn McpManager::apply(Self, Array[McpServerConfig], String) -> McpApplyResult
 pub async fn McpManager::call_tool(Self, String, @json.Json, Int32, () -> Bool) -> McpToolCallResult
 pub async fn McpManager::close_all(Self) -> Unit
+pub async fn McpManager::get_prompt(Self, String, @json.Json, Int32, () -> Bool) -> McpRequestOutcome
+pub async fn McpManager::get_prompt_from(Self, String, String, @json.Json, Int32, () -> Bool) -> McpRequestOutcome
+pub fn McpManager::has_capability(Self, String) -> Bool
 pub fn McpManager::has_tool(Self, String) -> Bool
 pub fn McpManager::new() -> Self
+pub fn McpManager::prompt_snapshots(Self) -> Array[@json.Json]
+pub async fn McpManager::read_resource(Self, String, Int32, () -> Bool) -> McpRequestOutcome
+pub async fn McpManager::read_resource_from(Self, String, String, Int32, () -> Bool) -> McpRequestOutcome
+pub fn McpManager::resource_snapshots(Self) -> Array[@json.Json]
 pub fn McpManager::status_snapshots(Self) -> Array[McpServerStatus]
 pub fn McpManager::tool_schema(Self, String) -> @json.Json?
 pub fn McpManager::tool_specs(Self) -> Array[@json.Json]
+
+pub(all) struct McpPrompt {
+  name : String
+  description : String
+  arguments : @json.Json?
+}
+
+pub(all) enum McpRequestOutcome {
+  McpResult(@json.Json)
+  McpError(String)
+  McpUpstreamError(String)
+  McpTimeout
+  McpCancelled
+  McpBroken(String)
+}
+
+pub(all) struct McpResource {
+  uri : String
+  name : String
+  description : String
+  mime_type : String?
+}
 
 pub(all) struct McpServerConfig {
   name : String

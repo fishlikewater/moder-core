@@ -1,8 +1,14 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "moder/core"
 
+import {
+  "moder/core/protocol",
+}
+
 // Values
 pub async fn run_cli(Array[String]) -> Int32
+
+pub async fn run_serve_loop(@protocol.Server, async () -> String?) -> Unit
 
 // Errors
 

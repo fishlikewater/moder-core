@@ -99,7 +99,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child job")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child",
     child_job.turn_id,
     child_job.session_generation,
@@ -135,7 +135,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected orphan job")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_orphan",
     orphan_job.turn_id,
     orphan_job.session_generation,
@@ -170,7 +170,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child job 2")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child",
     child_job2.turn_id,
     child_job2.session_generation,
@@ -208,7 +208,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child job 3")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child",
     child_job3.turn_id,
     child_job3.session_generation,
@@ -254,7 +254,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child job 4")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child",
     child_job4.turn_id,
     child_job4.session_generation,
@@ -291,7 +291,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child job 5")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child",
     child_job5.turn_id,
     child_job5.session_generation,
@@ -326,7 +326,7 @@ async test "derived actor sessions emit background events and cascade cancel cle
     Some(value) => value
     None => fail("expected child2 job")
   }
-  server.begin_derived_turn_background(
+  let _ = server.begin_derived_turn_background(
     "sess_act_child2",
     child2_job.turn_id,
     child2_job.session_generation,

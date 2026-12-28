@@ -215,7 +215,7 @@
                 <h3>构建与校验</h3>
                 <p>
                   Windows x64、Linux x64、macOS arm64 原生归档。每个包带 <code>manifest.json</code>、
-                  二进制 SHA-256 与契约摘要；MBP v1 包含 34 个方法/反向请求、17 个通知/取消、19 个错误码
+                  二进制 SHA-256 与契约摘要；MBP v1 包含 45 个方法/反向请求、17 个通知/取消、19 个错误码
                   和 12 份 golden fixtures。
                 </p>
               </article>
@@ -534,7 +534,7 @@ tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                 </div>
                 <div class="info-row">
                   <dt>契约快照</dt>
-                  <dd>34 个方法与反向请求、17 个通知/取消、19 个错误码、12 份 golden fixtures</dd>
+                  <dd>45 个方法与反向请求、17 个通知/取消、19 个错误码、12 份 golden fixtures</dd>
                 </div>
               </dl>
 
@@ -582,8 +582,8 @@ tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                     <td><code>initialize</code> <code>server/ping</code> <code>server/info</code> <code>server/shutdown</code></td>
                   </tr>
                   <tr>
-                    <td>配置</td>
-                    <td><code>workspace/configure</code> <code>config/providers/set</code> <code>config/mcp/set</code> <code>mcp/status</code></td>
+                    <td>配置与 MCP</td>
+                    <td><code>workspace/configure</code> <code>config/providers/set</code> <code>config/mcp/set</code> <code>mcp/status</code> <code>mcp/resources/list|read</code> <code>mcp/prompts/list|get</code></td>
                   </tr>
                   <tr>
                     <td>会话</td>
@@ -595,7 +595,11 @@ tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                   </tr>
                   <tr>
                     <td>媒体（图片生成）</td>
-                    <td><code>media/generate|status|cancel</code> · 检查 <code>capabilities.media</code> 后配置 <code>imageModels</code>。<a href="https://github.com/fishlikewater/moder-core/blob/main/fixtures/mbp/media.json">查看请求与事件示例</a></td>
+                    <td><code>media/capabilities</code> <code>media/generate|status|cancel</code> <code>media/edit|variation|video</code>（未支持时返回 <code>-32008</code>）· 检查 <code>capabilities.media</code> 后配置 <code>imageModels</code>。<a href="https://github.com/fishlikewater/moder-core/blob/main/fixtures/mbp/media.json">查看请求与事件示例</a></td>
+                  </tr>
+                  <tr>
+                    <td>任务查询</td>
+                    <td><code>job/list</code> <code>job/status</code> <code>job/cancel</code> · 首次终态与取消原因跨重启保留</td>
                   </tr>
                   <tr>
                     <td>Host 反向能力</td>
@@ -639,7 +643,7 @@ tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                 </div>
                 <pre id="copy-build" data-copy tabindex="0"><code>moon check --target native --deny-warn
 node scripts/build.mjs --json
-node --test scripts/test/build.test.mjs</code></pre>
+node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs</code></pre>
               </div>
               <p class="inline-note">
                 完整单测：<code>moon test --target native</code>。当前 CI 门禁为 <code>moon check</code>、三平台打包和构建脚本测试。

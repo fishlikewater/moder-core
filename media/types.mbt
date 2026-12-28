@@ -41,6 +41,7 @@ pub fn media_failure_code(failure : @model.ProviderFailure) -> String {
   } else if failure.category == "network_error" ||
     failure.category == "invalid_response" ||
     failure.category == "artifact_error" ||
+    failure.category == "internal_error" ||
     (failure.category == "invalid_request" && failure.status == 0) {
     "media_error"
   } else {

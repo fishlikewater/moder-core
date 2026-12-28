@@ -5,6 +5,22 @@ pub(all) struct ActiveTurn {
   goal_continuation : Bool
 }
 
+priv enum JobCancelOutcome {
+  JobCancelNotFound
+  JobCancelled
+  JobCancelAlreadyTerminal
+  JobCancelPersistFailed
+}
+
+pub(all) struct McpRequestJob {
+  id : Json
+  method_name : String
+  target : String
+  server : String?
+  arguments : Json
+  request_key : String
+}
+
 pub struct Server {
   mut initialized : Bool
   mut shutdown_requested : Bool
@@ -28,11 +44,14 @@ pub struct Server {
   pending_compact_jobs : Array[CompactJob]
   active_compacts : Map[String, CompactJob]
   compact_requests : Map[String, CompactJob]
+  mcp_requests : Map[String, Bool]
+  pending_mcp_jobs : Array[McpRequestJob]
   media_jobs : Map[String, MediaState]
   completed_media_ids : Array[String]
   pending_media_jobs : Array[MediaJob]
   mut defer_response : Bool
   background_jobs : Map[String, @subagent.BackgroundJob]
+  background_record_ids : Map[String, String]
   mut pending_notifications : Array[Json]
   mut pending_raw_notifications : Array[Json]
   mut workspace_root : String
@@ -51,7 +70,6 @@ pub struct Server {
   mut generation_counter : UInt64
   session_generations : Map[String, UInt64]
   session_max_steps : Map[String, Int]
-  job_history : Map[String, Json]
 }
 
 fn env_workspace_root() -> String {
@@ -101,11 +119,14 @@ fn create_server(
     pending_compact_jobs: [],
     active_compacts: Map([]),
     compact_requests: Map([]),
+    mcp_requests: Map([]),
+    pending_mcp_jobs: [],
     media_jobs: Map([]),
     completed_media_ids: [],
     pending_media_jobs: [],
     defer_response: false,
     background_jobs: Map([]),
+    background_record_ids: Map([]),
     pending_notifications: [],
     pending_raw_notifications: [],
     workspace_root: initial_root,
@@ -124,7 +145,6 @@ fn create_server(
     generation_counter: 0,
     session_generations: Map([]),
     session_max_steps: Map([]),
-    job_history: Map([]),
   }
 }
 
@@ -187,14 +207,13 @@ pub fn Server::max_turn_steps(self : Server, session_id : String) -> Int {
   }
 }
 
-pub fn Server::remember_job_terminal(
-  self : Server,
+fn job_terminal_snapshot(
   job_id : String,
   session_id : String,
   kind : String,
   status : String,
   error : String?,
-) -> Unit {
+) -> Json {
   let entries : Array[(String, Json)] = [
     ("jobId", Json::string(job_id)),
     ("sessionId", Json::string(session_id)),
@@ -205,7 +224,58 @@ pub fn Server::remember_job_terminal(
     Some(value) => entries.push(("error", Json::string(value)))
     None => ()
   }
-  self.job_history.set(job_id, make_object(entries))
+  make_object(entries)
+}
+
+async fn Server::record_job_terminal(
+  self : Server,
+  job_id : String,
+  job_alias : String?,
+  session_id : String,
+  kind : String,
+  status : String,
+  error : String?,
+) -> @session.JobRecordOutcome {
+  self.store.record_job_snapshot(
+    job_terminal_snapshot(job_id, session_id, kind, status, error),
+    job_alias,
+  )
+}
+
+async fn Server::record_job_terminal_best_effort(
+  self : Server,
+  job_id : String,
+  job_alias : String?,
+  session_id : String,
+  kind : String,
+  status : String,
+  error : String?,
+) -> @session.JobRecordOutcome {
+  self.store.record_job_snapshot_best_effort(
+    job_terminal_snapshot(job_id, session_id, kind, status, error),
+    job_alias,
+  )
+}
+
+pub async fn Server::remember_job_terminal(
+  self : Server,
+  job_id : String,
+  session_id : String,
+  kind : String,
+  status : String,
+  error : String?,
+) -> Bool {
+  match self.record_job_terminal(job_id, None, session_id, kind, status, error) {
+    @session.JobRecordFailed => false
+    _ => true
+  }
+}
+
+pub async fn Server::remember_job_snapshot(
+  self : Server,
+  snapshot : Json,
+) -> Bool {
+  self.store.remember_job_terminal(snapshot)
 }
 
 pub fn Server::set_max_turn_steps(
@@ -273,6 +343,23 @@ pub fn Server::next_id(self : Server, prefix : String) -> String {
   prefix + "_" + @env.now().to_string() + "_" + self.id_counter.to_string()
 }
 
+fn Server::begin_mcp_request(self : Server, id : Json) -> String {
+  let key = compact_request_key(id)
+  self.mcp_requests.set(key, false)
+  key
+}
+
+fn Server::is_mcp_request_cancelled(self : Server, key : String) -> Bool {
+  match self.mcp_requests.get(key) {
+    Some(value) => value
+    None => true
+  }
+}
+
+fn Server::end_mcp_request(self : Server, key : String) -> Unit {
+  self.mcp_requests.remove(key)
+}
+
 fn id_is_valid(id : Json) -> Bool {
   match id {
     Number(n, ..) => n == n.to_int64().to_double()
@@ -320,7 +407,8 @@ fn Server::capabilities(self : Server) -> Json {
     ("executionPolicy", Json::boolean(true)),
     ("contextControl", Json::boolean(true)),
     ("parallelReadOnlyTools", Json::boolean(true)),
-    ("sandbox", Json::boolean(false)),
+    ("sandbox", Json::boolean(@platform.sandbox_available())),
+    ("sandboxInfo", @platform.sandbox_capability_json()),
   ])
 }
 
@@ -708,8 +796,9 @@ pub async fn Server::finish_turn(
   if stop_reason == "end_turn" { entries.push(("messageId", Json::string(job.message_id))) }
   if error is Some(detail) { entries.push(("error", detail)) }
   let event = self.store.append_event(session_id, "turn/completed", make_object(entries))
-  self.remember_job_terminal(
+  let _ = self.record_job_terminal_best_effort(
     job.turn_id,
+    None,
     session_id,
     "turn",
     if stop_reason == "end_turn" { "completed" } else if stop_reason == "cancelled" { "cancelled" } else { "failed" },
@@ -907,6 +996,18 @@ async fn Server::dispatch(
   }
   if method_name == "mcp/status" {
     return self.handle_mcp_status(id, params)
+  }
+  if method_name == "mcp/resources/list" {
+    return self.handle_mcp_resources_list(id, params)
+  }
+  if method_name == "mcp/resources/read" {
+    return self.handle_mcp_resources_read(id, params)
+  }
+  if method_name == "mcp/prompts/list" {
+    return self.handle_mcp_prompts_list(id, params)
+  }
+  if method_name == "mcp/prompts/get" {
+    return self.handle_mcp_prompts_get(id, params)
   }
   if method_name == "session/fork" {
     return self.handle_session_fork(id, params)

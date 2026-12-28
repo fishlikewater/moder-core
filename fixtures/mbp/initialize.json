@@ -58,7 +58,8 @@
             "executionPolicy": true,
             "contextControl": true,
             "parallelReadOnlyTools": true,
-            "sandbox": false
+            "sandbox": false,
+            "sandboxInfo": { "available": false, "kind": "windows-native", "reason": "windows_native_adapter_unavailable" }
           },
           "agentProfileApplied": false,
           "sessionStorage": {
@@ -119,7 +120,8 @@
             "executionPolicy": true,
             "contextControl": true,
             "parallelReadOnlyTools": true,
-            "sandbox": false
+            "sandbox": false,
+            "sandboxInfo": { "available": false, "kind": "windows-native", "reason": "windows_native_adapter_unavailable" }
           },
           "agentProfileApplied": true,
           "sessionStorage": {

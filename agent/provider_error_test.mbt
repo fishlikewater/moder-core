@@ -94,3 +94,193 @@ async test "provider failures reach the UI and replay without leaking credential
     assert_eq(requests, 3)
   })
 }
+
+async test "max steps usage keeps provider calibrated context" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        let _ = conn.text.read_all()
+        provider_requests += 1
+        conn.send_response(200, "OK")
+        conn.text.write(
+          "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fc_max\",\"type\":\"function_call\",\"status\":\"in_progress\",\"call_id\":\"call_max\",\"name\":\"glob\",\"arguments\":\"\"}}\n\n" +
+          "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"pattern\\\":\\\"*\\\"}\"}\n\n" +
+          "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fc_max\",\"type\":\"function_call\",\"status\":\"completed\",\"call_id\":\"call_max\",\"name\":\"glob\",\"arguments\":\"{\\\"pattern\\\":\\\"*\\\"}\"}}\n\n" +
+          "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":900,\"output_tokens\":120,\"input_tokens_details\":{\"cached_tokens\":200,\"cache_write_tokens\":50}}}}\n\n",
+        )
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-max-steps-context-")
+    let workspace = @fs.tmpdir(prefix="moder-max-steps-context-ws-")
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+        }
+      })
+    }
+    let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_max\",\"root\":\"" +
+      @platform.normalize_path(workspace) +
+      "\"}}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-responses\",\"baseUrl\":\"http://127.0.0.1:" +
+      upstream.local_addr().port.to_string() +
+      "/v1\",\"apiKey\":\"max-steps-key\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_max\",\"sessionId\":\"sess_max_context\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"limits\":{\"maxSteps\":1}}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_max_context\",\"input\":{\"text\":\"run one tool step\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected max steps turn job")
+    }
+    assert_eq(@agent.run_turn_chain(server, job), true)
+    assert_eq(provider_requests, 1)
+    let replay = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_max_context\"}}",
+    )
+    let result = agent_bg_json_field(replay, "result")
+    let events = match agent_bg_json_field(result, "events") {
+      Array(items) => items
+      _ => fail("events must be an array")
+    }
+    let completions = events.filter(event => responses_test_string(event, "method") == "turn/completed")
+    assert_eq(completions.length(), 1)
+    assert_eq(
+      responses_test_string(agent_bg_json_field(completions[0], "data"), "stopReason"),
+      "max_steps",
+    )
+    let usage_events = events.filter(event => responses_test_string(event, "method") == "usage/updated")
+    assert_eq(usage_events.length(), 1)
+    let usage_data = agent_bg_json_field(usage_events[0], "data")
+    let turn_usage = agent_bg_json_field(usage_data, "turnUsage")
+    assert_eq(agent_bg_json_field(turn_usage, "inputTokens"), @protocol.json_int(900))
+    assert_eq(agent_bg_json_field(turn_usage, "cacheReadTokens"), @protocol.json_int(200))
+    assert_eq(agent_bg_json_field(turn_usage, "cacheWriteTokens"), @protocol.json_int(50))
+    let context = agent_bg_json_field(usage_data, "context")
+    assert_eq(agent_bg_json_field(context, "usedTokens"), @protocol.json_int(900))
+    assert_eq(agent_bg_json_field(context, "remainingTokens"), @protocol.json_int(6268))
+    assert_eq(agent_bg_json_field(context, "cacheReadTokens"), @protocol.json_int(200))
+    assert_eq(agent_bg_json_field(context, "cacheWriteTokens"), @protocol.json_int(50))
+    assert_eq(agent_bg_json_field(context, "estimated"), Json::boolean(false))
+    assert_eq(responses_test_string(context, "source"), "provider-usage")
+  })
+}
+
+async test "turn start persistence failure finishes with an error before calling the provider" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        let _ = conn.text.read_all()
+        provider_requests += 1
+        conn.send_response(200, "OK")
+        conn.text.write(
+          "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: [DONE]\n\n",
+        )
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-turn-start-fail-")
+    let workspace = @fs.tmpdir(prefix="moder-turn-start-fail-ws-")
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+        }
+      })
+    }
+    let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_bg\",\"root\":\"" +
+      @platform.normalize_path(workspace) +
+      "\"}}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-responses\",\"baseUrl\":\"http://127.0.0.1:" +
+      upstream.local_addr().port.to_string() +
+      "/v1\",\"apiKey\":\"synthetic-turn-key\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_run_fail\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"build\"}}",
+    )
+    let _ = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_run_fail\",\"input\":{\"text\":\"should not reach provider\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected turn job")
+    }
+    let blocked_path = root + "/sess_run_fail/jobs.json.tmp"
+    @fs.mkdir(blocked_path, recursive=true, allow_existing=true)
+    @agent.run_turn(server, job)
+    assert_eq(provider_requests, 0)
+    let replay = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_run_fail\"}}",
+    )
+    let events = match agent_bg_json_field(
+      agent_bg_json_field(replay, "result"),
+      "events",
+    ) {
+      Array(items) => items
+      _ => fail("events must be an array")
+    }
+    let completions = events.filter(event => responses_test_string(event, "method") == "turn/completed")
+    assert_eq(completions.length(), 1)
+    let completion = agent_bg_json_field(completions[0], "data")
+    assert_eq(responses_test_string(completion, "stopReason"), "error")
+    let error = agent_bg_json_field(completion, "error")
+    assert_eq(responses_test_string(error, "code"), "internal_error")
+    assert_eq(
+      responses_test_string(error, "message").contains(
+        "failed to persist turn running state",
+      ),
+      true,
+    )
+    assert_eq(
+      events.count_if(event => responses_test_string(event, "method") == "message/completed"),
+      0,
+    )
+    assert_eq(
+      events.count_if(event => responses_test_string(event, "method") == "turn/started"),
+      0,
+    )
+    let status = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"job/status\",\"params\":{\"jobId\":\"" +
+      job.turn_id +
+      "\"}}",
+    )
+    let result = agent_bg_json_field(status, "result")
+    assert_eq(responses_test_string(result, "status"), "failed")
+    assert_eq(
+      responses_test_string(result, "error").contains(
+        "failed to persist turn running state",
+      ),
+      true,
+    )
+    let _ = try @fs.remove(blocked_path, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+}

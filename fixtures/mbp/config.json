@@ -172,6 +172,152 @@
           "applied": true
         }
       }
+    },
+    {
+      "name": "mcp_resources_list",
+      "direction": "bridge->core",
+      "method": "mcp/resources/list",
+      "notes": "列出已协商 MCP 服务器的资源快照",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "method": "mcp/resources/list",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "result": {
+          "resources": [
+            {
+              "server": "fs",
+              "uri": "file:///hello.txt",
+              "name": "hello",
+              "description": "Greeting resource",
+              "mimeType": "text/plain"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mcp_resources_read",
+      "direction": "bridge->core",
+      "method": "mcp/resources/read",
+      "notes": "读取已协商资源；只返回有界文本/元数据，二进制 blob 或 Base64 返回 -32007，不进入 MBP 帧；可用 server 明确指定同名资源所属服务器，省略且存在多个匹配时返回 -32602；可被 request/cancel 取消并返回 -32007",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "mcp/resources/read",
+        "params": {
+          "server": "fs",
+          "uri": "file:///hello.txt"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "contents": [
+            {
+              "uri": "file:///hello.txt",
+              "mimeType": "text/plain",
+              "text": "hello from resource"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mcp_prompts_list",
+      "direction": "bridge->core",
+      "method": "mcp/prompts/list",
+      "notes": "列出已协商 MCP 服务器的提示模板",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 23,
+        "method": "mcp/prompts/list",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 23,
+        "result": {
+          "prompts": [
+            {
+              "server": "fs",
+              "name": "greet",
+              "description": "Greeting prompt",
+              "arguments": [
+                {
+                  "name": "name",
+                  "required": true
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mcp_prompts_get",
+      "direction": "bridge->core",
+      "method": "mcp/prompts/get",
+      "notes": "获取提示模板及其参数；只返回有界文本/元数据，图片、音频、blob 或 Base64 返回 -32007，不进入 MBP 帧；可用 server 明确指定同名模板所属服务器，省略且存在多个匹配时返回 -32602；可被 request/cancel 取消并返回 -32007",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 24,
+        "method": "mcp/prompts/get",
+        "params": {
+          "server": "fs",
+          "name": "greet",
+          "arguments": {
+            "name": "Ada"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 24,
+        "result": {
+          "description": "Greeting prompt",
+          "messages": [
+            {
+              "role": "user",
+              "content": {
+                "type": "text",
+                "text": "hello Ada"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mcp_resources_read_ambiguous",
+      "direction": "bridge->core",
+      "method": "mcp/resources/read",
+      "notes": "多个 MCP server 暴露相同 URI 且未指定 server 时拒绝请求，避免误读其他服务器资源",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 25,
+        "method": "mcp/resources/read",
+        "params": {
+          "uri": "file:///duplicate.txt"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 25,
+        "error": {
+          "code": -32602,
+          "message": "ambiguous_resource: multiple MCP servers expose this uri; specify server",
+          "data": {
+            "source": "mcp",
+            "field": "server"
+          }
+        }
+      }
     }
   ]
 }

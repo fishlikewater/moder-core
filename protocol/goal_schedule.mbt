@@ -1,7 +1,7 @@
-fn Server::cancel_pending_goal_continuation(
+async fn Server::cancel_pending_goal_continuation(
   self : Server,
   session_id : String,
-) -> Unit {
+) -> Bool {
   match self.active_turns.get(session_id) {
     Some(active) =>
       if active.goal_continuation {
@@ -16,12 +16,25 @@ fn Server::cancel_pending_goal_continuation(
           index = index + 1
         }
         if found >= 0 {
-          let _ = self.pending_jobs.remove(found)
-          self.active_turns.remove(session_id)
+          match self.record_job_terminal(
+            active.turn_id,
+            None,
+            session_id,
+            "turn",
+            "cancelled",
+            Some("goal_continuation_cancelled"),
+          ) {
+            @session.JobRecordFailed => return false
+            _ => {
+              let _ = self.pending_jobs.remove(found)
+              self.active_turns.remove(session_id)
+            }
+          }
         }
       }
     None => ()
   }
+  true
 }
 
 fn hook_contexts_system_text(
@@ -219,6 +232,35 @@ async fn Server::commit_goal_continuation(
     attachments: [],
     goal_continuation: true,
   })
+  match self.record_job_terminal(
+    turn_id,
+    None,
+    session_id,
+    "turn",
+    "queued",
+    None,
+  ) {
+    @session.JobRecordRecorded => ()
+    _ => {
+      let mut pending_index = 0
+      while pending_index < self.pending_jobs.length() {
+        if self.pending_jobs[pending_index].turn_id == turn_id {
+          let _ = self.pending_jobs.remove(pending_index)
+          break
+        }
+        pending_index = pending_index + 1
+      }
+      match self.active_turns.get(session_id) {
+        Some(active) =>
+          if active.turn_id == turn_id {
+            self.active_turns.remove(session_id)
+          }
+        None => ()
+      }
+      self.output_lock.release()
+      return
+    }
+  }
   self.output_lock.release()
 }
 

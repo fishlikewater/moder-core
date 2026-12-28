@@ -51,6 +51,15 @@ async test "workspace execution policy is configurable and rejects invalid value
   )
   @test.assert_eq(json_error_code(invalid), -32602)
   assert_eq(server.execution_policy().network, "deny")
+  let sandbox = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\"}}}",
+  )
+  @test.assert_eq(json_error_code(sandbox), -32008)
+  @test.assert_eq(
+    json_string_field(json_error(sandbox), "message").has_prefix("sandbox_unavailable:"),
+    true,
+  )
 }
 
 async test "job cancel uses the same cancellation propagation as turn interrupt" {

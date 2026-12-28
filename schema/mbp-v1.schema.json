@@ -59,7 +59,8 @@
             "subagents": { "type": "boolean" }, "attachments": { "type": "boolean" }, "media": { "type": "boolean" },
             "agentProfile": { "type": "boolean" }, "sessionToolPolicy": { "type": "boolean" },
             "jobs": { "type": "boolean" }, "executionPolicy": { "type": "boolean" }, "contextControl": { "type": "boolean" },
-            "parallelReadOnlyTools": { "type": "boolean" }, "sandbox": { "type": "boolean" }
+            "parallelReadOnlyTools": { "type": "boolean" }, "sandbox": { "type": "boolean" },
+            "sandboxInfo": { "$ref": "#/$defs/sandboxInfo" }
           }
         }
       }
@@ -105,6 +106,13 @@
         "model": { "$ref": "#/$defs/model" }, "status": { "const": "queued" }
       }
     },
+    "mediaCapabilities": {
+      "type": "object", "required": ["kinds"],
+      "properties": {
+        "kinds": { "type": "array", "items": { "type": "object", "required": ["kind", "supported", "method"],
+          "properties": { "kind": { "$ref": "#/$defs/nonBlank" }, "supported": { "type": "boolean" }, "method": { "$ref": "#/$defs/nonBlank" }, "reason": { "$ref": "#/$defs/text" } } } }
+      }
+    },
     "mediaImage": {
       "type": "object", "required": ["artifactPath", "mimeType", "sizeBytes"],
       "properties": {
@@ -118,9 +126,9 @@
       "properties": { "code": { "enum": ["provider_error", "media_error", "cancelled"] } }
     },
     "mediaJob": {
-      "type": "object", "required": ["jobId", "sessionId", "status", "model", "prompt", "count", "createdAt", "images"],
+      "type": "object", "required": ["jobId", "sessionId", "kind", "status", "model", "prompt", "count", "createdAt", "images"],
       "properties": {
-        "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" },
+        "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" }, "kind": { "const": "media" },
         "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] },
         "model": { "$ref": "#/$defs/model" }, "prompt": { "$ref": "#/$defs/nonBlank", "maxLength": 16000 },
         "count": { "type": "integer", "minimum": 1, "maximum": 4 },
@@ -174,6 +182,77 @@
         "capabilities": { "$ref": "#/$defs/strings" }
       }
     },
+    "mcpResource": {
+      "type": "object", "required": ["server", "uri", "name", "description"],
+      "properties": { "server": { "$ref": "#/$defs/text" }, "uri": { "$ref": "#/$defs/nonBlank" }, "name": { "$ref": "#/$defs/text" }, "description": { "$ref": "#/$defs/text" }, "mimeType": { "$ref": "#/$defs/text" } }
+    },
+    "mcpPrompt": {
+      "type": "object", "required": ["server", "name", "description"],
+      "properties": { "server": { "$ref": "#/$defs/text" }, "name": { "$ref": "#/$defs/nonBlank" }, "description": { "$ref": "#/$defs/text" }, "arguments": { "type": "array" } }
+    },
+    "mcpResourceReadContent": {
+      "type": "object", "additionalProperties": false, "required": ["uri", "text"],
+      "properties": {
+        "uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "mimeType": { "type": "string", "maxLength": 2048 },
+        "text": { "type": "string", "maxLength": 65536 }
+      }
+    },
+    "mcpResourceReadResult": {
+      "type": "object", "additionalProperties": false, "required": ["contents"],
+      "properties": {
+        "contents": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/mcpResourceReadContent" } }
+      }
+    },
+    "mcpPromptTextContent": {
+      "type": "object", "additionalProperties": false, "required": ["type", "text"],
+      "properties": { "type": { "const": "text" }, "text": { "type": "string", "maxLength": 65536 } }
+    },
+    "mcpPromptResourceContent": {
+      "type": "object", "additionalProperties": false, "required": ["type", "resource"],
+      "properties": {
+        "type": { "const": "resource" },
+        "resource": { "$ref": "#/$defs/mcpResourceReadContent" }
+      }
+    },
+    "mcpPromptResourceLinkContent": {
+      "type": "object", "additionalProperties": false, "required": ["type", "uri", "name"],
+      "properties": {
+        "type": { "const": "resource_link" },
+        "uri": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "title": { "type": "string", "maxLength": 2048 },
+        "description": { "type": "string", "maxLength": 2048 },
+        "mimeType": { "type": "string", "maxLength": 2048 }
+      }
+    },
+    "mcpPromptContentBlock": {
+      "oneOf": [
+        { "$ref": "#/$defs/mcpPromptTextContent" },
+        { "$ref": "#/$defs/mcpPromptResourceContent" },
+        { "$ref": "#/$defs/mcpPromptResourceLinkContent" }
+      ]
+    },
+    "mcpPromptContent": {
+      "oneOf": [
+        { "$ref": "#/$defs/mcpPromptContentBlock" },
+        { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/mcpPromptContentBlock" } }
+      ]
+    },
+    "mcpPromptMessage": {
+      "type": "object", "additionalProperties": false, "required": ["role", "content"],
+      "properties": {
+        "role": { "enum": ["user", "assistant"] },
+        "content": { "$ref": "#/$defs/mcpPromptContent" }
+      }
+    },
+    "mcpPromptGetResult": {
+      "type": "object", "additionalProperties": false, "required": ["messages"],
+      "properties": {
+        "description": { "type": "string", "maxLength": 2048 },
+        "messages": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/mcpPromptMessage" } }
+      }
+    },
     "workspace": {
       "type": "object", "properties": {
         "workspaceId": { "$ref": "#/$defs/nonBlank" }, "root": { "$ref": "#/$defs/nonBlank" },
@@ -194,6 +273,12 @@
         "maxOutputBytes": { "type": "integer", "minimum": 1 },
         "maxDurationMs": { "type": "integer", "minimum": 1 },
         "maxProcesses": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "sandboxInfo": {
+      "type": "object", "required": ["available", "kind", "reason"],
+      "properties": {
+        "available": { "type": "boolean" }, "kind": { "$ref": "#/$defs/text" }, "reason": { "$ref": "#/$defs/text" }
       }
     },
     "model": {
@@ -384,6 +469,12 @@
           "result": { "$ref": "#/$defs/mcpApplied" } } },
         { "properties": { "method": { "const": "mcp/status" }, "params": { "type": "object", "maxProperties": 0 },
           "result": { "type": "object", "required": ["statuses"], "properties": { "statuses": { "type": "array", "items": { "$ref": "#/$defs/mcpStatus" } } } } } },
+        { "properties": { "method": { "const": "mcp/resources/list" }, "params": { "type": "object", "maxProperties": 0 },
+          "result": { "type": "object", "required": ["resources"], "properties": { "resources": { "type": "array", "items": { "$ref": "#/$defs/mcpResource" } } } } } },
+        { "properties": { "method": { "const": "mcp/resources/read" }, "params": { "type": "object", "required": ["uri"], "properties": { "uri": { "$ref": "#/$defs/nonBlank" }, "server": { "$ref": "#/$defs/nonBlank" } } }, "result": { "$ref": "#/$defs/mcpResourceReadResult" } } },
+        { "properties": { "method": { "const": "mcp/prompts/list" }, "params": { "type": "object", "maxProperties": 0 },
+          "result": { "type": "object", "required": ["prompts"], "properties": { "prompts": { "type": "array", "items": { "$ref": "#/$defs/mcpPrompt" } } } } } },
+        { "properties": { "method": { "const": "mcp/prompts/get" }, "params": { "type": "object", "required": ["name"], "properties": { "name": { "$ref": "#/$defs/nonBlank" }, "server": { "$ref": "#/$defs/nonBlank" }, "arguments": { "type": "object" } } }, "result": { "$ref": "#/$defs/mcpPromptGetResult" } } },
         { "properties": { "method": { "const": "workspace/configure" }, "params": { "$ref": "#/$defs/workspace" }, "result": { "$ref": "#/$defs/applied" } } },
         { "properties": { "method": { "const": "session/create" }, "params": { "$ref": "#/$defs/create" }, "result": { "$ref": "#/$defs/sessionResult" } } },
         { "properties": { "method": { "const": "session/load" }, "params": { "$ref": "#/$defs/sessionId" },
@@ -422,6 +513,8 @@
         { "properties": { "method": { "enum": ["goal/pause", "goal/resume"] }, "params": { "$ref": "#/$defs/sessionId" }, "result": { "$ref": "#/$defs/goalResult" } } },
         { "properties": { "method": { "const": "goal/clear" }, "params": { "$ref": "#/$defs/sessionId" },
           "result": { "type": "object", "required": ["cleared"], "properties": { "cleared": { "type": "boolean" } } } } },
+        { "properties": { "method": { "const": "media/capabilities" }, "params": { "type": "object", "maxProperties": 0 }, "result": { "$ref": "#/$defs/mediaCapabilities" } } },
+        { "properties": { "method": { "enum": ["media/edit", "media/variation", "media/video"] }, "params": { "type": "object" }, "error": { "$ref": "#/$defs/error" } } },
         { "properties": { "method": { "const": "media/generate" }, "params": { "$ref": "#/$defs/mediaGenerate" }, "result": { "$ref": "#/$defs/mediaAccepted" } } },
         { "properties": { "method": { "const": "media/status" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" } } }, "result": { "$ref": "#/$defs/mediaJob" } } },
         { "properties": { "method": { "const": "media/cancel" }, "params": { "type": "object", "required": ["jobId"], "properties": { "jobId": { "$ref": "#/$defs/nonBlank" }, "reason": { "$ref": "#/$defs/nonBlank" } } },
@@ -499,7 +592,10 @@
       "windowTokens": { "$ref": "#/$defs/count" }, "effectiveWindowTokens": { "$ref": "#/$defs/count" },
       "usedTokens": { "$ref": "#/$defs/count" }, "remainingTokens": { "$ref": "#/$defs/count" },
       "systemTokens": { "$ref": "#/$defs/count" }, "toolTokens": { "$ref": "#/$defs/count" }, "historyTokens": { "$ref": "#/$defs/count" },
-      "imageTokens": { "$ref": "#/$defs/count" }, "reservedOutputTokens": { "$ref": "#/$defs/count" },
+      "imageTokens": { "$ref": "#/$defs/count" }, "imageCount": { "$ref": "#/$defs/count" }, "imageBytes": { "$ref": "#/$defs/count" },
+      "imageTokensEstimated": { "type": "boolean" }, "cacheReadTokens": { "$ref": "#/$defs/count" }, "cacheWriteTokens": { "$ref": "#/$defs/count" },
+      "compressionBeforeTokens": { "$ref": "#/$defs/count" }, "compressionAfterTokens": { "$ref": "#/$defs/count" },
+      "compressionSavingsTokens": { "$ref": "#/$defs/count" }, "reservedOutputTokens": { "$ref": "#/$defs/count" },
       "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] }
     } },
     "usageUpdated": { "type": "object", "required": ["usage"], "dependentRequired": { "turnId": ["turnUsage"] }, "properties": {
@@ -509,9 +605,14 @@
       "kind": { "enum": ["bash", "subagent"] }, "id": { "$ref": "#/$defs/text" }, "status": { "enum": ["running", "completed", "failed", "cancelled"] },
       "parentTurnId": { "type": "string" }, "summary": { "type": "string" }
     } },
+    "jobRecovery": { "type": "object", "required": ["code", "previousStatus", "reason"], "properties": {
+      "code": { "const": "core_restart" }, "previousStatus": { "enum": ["queued", "running"] }, "reason": { "$ref": "#/$defs/text" }
+    } },
     "job": { "type": "object", "required": ["jobId", "sessionId", "kind", "status"], "properties": {
       "jobId": { "$ref": "#/$defs/text" }, "sessionId": { "$ref": "#/$defs/text" },
-      "kind": { "$ref": "#/$defs/text" }, "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] }
+      "kind": { "$ref": "#/$defs/text" }, "status": { "enum": ["queued", "running", "completed", "failed", "cancelled"] },
+      "error": { "anyOf": [{ "$ref": "#/$defs/text" }, { "$ref": "#/$defs/mediaError" }] },
+      "recovery": { "$ref": "#/$defs/jobRecovery" }
     } },
     "requested": { "allOf": [{ "$ref": "#/$defs/turnId" }, { "$ref": "#/$defs/permission" }] },
     "resolved": { "allOf": [{ "$ref": "#/$defs/turnId" }, { "$ref": "#/$defs/call" }], "type": "object", "required": ["decision"],

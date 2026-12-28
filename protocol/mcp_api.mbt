@@ -365,6 +365,165 @@ pub fn Server::handle_mcp_status(
   success_response(id, make_object([("statuses", Json::array(statuses))]))
 }
 
+fn mcp_request_error(id : Json, outcome : @mcp.McpRequestOutcome) -> Json {
+  let data : Array[(String, Json)] = [("source", Json::string("mcp"))]
+  match outcome {
+    @mcp.McpError(value) => {
+      let code = if value.has_prefix("unsupported_capability") {
+        err_unsupported_capability
+      } else if value.has_prefix("ambiguous_") || value.has_prefix("mcp_server_not_found") {
+        err_invalid_params
+      } else {
+        err_tool_failed
+      }
+      if value.has_prefix("ambiguous_") {
+        data.push(("field", Json::string("server")))
+      }
+      error_response(id, code, value, make_object(data))
+    }
+    @mcp.McpUpstreamError(value) =>
+      error_response(
+        id,
+        err_tool_failed,
+        @mcp.sanitize_mcp_error_text(value),
+        make_object(data),
+      )
+    @mcp.McpTimeout =>
+      error_response(id, err_tool_failed, "MCP request timed out", make_object(data))
+    @mcp.McpCancelled =>
+      error_response(id, err_tool_failed, "MCP request cancelled", make_object(data))
+    @mcp.McpBroken(value) =>
+      error_response(id, err_tool_failed, value, make_object(data))
+    @mcp.McpResult(_) =>
+      error_response(id, err_tool_failed, "MCP request failed", make_object(data))
+  }
+}
+
+pub fn Server::handle_mcp_resources_list(self : Server, id : Json, params : Map[String, Json]) -> Json {
+  if params.length() > 0 {
+    return invalid_params_response(id, "params", "expected empty object", "invalid_params: mcp/resources/list does not accept parameters")
+  }
+  if !self.mcp_manager.has_capability("resources") {
+    return error_response(id, err_unsupported_capability, "unsupported_capability: MCP resources were not negotiated", make_object([("capability", Json::string("resources"))]))
+  }
+  success_response(id, make_object([("resources", Json::array(self.mcp_manager.resource_snapshots()))]))
+}
+
+pub fn Server::handle_mcp_resources_read(self : Server, id : Json, params : Map[String, Json]) -> Json {
+  let uri = match params.get("uri") {
+    Some(String(value)) if !value.trim().is_empty() => value.trim().to_owned()
+    _ => return invalid_params_response(id, "uri", "expected non-empty string", "invalid_params: uri must be a non-empty string")
+  }
+  let server_name = match params.get("server") {
+    None => None
+    Some(String(value)) if !value.trim().is_empty() => Some(value.trim().to_owned())
+    _ => return invalid_params_response(id, "server", "expected non-empty string", "invalid_params: server must be a non-empty string")
+  }
+  if !self.mcp_manager.has_capability("resources") {
+    return error_response(id, err_unsupported_capability, "unsupported_capability: MCP resources were not negotiated", make_object([("capability", Json::string("resources"))]))
+  }
+  let request_key = self.begin_mcp_request(id)
+  self.pending_mcp_jobs.push({
+    id,
+    method_name: "mcp/resources/read",
+    target: uri,
+    server: server_name,
+    arguments: Json::null(),
+    request_key,
+  })
+  self.defer_response = true
+  Json::null()
+}
+
+pub fn Server::handle_mcp_prompts_list(self : Server, id : Json, params : Map[String, Json]) -> Json {
+  if params.length() > 0 {
+    return invalid_params_response(id, "params", "expected empty object", "invalid_params: mcp/prompts/list does not accept parameters")
+  }
+  if !self.mcp_manager.has_capability("prompts") {
+    return error_response(id, err_unsupported_capability, "unsupported_capability: MCP prompts were not negotiated", make_object([("capability", Json::string("prompts"))]))
+  }
+  success_response(id, make_object([("prompts", Json::array(self.mcp_manager.prompt_snapshots()))]))
+}
+
+pub fn Server::handle_mcp_prompts_get(self : Server, id : Json, params : Map[String, Json]) -> Json {
+  let name = match params.get("name") {
+    Some(String(value)) if !value.trim().is_empty() => value.trim().to_owned()
+    _ => return invalid_params_response(id, "name", "expected non-empty string", "invalid_params: name must be a non-empty string")
+  }
+  let server_name = match params.get("server") {
+    None => None
+    Some(String(value)) if !value.trim().is_empty() => Some(value.trim().to_owned())
+    _ => return invalid_params_response(id, "server", "expected non-empty string", "invalid_params: server must be a non-empty string")
+  }
+  let arguments = match params.get("arguments") {
+    Some(value) => match value {
+      Object(_) => value
+      _ => return invalid_params_response(id, "arguments", "expected object", "invalid_params: arguments must be an object")
+    }
+    None => Json::object(Map([]))
+  }
+  if !self.mcp_manager.has_capability("prompts") {
+    return error_response(id, err_unsupported_capability, "unsupported_capability: MCP prompts were not negotiated", make_object([("capability", Json::string("prompts"))]))
+  }
+  let request_key = self.begin_mcp_request(id)
+  self.pending_mcp_jobs.push({
+    id,
+    method_name: "mcp/prompts/get",
+    target: name,
+    server: server_name,
+    arguments,
+    request_key,
+  })
+  self.defer_response = true
+  Json::null()
+}
+
+pub fn Server::take_pending_mcp(self : Server) -> McpRequestJob? {
+  if self.pending_mcp_jobs.length() == 0 {
+    None
+  } else {
+    Some(self.pending_mcp_jobs.remove(0))
+  }
+}
+
+pub async fn Server::complete_mcp_job(
+  self : Server,
+  job : McpRequestJob,
+) -> Json {
+  let outcome = if job.method_name == "mcp/resources/read" {
+    match job.server {
+      Some(server_name) =>
+        self.mcp_manager.read_resource_from(server_name, job.target, 30000, fn() {
+          self.is_mcp_request_cancelled(job.request_key)
+        })
+      None =>
+        self.mcp_manager.read_resource(job.target, 30000, fn() {
+          self.is_mcp_request_cancelled(job.request_key)
+        })
+    }
+  } else {
+    match job.server {
+      Some(server_name) =>
+        self.mcp_manager.get_prompt_from(server_name, job.target, job.arguments, 30000, fn() {
+          self.is_mcp_request_cancelled(job.request_key)
+        })
+      None =>
+        self.mcp_manager.get_prompt(job.target, job.arguments, 30000, fn() {
+          self.is_mcp_request_cancelled(job.request_key)
+        })
+    }
+  }
+  self.end_mcp_request(job.request_key)
+  let response = match outcome {
+    @mcp.McpResult(result) => success_response(job.id, result)
+    outcome => mcp_request_error(job.id, outcome)
+  }
+  self.output_lock.acquire()
+  defer { self.output_lock.release() }
+  self.write_sink(response.stringify())
+  response
+}
+
 pub fn Server::mcp_tool_specs(self : Server) -> Array[Json] {
   self.mcp_manager.tool_specs()
 }

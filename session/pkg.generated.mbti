@@ -46,6 +46,18 @@ pub(all) struct Goal {
 }
 pub fn Goal::to_json(Self) -> @json.Json
 
+pub(all) enum JobRecordOutcome {
+  JobRecordRecorded
+  JobRecordAlreadyTerminal
+  JobRecordFailed
+}
+
+pub(all) struct JobSnapshotUpdate {
+  record_id : String
+  job_alias : String?
+  snapshot : @json.Json
+}
+
 pub(all) struct ReplayResult {
   meta : SessionMeta
   events : Array[SessionEvent]
@@ -93,6 +105,9 @@ pub(all) struct SessionStore {
   mut loaded : Bool
   mut sessions : Map[String, SessionMeta]
   mut events_cache : Map[String, Array[SessionEvent]]
+  mut job_history : Map[String, @json.Json]
+  mut job_aliases : Map[String, String]
+  mut next_job_seq : Int32
   reservations : Map[String, Int32]
   recoveries : Map[String, @json.Json]
   drafts : Map[String, StreamDraft]
@@ -105,12 +120,18 @@ pub async fn SessionStore::delete(Self, String) -> Bool
 pub async fn SessionStore::ensure_loaded(Self) -> Unit
 pub fn SessionStore::events(Self, String) -> Array[SessionEvent]
 pub fn SessionStore::exists(Self, String) -> Bool
+pub fn SessionStore::find_job_snapshot(Self, String) -> @json.Json?
 pub async fn SessionStore::fork(Self, SessionMeta, Array[SessionEvent]) -> Bool
 pub fn SessionStore::get_meta(Self, String) -> SessionMeta?
+pub fn SessionStore::job_snapshots(Self, String?) -> Array[@json.Json]
 pub fn SessionStore::latest_context(Self, String) -> @json.Json?
 pub async fn SessionStore::list(Self, String?, Int32) -> Array[SessionMeta]
 pub async fn SessionStore::load(Self, String) -> ReplayResult?
 pub fn SessionStore::new(String) -> Self
+pub async fn SessionStore::record_job_snapshot(Self, @json.Json, String?) -> JobRecordOutcome
+pub async fn SessionStore::record_job_snapshot_best_effort(Self, @json.Json, String?) -> JobRecordOutcome
+pub async fn SessionStore::record_job_snapshots(Self, Array[JobSnapshotUpdate]) -> JobRecordOutcome
+pub async fn SessionStore::remember_job_terminal(Self, @json.Json) -> Bool
 pub async fn SessionStore::replace_events(Self, String, Array[SessionEvent]) -> Bool
 pub fn SessionStore::session_dir_path(Self, String) -> String
 pub async fn SessionStore::update_meta(Self, String) -> Bool

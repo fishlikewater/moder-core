@@ -20,7 +20,11 @@ async fn run_line(server : @protocol.Server, line : String) -> Json {
     None =>
       match server.take_pending_compact() {
         Some(job) => server.complete_compact_job(job)
-        None => abort("expected a protocol response line")
+        None =>
+          match server.take_pending_mcp() {
+            Some(job) => server.complete_mcp_job(job)
+            None => abort("expected a protocol response line")
+          }
       }
   }
 }

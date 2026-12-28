@@ -1210,6 +1210,23 @@ async fn Server::handle_session_delete(
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  match self.cancel_background_jobs_for_session_outcome(
+    session_id,
+    "session_deleted",
+  ) {
+    JobCancelPersistFailed =>
+      return error_response(
+        id,
+        err_internal_error,
+        "internal_error: failed to persist background job cancellation",
+        make_object([
+          ("component", Json::string("session")),
+          ("sessionId", Json::string(session_id)),
+        ]),
+      )
+    _ => ()
+  }
+  self.cancel_media_jobs_for_session(session_id)
   let _ = self.run_lifecycle_hook(
     session_id,
     self.session_generation(session_id),
@@ -1219,8 +1236,6 @@ async fn Server::handle_session_delete(
     None,
     fn() { false },
   )
-  self.cancel_media_jobs_for_session(session_id)
-  self.cancel_background_jobs_for_session(session_id, "session_deleted")
   match self.active_turns.get(session_id) {
     Some(active) => {
       active.cancelled = true

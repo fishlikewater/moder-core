@@ -90,7 +90,7 @@ moder-core serve --stdio
 
 MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initialize` 必须为首帧。Host 可发起常规请求，Core 可通过 `host/tool/*` 与 `host/interaction/request` 反向调用 Host，并支持 `request/cancel`。
 
-当前源码契约覆盖 34 个方法与反向请求、17 个通知/取消、19 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
+当前源码契约覆盖 45 个方法与反向请求、17 个通知/取消、19 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
 
 **协议演进规则**
 
@@ -106,15 +106,16 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 
 ### 通用 Harness Runtime
 
-- **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。
-- **统一任务查询**：`job/list`、`job/status`、`job/cancel` 覆盖回合、压缩、后台和媒体任务。任务结束后仍保留终态快照，`job/status` 不依赖实时通知是否已到达。
+- **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。`usage/updated.context` 区分 `core-estimate`、Provider `usage` 校准和未知窗口，并记录 `imageCount`、`imageBytes`、估算图片 token、`cacheReadTokens`、`cacheWriteTokens` 与压缩前后 token。图片附件元数据不重复计入文本历史 token。
+- **统一任务查询**：`job/list`、`job/status`、`job/cancel` 覆盖回合、压缩、后台和媒体任务。终态快照持久化到会话目录，Core 重启后仍可查询，`job/status` 不依赖实时通知是否已到达。`job/cancel`、`turn/interrupt` 和 `request/cancel` 接受的取消会保留 `cancelled` 与取消原因；首次终态（含错误与取消原因）不可被后续终态或 `queued`／`running` 更新覆盖。取消只有在终态持久化成功后才确认成功；写入失败会返回 `internal_error`，不会假称已取消。
+- 如果 Core 退出时任务处于 `queued` 或 `running`，下次启动会将它恢复为 `failed`，并附带 `error=job_recovery_failed` 与 `recovery.code=core_restart`。Core 不会把无法恢复的外部进程或供应商请求伪装成仍在运行；同一个 `jobId` 只保留首次接受的终态，后续完成、失败或活动状态都不会覆盖它。
 - **工具授权**：有效工具集合按会话 `toolPolicy`、当前 Skill 的 `allowed-tools` 和 denylist 计算，再经过 `ExecutionPolicy`。`yolo` 不绕过进程、网络、输出和时长限制。`parallelReadOnlyTools=true` 只对 yolo 模式下标记为只读的内置工具启用；写工具、MCP、Host 工具保持串行。
 - **执行策略配置**：Host 可用 `workspace/configure.executionPolicy` 设置 `filesystem`、`network`、`process`、`environment`、`sandbox` 以及 `maxOutputBytes`、`maxDurationMs`、`maxProcesses`。Core 会校验整组策略并在响应中返回生效值；`sandbox=platform` 在没有原生适配器时明确返回 `sandbox_unavailable`，资源上限字段是 Core 的执行合同，具体 OS 隔离仍由平台适配层提供。
-- **沙箱边界**：`capabilities.sandbox=false` 表示当前 Core 没有原生 OS 沙箱适配器。请求 `sandbox=platform` 会返回 `sandbox_unavailable`，下游可以据此选择平台适配层。
+- **沙箱边界**：`capabilities.sandbox` 与 `capabilities.sandboxInfo` 共同描述当前平台的原生适配状态；本构建在 Windows 上返回 `available=false` 和明确 `reason`。请求 `sandbox=platform` 会返回 `sandbox_unavailable`，下游可以据此选择平台适配层。Core 不把普通进程启动或资源上限伪装成 OS 隔离。
 - **进度与待办**：工具统一发送 `tool/started`、`tool/progress` 和 `tool/completed`；`todo_write` 发送结构化 `todo/updated`，Host 不需要从自然语言推断执行状态。
 - **Provider 请求合同**：`turn/start.requestOptions` 支持 `temperature`、`topP`、`maxOutputTokens`、`reasoningEffort`、`toolChoice`、`responseFormat`、`promptCache` 和 `parallelToolCalls`。Core 会先校验模型能力；不支持的显式能力返回稳定的 `provider_capability` 错误，不静默丢弃参数。Anthropic 会把 `toolChoice` 的 `auto`、`required` 和指定工具映射到原生格式；当前协议无法等价表达的 `reasoningEffort`、`responseFormat`、`promptCache` 和 `parallelToolCalls` 会在发请求前返回 `invalid_request`。
 - **Provider telemetry**：`usage/updated.providerTelemetry` 记录脱敏的 `requestId`、请求耗时、首 token 延迟和重试次数。Core 不计算价格、余额或账单。
-- **MCP 与生命周期**：`mcp/status` 附带协商到的 `tools`、`resources`、`prompts` 等 capability；当前只执行 tools，其他能力仅报告，不会伪造调用。Hooks 支持 `SessionStart/End`、`TurnStart/End`、工具、后台、子代理、压缩和 `ProviderError` 生命周期名。
+- **MCP 与生命周期**：`mcp/status` 附带协商到的 `tools`、`resources`、`prompts` 等 capability。握手后客户端只调用服务端实际声明的 `tools/list`、`resources/list`、`prompts/list`，因此 resources-only 或 prompts-only 服务器也能连接。协商成功后，Host 可用 `mcp/resources/list`、`mcp/resources/read`、`mcp/prompts/list` 和 `mcp/prompts/get` 调用对应 MCP 方法；同名资源或模板存在多个服务器时必须传入 `server`，未指定且存在歧义返回 `-32602`，未协商能力稳定返回 `-32008 unsupported_capability`，超时、取消和传输断开不会伪造成功。`mcp/resources/read` 与 `mcp/prompts/get` 只返回有界文本和元数据（单段文本最多 64 KiB、完整结果最多 256 KiB、最多 128 项），二进制 `blob`、Base64/data URI、图片或音频提示内容以及签名 URL 会返回明确错误，不会进入 MBP 帧或事件。Hooks 支持 `SessionStart/End`、`TurnStart/End`、工具、后台、子代理、压缩和 `ProviderError` 生命周期名。
 - **检查点恢复**：`session/rewindFiles` 返回 `restored`、`failed` 和 `notRestored:["external_side_effects"]`。文件快照可以恢复，外部网络、进程和服务端副作用不会被误报为已回滚。
 
 ### 断点续读与中断恢复
@@ -176,11 +177,13 @@ Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安�
 - **选模**：省略 `model.providerId` 使用会话 Provider；省略 `model.modelId` 时优先用已列入该 Provider `imageModels` 的当前会话模型，否则用列表第一项。不自动切换 Provider。参数错误返回 `-32602`，未配置目标返回 `-32006`，均不发起请求。
 - **状态**：任务进入 `running` 时发送 `media/started`，终态统一发 `media/completed`。按 `status` 区分 `completed`、`failed` 和 `cancelled`，排队时取消可跳过 `running`。`media/status` 可查询当前进程的活动任务及最近 256 个终态；找不到时返回 `-32013`。进程重启后用 `session/events` 回放已持久化的事件，不会自动重新提交。
 - **结果**：`images[]` 只有 `artifactPath`、`mimeType`、`sizeBytes`。PNG、JPEG、WebP 文件写入会话目录 `artifacts/images/`，不将图片字节、下载链接或 Provider 凭据送入工具输出或会话事件。快照会记录 `prompt`，请勿在提示词中放置密钥。失败时直接展示 `error.message`，并按 `code`、`category`、`retryable`、`status` 和可选 `providerCode` 处理。
-- **取消**：`media/cancel` 返回 `cancelled:true` 表示已接受取消，最终以终态事件为准；终态后再取消返回 `false`。也可发送 `request/cancel` 通知，令 `params.id` 等于 **jobId**。删除会话或关闭 Core 会取消关联任务。停止本地请求不保证上游停止生成或免于计费。
+- **取消**：`media/cancel` 返回 `cancelled:true` 表示已接受取消，并持久化 `cancelled` 终态，最终以 `media/completed` 事件为准；终态后再取消返回 `false`，终态写入失败则返回 `internal_error`。也可发送 `request/cancel` 通知，令 `params.id` 等于 **jobId**。删除会话或关闭 Core 会取消关联任务。停止本地请求不保证上游停止生成或免于计费。
 
 **模型工具调用。** 配置图片模型后，`image_generate` 通过既有工具循环执行；`providerId`、`modelId` 为顶层可选参数。工具受 `toolPolicy`、Hooks 和 `network` 权限约束：`plan` 拒绝，`build`、`edit`、`guarded` 需审批，`yolo` 允许。监听 `tool/started` 和 `tool/completed`，首张图片路径在 `artifactPath`，通过 `turn/interrupt` 取消。工具不额外创建 `media/*` 任务。Host 直接调用 `media/generate` 不走工具审批，应由 Host 确认用户意图。
 
-**上游与限制。** Core 调用 `POST {baseUrl}/images/generations`，接受 `b64_json` 或 HTTP(S) 下载地址，下载不携带 Provider 凭据。`prompt` 最长 16000 字符，`count` 默认 1、最多 4，`size` 和 `quality` 分别最多 64、32 字符，具体可用值由上游决定。单图最多 12 MiB、合计 32 MiB、响应体 64 MiB。单次尝试超时 180 秒，仅对可重试的限流或服务端错误最多重试两次；余额不足、超时、连接中断、图片解析和落盘失败不自动重试。当前支持文生图，不含编辑、变体及视频生成。
+**上游与限制。** Core 调用 `POST {baseUrl}/images/generations`，接受 `b64_json` 或 HTTP(S) 下载地址，下载不携带 Provider 凭据。`prompt` 最长 16000 字符，`count` 默认 1、最多 4，`size` 和 `quality` 分别最多 64、32 字符，具体可用值由上游决定。单图最多 12 MiB、合计 32 MiB、响应体 64 MiB。单次尝试超时 180 秒，仅对可重试的限流或服务端错误最多重试两次；余额不足、超时、连接中断、图片解析和落盘失败不自动重试。
+
+调用 `media/capabilities` 可查询每种媒体任务的真实支持状态。目前 Core 只对文生图创建真实任务；图片编辑、图片变体和视频生成会明确返回 `-32008 unsupported_capability`，并附带 `reason=provider_contract_unavailable`，不会创建假任务或伪造 artifact。等 Provider 请求、轮询、取消和结果格式能够稳定统一后，再按同一状态机扩展实现。
 
 ## 环境变量
 
@@ -195,6 +198,8 @@ Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安�
 | `SOURCE_DATE_EPOCH` | 固定构建产物中的 `builtAt` / mtime |
 | `MODER_CORE_BIN` | Host 开发约定，指向本机 Core 二进制 |
 
+`scripts/live-provider-test.mjs` 是显式 opt-in 的 wire compatibility 检查。设置 `MODER_LIVE_PROVIDER_KIND`（`openai-responses`、`openai-compatible`、`anthropic` 或 `openai-image`）、`MODER_LIVE_BASE_URL`、`MODER_LIVE_MODEL` 和 `MODER_LIVE_API_KEY` 后才会联网；未设置完整配置时明确输出 `SKIP` 并以成功退出。请求失败只输出截断且脱敏的服务商提示，默认 CI 不运行外部请求。
+
 ## 从源码构建
 
 需要 Node.js 24+、MoonBit 原生工具链与对应平台的 C 工具链。
@@ -202,7 +207,7 @@ Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安�
 ```bash
 moon check --target native --deny-warn
 node scripts/build.mjs --json
-node --test scripts/test/build.test.mjs
+node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs
 ```
 
 完整单测为 `moon test --target native`；当前未纳入 CI 发布门禁，现有 goal 时序用例偶发失败。构建脚本会在本地生成 `dist/`、`manifest.json` 与平台归档，流程见[文档站点](https://fishlikewater.github.io/moder-core/#build)。

@@ -284,6 +284,37 @@ async test "session store recovers stale busy status on startup" {
   }
 }
 
+async test "job records ignore malformed files and roll back failed atomic writes" {
+  let root = test_root("moder-session-job-atomic-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let store = @session.SessionStore::new(root)
+  let session_id = "sess_jobs"
+  @test.assert_eq(store.create(new_meta(session_id, "ws", 1)), true)
+  let jobs_path = root + "/" + session_id + "/jobs.json"
+  @fs.mkdir(jobs_path, recursive=true, allow_existing=true)
+  let accepted = store.remember_job_terminal(@session.make_json_object([
+    ("jobId", Json::string("job_atomic")),
+    ("sessionId", Json::string(session_id)),
+    ("kind", Json::string("turn")),
+    ("status", Json::string("completed")),
+  ]))
+  @test.assert_eq(accepted, false)
+  @test.assert_eq(store.job_snapshots(None).length(), 0)
+
+  let malformed_root = test_root("moder-session-job-malformed-")
+  defer {
+    let _ = try @fs.remove(malformed_root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let malformed_store = @session.SessionStore::new(malformed_root)
+  @test.assert_eq(malformed_store.create(new_meta("sess_malformed", "ws", 1)), true)
+  @fs.write_text(malformed_root + "/sess_malformed/jobs.json", "{not-json")
+  let fresh = @session.SessionStore::new(malformed_root)
+  guard fresh.load("sess_malformed") is Some(_) else { fail("malformed jobs must not hide session") }
+  @test.assert_eq(fresh.job_snapshots(None).length(), 0)
+}
+
 async test "session store lists filtered sessions ordered by updatedAt and deletes" {
   let root = test_root("moder-session-list-")
   defer {

@@ -10,6 +10,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { generateBuildInfo, writeBuildInfo } from "../build-info.mjs";
 import { checkVersion } from "../version-check.mjs";
@@ -19,6 +20,8 @@ import {
   parseMoonArtifactPath,
   parseBuildArgs,
   platformKey,
+  releaseContract,
+  writeReleaseChecksums,
 } from "../build.mjs";
 import {
   createTarGz,
@@ -27,6 +30,13 @@ import {
   sha256Buffer,
   unpackCorePackage,
 } from "../package-format.mjs";
+import { verifyReleaseDirectory } from "../verify-release.mjs";
+
+const REPOSITORY_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
 
 function temporaryRoot(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -178,6 +188,42 @@ test("build arguments validate output and unknown options", () => {
   assert.equal(parseBuildArgs(["--out", "out", "--json"]).json, true);
   assert.throws(() => parseBuildArgs(["--out"]), /requires a directory/);
   assert.throws(() => parseBuildArgs(["--bogus"]), /unknown argument/);
+});
+
+test("build checksum output verifies as a clean current-platform release", () => {
+  const root = temporaryRoot("moder-core-build-verify-");
+  try {
+    const version = "0.1.7";
+    const platform = platformKey();
+    const binaryName = platform.startsWith("win32") ? "moder-core.exe" : "moder-core";
+    const binaryPath = writeText(root, binaryName, "binary-content\n");
+    const archiveName = `moder-core-${version}-${platform}.tar.gz`;
+    const archivePath = path.join(root, archiveName);
+    const packed = packCorePackage({
+      binaryPath,
+      binaryName,
+      archivePath,
+      manifest: {
+        schemaVersion: 1,
+        name: "moder-core",
+        version,
+        mbpVersion: "mbp/1",
+        platform,
+        binary: binaryName,
+        binarySha256: "",
+        contract: releaseContract(REPOSITORY_ROOT),
+      },
+      mtime: 1700000000,
+    });
+    writeFileSync(path.join(root, "SHA256SUMS"), "stale\n", "utf8");
+    writeReleaseChecksums(root, [{ name: archiveName, sha256: packed.archiveSha256 }]);
+    assert.deepEqual(
+      verifyReleaseDirectory({ directory: root, version, platforms: [platform] }),
+      { ok: true, version, platforms: [platform] },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("moon artifact path is parsed from machine-readable build output", () => {

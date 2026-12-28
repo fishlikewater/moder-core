@@ -40,6 +40,10 @@ test "context budget includes prompt tools history and image estimate" {
   assert_true(budget.used_tokens > 0)
   assert_eq(budget.estimated, true)
   assert_eq(budget.source, "core-estimate")
+  assert_eq(budget.image_count, 1)
+  assert_eq(budget.image_bytes, 1048576)
+  assert_eq(budget.image_tokens_estimated, true)
+  assert_true(budget.to_json().stringify().contains("\"imageCount\":1"))
 }
 
 test "context budget reconciles provider input tokens without changing window" {
@@ -61,6 +65,57 @@ test "context budget reconciles provider input tokens without changing window" {
   assert_eq(actual.remaining_tokens, 123583)
   assert_eq(actual.estimated, false)
   assert_eq(actual.source, "provider-usage")
+}
+
+test "provider usage records cache calibration and compression snapshots" {
+  let model = @model.ProviderModel::{ id: "model", context_window: 8192, max_output: 1024, capabilities: [] }
+  let estimated = @context.estimate_context(
+    "system",
+    [budget_obj([("role", Json::string("user")), ("content", Json::string("hello"))])],
+    [],
+    model,
+  )
+  let calibrated = estimated.reconcile_usage(321, 200, 30).with_compression(900, 321)
+  assert_eq(calibrated.cache_read_tokens, 200)
+  assert_eq(calibrated.cache_write_tokens, 30)
+  assert_eq(calibrated.used_tokens, 321)
+  assert_eq(calibrated.remaining_tokens, 6847)
+  assert_eq(calibrated.compression_before_tokens, 900)
+  assert_eq(calibrated.compression_after_tokens, 321)
+  assert_eq(calibrated.compression_savings_tokens, 579)
+  let json = calibrated.to_json().stringify()
+  assert_true(json.contains("\"cacheReadTokens\":200"))
+  assert_true(json.contains("\"compressionSavingsTokens\":579"))
+  let anthropic = estimated.reconcile_provider_usage(321, 200, 30, true)
+  assert_eq(anthropic.used_tokens, 551)
+  assert_eq(anthropic.remaining_tokens, 6617)
+  assert_eq(anthropic.cache_read_tokens, 200)
+  assert_eq(anthropic.cache_write_tokens, 30)
+  assert_eq(anthropic.source, "provider-usage")
+}
+
+test "image bytes are estimated separately from serialized attachment metadata" {
+  let model = @model.ProviderModel::{ id: "vision", context_window: 8192, max_output: 0, capabilities: [] }
+  let plain = budget_obj([
+    ("role", Json::string("user")),
+    ("content", Json::string("看图")),
+  ])
+  let with_image = budget_obj([
+    ("role", Json::string("user")),
+    ("content", Json::string("看图")),
+    ("attachments", Json::array([
+      budget_obj([
+        ("mime", Json::string("image/png")),
+        ("sizeBytes", Json::number(4096.0, repr="4096")),
+      ]),
+    ])),
+  ])
+  let plain_budget = @context.estimate_context("", [plain], [], model)
+  let image_budget = @context.estimate_context("", [with_image], [], model)
+  assert_eq(image_budget.history_tokens, plain_budget.history_tokens)
+  assert_eq(image_budget.image_count, 1)
+  assert_eq(image_budget.image_bytes, 4096)
+  assert_true(image_budget.used_tokens > plain_budget.used_tokens)
 }
 
 test "context budget keeps unknown model window explicit" {

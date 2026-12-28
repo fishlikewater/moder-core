@@ -26,6 +26,7 @@ test "media failure codes classify provider and local media errors" {
     ("network_error", 0, "media_error"),
     ("invalid_response", 200, "media_error"),
     ("artifact_error", 0, "media_error"),
+    ("internal_error", 0, "media_error"),
     ("invalid_request", 0, "media_error"),
     ("invalid_request", 400, "provider_error"),
     ("insufficient_quota", 429, "provider_error"),

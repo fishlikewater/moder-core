@@ -35,6 +35,7 @@ fn MediaState::snapshot(self : MediaState) -> Json {
   let entries : Array[(String, Json)] = [
     ("jobId", Json::string(self.job_id)),
     ("sessionId", Json::string(self.session_id)),
+    ("kind", Json::string("media")),
     ("status", Json::string(self.status)),
     ("model", self.model_json()),
     ("prompt", Json::string(self.request.prompt)),
@@ -189,15 +190,29 @@ async fn Server::handle_media_generate(
     images: [],
     error: None,
   }
-  self.media_jobs.set(job_id, state)
-  self.pending_media_jobs.push({ provider, state })
-  success_response(id, make_object([
-    ("accepted", Json::boolean(true)),
-    ("jobId", Json::string(job_id)),
-    ("sessionId", Json::string(session_id)),
-    ("model", state.model_json()),
-    ("status", Json::string(state.status)),
-  ]))
+  match self.store.record_job_snapshot(state.snapshot(), None) {
+    @session.JobRecordRecorded => {
+      self.media_jobs.set(job_id, state)
+      self.pending_media_jobs.push({ provider, state })
+      success_response(id, make_object([
+        ("accepted", Json::boolean(true)),
+        ("jobId", Json::string(job_id)),
+        ("sessionId", Json::string(session_id)),
+        ("model", state.model_json()),
+        ("status", Json::string(state.status)),
+      ]))
+    }
+    _ =>
+      error_response(
+        id,
+        err_internal_error,
+        "internal_error: failed to persist media job",
+        make_object([
+          ("component", Json::string("media")),
+          ("jobId", Json::string(job_id)),
+        ]),
+      )
+  }
 }
 
 pub fn Server::cancel_media_job(
@@ -213,6 +228,35 @@ pub fn Server::cancel_media_job(
       true
     }
     _ => false
+  }
+}
+
+async fn Server::cancel_media_job_persisted(
+  self : Server,
+  job_id : String,
+  reason : String,
+) -> JobCancelOutcome {
+  match self.media_jobs.get(job_id) {
+    Some(state) if state.completed_at is None => {
+      match self.record_job_terminal(
+        job_id,
+        None,
+        state.session_id,
+        "media",
+        "cancelled",
+        Some(reason),
+      ) {
+        @session.JobRecordRecorded => {
+          if state.cancel_reason is None {
+            state.cancel_reason = Some(reason)
+          }
+          JobCancelled
+        }
+        @session.JobRecordAlreadyTerminal => JobCancelAlreadyTerminal
+        @session.JobRecordFailed => JobCancelPersistFailed
+      }
+    }
+    _ => JobCancelNotFound
   }
 }
 
@@ -254,6 +298,7 @@ async fn Server::finish_media_job(
   }
   state.completed_at = Some(@env.now())
   state.cancel_reason = None
+  let _ = self.store.record_job_snapshot_best_effort(state.snapshot(), None)
   self.completed_media_ids.push(state.job_id)
   if self.completed_media_ids.length() > 256 {
     self.media_jobs.remove(self.completed_media_ids.remove(0))
@@ -274,14 +319,32 @@ pub async fn Server::complete_media_job(self : Server, job : MediaJob) -> Unit {
   }
   state.status = "running"
   state.started_at = Some(@env.now())
-  self.emit_event(state.session_id, state.generation, "media/started", state.snapshot())
-  let outcome = @media.generate_image(
-    job.provider,
-    state.request,
-    self.session_directory(state.session_id),
-    state.job_id,
-    is_cancelled,
-  )
+  let started = match self.store.record_job_snapshot(state.snapshot(), None) {
+    @session.JobRecordRecorded => true
+    _ => false
+  }
+  let outcome = if !started {
+    @media.ImageGenerationOutcome::Failed(
+      @media.media_failure(
+        "内部错误：无法保存媒体任务启动状态，请重试。",
+        "internal_error",
+      ),
+    )
+  } else {
+    self.emit_event(
+      state.session_id,
+      state.generation,
+      "media/started",
+      state.snapshot(),
+    )
+    @media.generate_image(
+      job.provider,
+      state.request,
+      self.session_directory(state.session_id),
+      state.job_id,
+      is_cancelled,
+    )
+  }
   self.finish_media_job(state, outcome)
 }
 
@@ -291,6 +354,71 @@ async fn Server::dispatch_media(
   method_name : String,
   params : Map[String, Json],
 ) -> Json? {
+  if method_name == "media/capabilities" {
+    if params.length() > 0 {
+      return Some(invalid_params_response(
+        id,
+        "params",
+        "expected empty object",
+        "invalid_params: media/capabilities does not accept parameters",
+      ))
+    }
+    let image_supported = self.has_image_models()
+    let image_kind_entries : Array[(String, Json)] = [
+      ("kind", Json::string("image_generation")),
+      ("supported", Json::boolean(image_supported)),
+      ("method", Json::string("media/generate")),
+    ]
+    if !image_supported {
+      image_kind_entries.push(("reason", Json::string("provider_not_configured")))
+    }
+    return Some(success_response(id, make_object([
+      (
+        "kinds",
+        Json::array([
+          make_object(image_kind_entries),
+          make_object([
+            ("kind", Json::string("image_edit")),
+            ("supported", Json::boolean(false)),
+            ("method", Json::string("media/edit")),
+            ("reason", Json::string("provider_contract_unavailable")),
+          ]),
+          make_object([
+            ("kind", Json::string("image_variation")),
+            ("supported", Json::boolean(false)),
+            ("method", Json::string("media/variation")),
+            ("reason", Json::string("provider_contract_unavailable")),
+          ]),
+          make_object([
+            ("kind", Json::string("video_generation")),
+            ("supported", Json::boolean(false)),
+            ("method", Json::string("media/video")),
+            ("reason", Json::string("provider_contract_unavailable")),
+          ]),
+        ]),
+      ),
+    ])))
+  }
+  if method_name == "media/edit" ||
+    method_name == "media/variation" ||
+    method_name == "media/video" {
+    let kind = if method_name == "media/edit" {
+      "image_edit"
+    } else if method_name == "media/variation" {
+      "image_variation"
+    } else {
+      "video_generation"
+    }
+    return Some(error_response(
+      id,
+      err_unsupported_capability,
+      "unsupported_capability: " + kind + " is not available from the configured providers",
+      make_object([
+        ("capability", Json::string("media." + kind)),
+        ("reason", Json::string("provider_contract_unavailable")),
+      ]),
+    ))
+  }
   if method_name == "media/generate" {
     return Some(self.handle_media_generate(id, params))
   }
@@ -320,10 +448,35 @@ async fn Server::dispatch_media(
       id, "reason", "expected non-empty string", "invalid_params: reason must be a non-empty string",
     ))
   }
-  let accepted = self.cancel_media_job(job_id, reason)
-  Some(success_response(id, make_object([
-    ("jobId", Json::string(job_id)),
-    ("cancelled", Json::boolean(accepted)),
-    ("status", Json::string(state.status)),
-  ])))
+  let status_before_cancel = state.status
+  match self.cancel_media_job_persisted(job_id, reason) {
+    JobCancelled =>
+      Some(success_response(id, make_object([
+        ("jobId", Json::string(job_id)),
+        ("cancelled", Json::boolean(true)),
+        ("status", Json::string(status_before_cancel)),
+      ])))
+    JobCancelPersistFailed =>
+      Some(error_response(
+        id,
+        err_internal_error,
+        "internal_error: failed to persist media cancellation",
+        make_object([
+          ("component", Json::string("media")),
+          ("jobId", Json::string(job_id)),
+        ]),
+      ))
+    JobCancelAlreadyTerminal =>
+      Some(success_response(id, make_object([
+        ("jobId", Json::string(job_id)),
+        ("cancelled", Json::boolean(false)),
+        ("status", Json::string(status_before_cancel)),
+      ])))
+    JobCancelNotFound =>
+      Some(success_response(id, make_object([
+        ("jobId", Json::string(job_id)),
+        ("cancelled", Json::boolean(false)),
+        ("status", Json::string(status_before_cancel)),
+      ])))
+  }
 }

@@ -83,6 +83,42 @@ fn validate_error_response(response : Json) -> Unit {
   let _ = must_object(data, "error.data")
 }
 
+fn normalize_capability_response(response : Json) -> Json {
+  match response {
+    Object(outer_fields) => {
+      let outer = outer_fields.copy()
+      match outer.get("result") {
+        Some(Object(result_fields)) => {
+          let result = result_fields.copy()
+          match result.get("capabilities") {
+            Some(Object(capability_fields)) => {
+              let capabilities = capability_fields.copy()
+              capabilities.remove("sandboxInfo")
+              result.set("capabilities", Json::object(capabilities))
+              outer.set("result", Json::object(result))
+            }
+            _ => ()
+          }
+        }
+        _ => ()
+      }
+      Json::object(outer)
+    }
+    _ => response
+  }
+}
+
+fn normalize_capabilities(value : Json) -> Json {
+  match value {
+    Object(fields) => {
+      let capabilities = fields.copy()
+      capabilities.remove("sandboxInfo")
+      Json::object(capabilities)
+    }
+    _ => value
+  }
+}
+
 async test "mbp fixtures corpus parses and envelopes are consistent" {
   let root = fixtures_root()
   let files : Array[String] = [
@@ -153,7 +189,143 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 96)
+  @test.assert_eq(total_cases, 109)
+}
+
+async test "golden fixtures include job recovery and calibrated context budgets" {
+  let root = fixtures_root()
+  let session_doc = load_fixture(root, "session.json")
+  let recovered = find_case(session_doc, "job_status_recovered")
+  let recovered_result = json_field(json_field(recovered, "response"), "result")
+  @test.assert_eq(json_string_field(recovered_result, "status"), "failed")
+  @test.assert_eq(
+    json_string_field(recovered_result, "error"),
+    "job_recovery_failed",
+  )
+  let recovery = json_field(recovered_result, "recovery")
+  @test.assert_eq(json_string_field(recovery, "code"), "core_restart")
+  @test.assert_eq(json_string_field(recovery, "previousStatus"), "running")
+  let events_doc = load_fixture(root, "events.json")
+  let usage_updated = find_case(events_doc, "usage_updated")
+  let usage_params = json_field(json_field(usage_updated, "frame"), "params")
+  let usage = json_field(usage_params, "usage")
+  let turn_usage = json_field(usage_params, "turnUsage")
+  let context = json_field(usage_params, "context")
+  let window_tokens = json_number_field(context, "windowTokens")
+  let effective_window_tokens = json_number_field(
+    context,
+    "effectiveWindowTokens",
+  )
+  let reserved_output_tokens = json_number_field(context, "reservedOutputTokens")
+  let used_tokens = json_number_field(context, "usedTokens")
+  let remaining_tokens = json_number_field(context, "remainingTokens")
+  let system_tokens = json_number_field(context, "systemTokens")
+  let tool_tokens = json_number_field(context, "toolTokens")
+  let history_tokens = json_number_field(context, "historyTokens")
+  let image_tokens = json_number_field(context, "imageTokens")
+  let image_bytes = json_number_field(context, "imageBytes")
+  @test.assert_eq(effective_window_tokens, window_tokens - reserved_output_tokens)
+  let local_estimate_tokens = system_tokens + tool_tokens + history_tokens + image_tokens
+  let turn_input = json_number_field(turn_usage, "inputTokens")
+  let turn_cache_read = json_number_field(turn_usage, "cacheReadTokens")
+  let turn_cache_write = json_number_field(turn_usage, "cacheWriteTokens")
+  let calibrated = @context.ContextBudget::{
+    window_tokens: window_tokens.to_int(),
+    effective_window_tokens: effective_window_tokens.to_int(),
+    used_tokens: local_estimate_tokens.to_int(),
+    remaining_tokens: (effective_window_tokens - local_estimate_tokens).to_int(),
+    system_tokens: system_tokens.to_int(),
+    tool_tokens: tool_tokens.to_int(),
+    history_tokens: history_tokens.to_int(),
+    image_tokens: image_tokens.to_int(),
+    image_count: json_number_field(context, "imageCount").to_int(),
+    image_bytes: image_bytes.to_int(),
+    image_tokens_estimated: true,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    compression_before_tokens: 0,
+    compression_after_tokens: 0,
+    compression_savings_tokens: 0,
+    reserved_output_tokens: reserved_output_tokens.to_int(),
+    estimated: true,
+    source: "core-estimate",
+  }
+    .reconcile_provider_usage(
+      turn_input.to_int(),
+      turn_cache_read.to_int(),
+      turn_cache_write.to_int(),
+      false,
+    )
+    .with_compression(
+      json_number_field(context, "compressionBeforeTokens").to_int(),
+      json_number_field(context, "compressionAfterTokens").to_int(),
+    )
+  let calibrated_json = calibrated.to_json()
+  @test.assert_eq(
+    used_tokens,
+    json_number_field(calibrated_json, "usedTokens"),
+  )
+  @test.assert_eq(
+    remaining_tokens,
+    json_number_field(calibrated_json, "remainingTokens"),
+  )
+  @test.assert_eq(
+    json_string_field(context, "source"),
+    json_string_field(calibrated_json, "source"),
+  )
+  @test.assert_eq(
+    json_field(context, "estimated"),
+    json_field(calibrated_json, "estimated"),
+  )
+  @test.assert_eq(used_tokens, turn_input)
+  @test.assert_eq(json_number_field(context, "imageCount"), 1.0)
+  @test.assert_eq(image_bytes, 20480.0)
+  @test.assert_eq(
+    image_tokens,
+    @context.estimate_image_tokens(image_bytes.to_int()).to_double(),
+  )
+  @test.assert_eq(
+    json_field(context, "imageTokensEstimated"),
+    Json::boolean(true),
+  )
+  let compression_before = json_number_field(
+    context,
+    "compressionBeforeTokens",
+  )
+  let compression_after = json_number_field(context, "compressionAfterTokens")
+  @test.assert_eq(compression_after, local_estimate_tokens)
+  @test.assert_eq(
+    json_number_field(context, "compressionSavingsTokens"),
+    compression_before - compression_after,
+  )
+  let context_cache_read = json_number_field(context, "cacheReadTokens")
+  let context_cache_write = json_number_field(context, "cacheWriteTokens")
+  @test.assert_eq(
+    context_cache_read,
+    json_number_field(turn_usage, "cacheReadTokens"),
+  )
+  @test.assert_eq(
+    context_cache_write,
+    json_number_field(turn_usage, "cacheWriteTokens"),
+  )
+  @test.assert_eq(
+    json_number_field(usage, "cacheReadTokens") >= context_cache_read,
+    true,
+  )
+  @test.assert_eq(
+    json_number_field(usage, "cacheWriteTokens") >= context_cache_write,
+    true,
+  )
+  @test.assert_eq(
+    json_number_field(usage, "totalTokens"),
+    json_number_field(usage, "inputTokens") +
+    json_number_field(usage, "outputTokens"),
+  )
+  @test.assert_eq(
+    json_number_field(turn_usage, "totalTokens"),
+    json_number_field(turn_usage, "inputTokens") +
+    json_number_field(turn_usage, "outputTokens"),
+  )
 }
 
 async test "protocol-level fixtures match Core responses" {
@@ -172,9 +344,23 @@ async test "protocol-level fixtures match Core responses" {
     "C:/Users/<user>/.moder/sessions",
     true,
   )
-  @test.assert_eq(run_frame(fixture_server, init_frame), init_expected)
+  let actual_init = run_frame(fixture_server, init_frame)
+  @test.assert_eq(
+    normalize_capability_response(actual_init),
+    normalize_capability_response(init_expected),
+  )
+  @test.assert_eq(
+    json_field(
+      json_field(json_field(actual_init, "result"), "capabilities"),
+      "sandboxInfo",
+    ),
+    @platform.sandbox_capability_json(),
+  )
   let repeated = run_frame(fixture_server, init_frame)
-  @test.assert_eq(json_field(repeated, "result"), json_field(init_expected, "result"))
+  @test.assert_eq(
+    normalize_capability_response(repeated),
+    normalize_capability_response(init_expected),
+  )
   let custom_profile_case = find_case(
     init_doc,
     "initialize_custom_agent_profile",
@@ -187,8 +373,10 @@ async test "protocol-level fixtures match Core responses" {
     true,
   )
   @test.assert_eq(
-    run_frame(custom_profile_server, json_field(custom_profile_case, "frame")),
-    json_field(custom_profile_case, "response"),
+    normalize_capability_response(
+      run_frame(custom_profile_server, json_field(custom_profile_case, "frame")),
+    ),
+    normalize_capability_response(json_field(custom_profile_case, "response")),
   )
   let invalid_profile_case = find_case(init_doc, "error_invalid_agent_profile")
   let invalid_profile_server = @protocol.Server::new(
@@ -291,8 +479,15 @@ async test "protocol-level fixtures match Core responses" {
     json_field(expected_info_result, "serverInfo"),
   )
   @test.assert_eq(
-    json_field(info_result, "capabilities"),
-    json_field(expected_info_result, "capabilities"),
+    normalize_capabilities(json_field(info_result, "capabilities")),
+    normalize_capabilities(json_field(expected_info_result, "capabilities")),
+  )
+  @test.assert_eq(
+    json_field(
+      json_field(info_result, "capabilities"),
+      "sandboxInfo",
+    ),
+    @platform.sandbox_capability_json(),
   )
   @test.assert_eq(json_number_field(info_result, "uptimeMs") >= 0.0, true)
   let shutdown_case = find_case(server_doc, "server_shutdown")

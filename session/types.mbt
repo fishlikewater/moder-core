@@ -14,6 +14,18 @@ pub fn make_json_object(entries : Array[(String, Json)]) -> Json {
   Json::object(map)
 }
 
+pub(all) enum JobRecordOutcome {
+  JobRecordRecorded
+  JobRecordAlreadyTerminal
+  JobRecordFailed
+}
+
+pub(all) struct JobSnapshotUpdate {
+  record_id : String
+  job_alias : String?
+  snapshot : Json
+}
+
 pub(all) struct Usage {
   input_tokens : Int
   output_tokens : Int

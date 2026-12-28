@@ -70,6 +70,24 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let generation = job.session_generation
   let turn_id = job.turn_id
   server.set_status(session_id, generation, "busy")
+  if !server.remember_job_terminal(
+    turn_id,
+    session_id,
+    "turn",
+    "running",
+    None,
+  ) {
+    server.finish_turn(
+      job,
+      "error",
+      error=make_obj([
+        ("code", Json::string("internal_error")),
+        ("message", Json::string("failed to persist turn running state")),
+        ("retryable", Json::boolean(false)),
+      ]),
+    )
+    return
+  }
   server.emit_session_updated(session_id, generation)
   let started_at = @env.now()
   let started_entries : Array[(String, Json)] = [
@@ -91,7 +109,18 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     "turn/started",
     make_obj(started_entries),
   )
-  server.begin_derived_turn_background(session_id, turn_id, generation)
+  if !server.begin_derived_turn_background(session_id, turn_id, generation) {
+    server.finish_turn(
+      job,
+      "error",
+      error=make_obj([
+        ("code", Json::string("internal_error")),
+        ("message", Json::string("failed to persist background job")),
+        ("retryable", Json::boolean(false)),
+      ]),
+    )
+    return
+  }
   let on_delta : async (String, String) -> Unit = async fn(
     channel : String,
     delta : String,
@@ -220,6 +249,8 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let mut failure : @model.ProviderFailure? = None
   let mut current_context : @context.ContextBudget? = None
   let mut compacted = false
+  let mut compression_before_tokens = 0
+  let mut compression_after_tokens = 0
   let provider_telemetry : Array[Json] = []
   let mut messages = @context.build_messages(
     server.events(session_id),
@@ -250,6 +281,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     )
     match @context.ContextPolicy::default().decide(estimated_context, compacted).action {
       @context.ContextAction::Compact => {
+        compression_before_tokens = estimated_context.used_tokens
         server.emit_event(
           session_id,
           generation,
@@ -271,6 +303,11 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             turn_system_text,
           )
           context_meter.reset(messages)
+          compression_after_tokens = context_meter.budget(
+            system_tokens,
+            tool_tokens,
+            context_model,
+          ).used_tokens
           continue
         } else {
           failure = Some({
@@ -323,7 +360,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         }
         telemetry_entries.push(("retries", @protocol.json_int(result.telemetry.retries)))
         provider_telemetry.push(make_obj(telemetry_entries))
-        current_context = Some(estimated_context.reconcile(result.input_tokens))
+        current_context = Some(
+          estimated_context
+            .reconcile_provider_usage(
+              result.input_tokens,
+              result.cache_read_tokens,
+              result.cache_write_tokens,
+              job.provider.kind == "anthropic",
+            )
+            .with_compression(compression_before_tokens, compression_after_tokens),
+        )
         let step_usage : @session.Usage = {
           input_tokens: result.input_tokens,
           output_tokens: result.output_tokens,
@@ -587,14 +633,17 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             ("usage", session_usage.to_json()),
             ("turnUsage", turn_usage.to_json()),
           ]
+          let terminal_context = match current_context {
+            Some(context) => context
+            None =>
+              context_meter
+                .budget(system_tokens, tool_tokens, context_model)
+                .with_compression(compression_before_tokens, compression_after_tokens)
+          }
           usage_entries.push(
             (
               "context",
-              context_meter.budget(
-                system_tokens,
-                tool_tokens,
-                context_model,
-              ).to_json(),
+              terminal_context.to_json(),
             ),
           )
           usage_entries.push(("providerTelemetry", Json::array(provider_telemetry)))

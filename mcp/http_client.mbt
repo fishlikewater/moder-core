@@ -139,7 +139,14 @@ async fn http_notify(
   timeout_ms : Int,
   is_cancelled : () -> Bool,
 ) -> Bool {
+  if @async.is_being_cancelled() || is_cancelled() {
+    return false
+  }
   conn.io_lock.acquire()
+  if @async.is_being_cancelled() || is_cancelled() {
+    conn.io_lock.release()
+    return false
+  }
   if conn.closed || conn.broken {
     conn.io_lock.release()
     return false
@@ -174,7 +181,14 @@ async fn http_rpc(
   timeout_ms : Int,
   is_cancelled : () -> Bool,
 ) -> RpcOutcome {
+  if @async.is_being_cancelled() || is_cancelled() {
+    return RpcCancelled
+  }
   conn.io_lock.acquire()
+  if @async.is_being_cancelled() || is_cancelled() {
+    conn.io_lock.release()
+    return RpcCancelled
+  }
   if conn.closed || conn.broken {
     conn.io_lock.release()
     return RpcBroken("MCP http connection is closed")
@@ -200,10 +214,13 @@ async fn http_rpc(
         let doc_opt = if content_type.to_lower().contains("text/event-stream") {
           select_jsonrpc_response(parse_sse_messages(text), request_id)
         } else {
-          parse_json_option(text)
+          match parse_json_option(text) {
+            Some(doc) => select_jsonrpc_response([doc], request_id)
+            None => None
+          }
         }
         match doc_opt {
-          None => rpc = RpcError("MCP HTTP response missing")
+          None => rpc = RpcError("MCP HTTP response missing or mismatched id")
           Some(doc) =>
             match jsonrpc_error_message(doc) {
               Some(message) => rpc = RpcError(message)
@@ -231,10 +248,26 @@ async fn http_rpc(
   rpc
 }
 
+pub async fn mcp_http_request(
+  conn : HttpConnection,
+  method_name : String,
+  params : Json,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  match http_rpc(conn, method_name, params, timeout_ms, is_cancelled) {
+    RpcResult(result) => bounded_mcp_request_result(method_name, result)
+    RpcError(message) => McpUpstreamError(message)
+    RpcTimeout => McpTimeout
+    RpcCancelled => McpCancelled
+    RpcBroken(message) => McpBroken(message)
+  }
+}
+
 async fn http_connect(
   config : McpServerConfig,
   timeout_ms : Int,
-) -> (HttpConnection?, Array[McpTool], Array[String], String) {
+) -> (HttpConnection?, Array[McpTool], Array[McpResource], Array[McpPrompt], Array[String], String) {
   let headers : Map[String, String] = Map([])
   for key, value in config.headers {
     headers.set(key, value)
@@ -257,10 +290,10 @@ async fn http_connect(
     never_cancelled,
   ) {
     RpcResult(result) => parse_mcp_capabilities(result)
-    RpcError(message) => return (None, [], [], message)
-    RpcTimeout => return (None, [], [], "MCP initialize timed out")
-    RpcCancelled => return (None, [], [], "MCP initialize cancelled")
-    RpcBroken(message) => return (None, [], [], message)
+    RpcError(message) => return (None, [], [], [], [], message)
+    RpcTimeout => return (None, [], [], [], [], "MCP initialize timed out")
+    RpcCancelled => return (None, [], [], [], [], "MCP initialize cancelled")
+    RpcBroken(message) => return (None, [], [], [], [], message)
   }
   if !http_notify(
     conn,
@@ -269,16 +302,37 @@ async fn http_connect(
     timeout_ms,
     never_cancelled,
   ) {
-    return (None, [], [], "MCP initialized notification failed")
+    return (None, [], [], [], [], "MCP initialized notification failed")
   }
-  match http_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
-    RpcResult(result) => {
-      let tools = parse_mcp_tools(result, config.name)
-      (Some(conn), tools, capabilities, "")
+  let mut tools : Array[McpTool] = []
+  if capabilities.contains("tools") {
+    match http_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(result) => tools = parse_mcp_tools(result, config.name)
+      RpcError(message) => return (None, [], [], [], [], message)
+      RpcTimeout => return (None, [], [], [], [], "MCP tools/list timed out")
+      RpcCancelled => return (None, [], [], [], [], "MCP tools/list cancelled")
+      RpcBroken(message) => return (None, [], [], [], [], message)
     }
-    RpcError(message) => (None, [], [], message)
-    RpcTimeout => (None, [], [], "MCP tools/list timed out")
-    RpcCancelled => (None, [], [], "MCP tools/list cancelled")
-    RpcBroken(message) => (None, [], [], message)
   }
+  let mut resources : Array[McpResource] = []
+  if capabilities.contains("resources") {
+    match http_rpc(conn, "resources/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(result) => resources = parse_mcp_resources(result)
+      RpcError(message) => return (None, [], [], [], [], message)
+      RpcTimeout => return (None, [], [], [], [], "MCP resources/list timed out")
+      RpcCancelled => return (None, [], [], [], [], "MCP resources/list cancelled")
+      RpcBroken(message) => return (None, [], [], [], [], message)
+    }
+  }
+  let mut prompts : Array[McpPrompt] = []
+  if capabilities.contains("prompts") {
+    match http_rpc(conn, "prompts/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(result) => prompts = parse_mcp_prompts(result)
+      RpcError(message) => return (None, [], [], [], [], message)
+      RpcTimeout => return (None, [], [], [], [], "MCP prompts/list timed out")
+      RpcCancelled => return (None, [], [], [], [], "MCP prompts/list cancelled")
+      RpcBroken(message) => return (None, [], [], [], [], message)
+    }
+  }
+  (Some(conn), tools, resources, prompts, capabilities, "")
 }

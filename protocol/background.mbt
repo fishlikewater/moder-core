@@ -14,6 +14,165 @@ async fn Server::append_handler_event(
   }
 }
 
+priv struct BackgroundCancelTarget {
+  map_key : String
+  job : @subagent.BackgroundJob
+  record_id : String
+  actor_turn_id : String?
+  notify : Bool
+}
+
+fn Server::background_record_id(
+  self : Server,
+  map_key : String,
+  job : @subagent.BackgroundJob,
+) -> String {
+  match self.background_record_ids.get(map_key) {
+    Some(value) => value
+    None => job.id
+  }
+}
+
+fn Server::background_map_key_for_id(self : Server, id : String) -> String? {
+  if self.background_jobs.contains(id) {
+    return Some(id)
+  }
+  for map_key, job in self.background_jobs {
+    if self.background_record_id(map_key, job) == id || job.id == id {
+      return Some(map_key)
+    }
+  }
+  None
+}
+
+fn Server::background_cancel_target(
+  self : Server,
+  map_key : String,
+  job : @subagent.BackgroundJob,
+  notify : Bool,
+) -> BackgroundCancelTarget {
+  let mut actor_turn_id : String? = None
+  if job.kind == "subagent" && !job.actor_session_id.is_empty() {
+    match self.active_turns.get(job.actor_session_id) {
+      Some(active) =>
+        if active.turn_id == job.actor_turn_id || job.actor_turn_id.is_empty() {
+          actor_turn_id = Some(active.turn_id)
+        }
+      None => ()
+    }
+  }
+  {
+    map_key,
+    job,
+    record_id: self.background_record_id(map_key, job),
+    actor_turn_id,
+    notify,
+  }
+}
+
+fn background_push_update(
+  updates : Array[@session.JobSnapshotUpdate],
+  update : @session.JobSnapshotUpdate,
+) -> Unit {
+  for existing in updates {
+    if existing.record_id == update.record_id {
+      return
+    }
+  }
+  updates.push(update)
+}
+
+fn background_cancel_updates(
+  targets : Array[BackgroundCancelTarget],
+  reason : String,
+  extra : Array[@session.JobSnapshotUpdate],
+) -> Array[@session.JobSnapshotUpdate] {
+  let updates : Array[@session.JobSnapshotUpdate] = []
+  for update in extra {
+    background_push_update(updates, update)
+  }
+  for target in targets {
+    match target.actor_turn_id {
+      Some(turn_id) =>
+        background_push_update(updates, {
+          record_id: turn_id,
+          job_alias: None,
+          snapshot: job_terminal_snapshot(
+            turn_id,
+            target.job.actor_session_id,
+            "turn",
+            "cancelled",
+            Some(reason),
+          ),
+        })
+      None => ()
+    }
+    background_push_update(updates, {
+      record_id: target.record_id,
+      job_alias:
+        if target.record_id != target.job.id {
+          Some(target.job.id)
+        } else {
+          None
+        },
+      snapshot: job_terminal_snapshot(
+        target.record_id,
+        target.job.session_id,
+        "background:" + target.job.kind,
+        "cancelled",
+        Some(reason),
+      ),
+    })
+  }
+  updates
+}
+
+async fn Server::apply_background_cancel_targets(
+  self : Server,
+  targets : Array[BackgroundCancelTarget],
+  reason : String,
+) -> Unit {
+  for target in targets {
+    let still_current = match self.background_jobs.get(target.map_key) {
+      Some(job) =>
+        job.id == target.job.id &&
+        self.background_record_id(target.map_key, job) == target.record_id
+      None => false
+    }
+    if still_current {
+      let _ = self.background_jobs.remove(target.map_key)
+    }
+    self.background_record_ids.remove(target.map_key)
+    if still_current && target.job.kind == "bash" {
+      @platform.terminate_process_tree(target.job.pid)
+    }
+    match target.actor_turn_id {
+      Some(turn_id) =>
+        match self.active_turns.get(target.job.actor_session_id) {
+          Some(active) =>
+            if active.turn_id == turn_id {
+              active.cancelled = true
+              self.cancel_reverse_for_turn(
+                target.job.actor_session_id,
+                turn_id,
+                reason,
+              )
+            }
+          None => ()
+        }
+      None => ()
+    }
+    if target.notify {
+      self.append_handler_event(
+        target.job.session_id,
+        target.job.generation,
+        "background/updated",
+        @subagent.background_event_data(target.job, "cancelled"),
+      )
+    }
+  }
+}
+
 pub async fn Server::start_background_shell(
   self : Server,
   session_id : String,
@@ -42,32 +201,50 @@ pub async fn Server::start_background_shell(
     turn_id,
   ) {
     (Some(job), None) => {
-      self.background_jobs.set(job.id, job)
-      self.emit_event(
-        session_id,
-        generation,
-        "background/updated",
-        @subagent.background_event_data(job, "running"),
-      )
-      let _ = self.run_lifecycle_hook(
-        session_id,
-        generation,
-        "BackgroundStart",
-        Some(turn_id),
+      match self.record_job_terminal(
+        job.id,
         None,
+        job.session_id,
+        "background:" + job.kind,
+        "running",
         None,
-        fn() { false },
-      )
-      (
-        Some(
-          "background job started: " +
-          job.id +
-          " (artifact: " +
-          job.artifact_path +
-          ")",
-        ),
-        None,
-      )
+      ) {
+        @session.JobRecordRecorded => {
+          self.background_jobs.set(job.id, job)
+          self.background_record_ids.set(job.id, job.id)
+          self.emit_event(
+            session_id,
+            generation,
+            "background/updated",
+            @subagent.background_event_data(job, "running"),
+          )
+          let _ = self.run_lifecycle_hook(
+            session_id,
+            generation,
+            "BackgroundStart",
+            Some(turn_id),
+            None,
+            None,
+            fn() { false },
+          )
+          (
+            Some(
+              "background job started: " +
+              job.id +
+              " (artifact: " +
+              job.artifact_path +
+              ")",
+            ),
+            None,
+          )
+        }
+        _ => {
+          if job.kind == "bash" {
+            @platform.terminate_process_tree(job.pid)
+          }
+          (None, Some("failed to persist background job"))
+        }
+      }
     }
     (None, Some(message)) => (None, Some(message))
     _ => (None, Some("failed to start background shell"))
@@ -75,27 +252,32 @@ pub async fn Server::start_background_shell(
 }
 
 pub async fn Server::poll_background_jobs(self : Server) -> Unit {
-  let jobs : Array[@subagent.BackgroundJob] = []
-  for _id, job in self.background_jobs {
+  let jobs : Array[(String, @subagent.BackgroundJob)] = []
+  for map_key, job in self.background_jobs {
     if job.kind == "bash" {
-      jobs.push(job)
+      jobs.push((map_key, job))
     }
   }
-  for job in jobs {
-    if self.background_jobs.contains(job.id) {
+  for entry in jobs {
+    let map_key = entry.0
+    let job = entry.1
+    if self.background_jobs.contains(map_key) {
       match @subagent.job_exit_code(job) {
         Some(code) => {
-          match self.background_jobs.get(job.id) {
+          match self.background_jobs.get(map_key) {
             Some(current) =>
               if current.kind == "bash" && current.status == "running" {
-                let _ = self.background_jobs.remove(job.id)
+                let record_id = self.background_record_id(map_key, current)
+                let _ = self.background_jobs.remove(map_key)
+                self.background_record_ids.remove(map_key)
                 let status = if code == 0 {
                   "completed"
                 } else {
                   "failed"
                 }
-                self.remember_job_terminal(
-                  job.id,
+                let _ = self.record_job_terminal_best_effort(
+                  record_id,
+                  if record_id != job.id { Some(job.id) } else { None },
                   job.session_id,
                   "background:" + job.kind,
                   status,
@@ -131,46 +313,24 @@ async fn Server::cancel_background_job_with_notify(
   id : String,
   reason : String,
   notify : Bool,
-) -> Bool {
-  let job_opt = self.background_jobs.get(id)
-  match job_opt {
-    Some(job) => {
-      let _ = self.background_jobs.remove(id)
-      if job.kind == "bash" {
-        @platform.terminate_process_tree(job.pid)
-      } else if job.kind == "subagent" && !job.actor_session_id.is_empty() {
-        match self.active_turns.get(job.actor_session_id) {
-          Some(active) =>
-            if active.turn_id == job.actor_turn_id ||
-              job.actor_turn_id.is_empty() {
-              active.cancelled = true
-              self.cancel_reverse_for_turn(
-                job.actor_session_id,
-                active.turn_id,
-                reason,
-              )
-            }
-          None => ()
-        }
-      }
-      if notify {
-        self.append_handler_event(
-          job.session_id,
-          job.generation,
-          "background/updated",
-          @subagent.background_event_data(job, "cancelled"),
-        )
-      }
-      self.remember_job_terminal(
-        job.id,
-        job.session_id,
-        "background:" + job.kind,
-        "cancelled",
-        Some(reason),
-      )
-      true
+) -> JobCancelOutcome {
+  let map_key = match self.background_map_key_for_id(id) {
+    Some(value) => value
+    None => return JobCancelNotFound
+  }
+  let job = match self.background_jobs.get(map_key) {
+    Some(value) => value
+    None => return JobCancelNotFound
+  }
+  let target = self.background_cancel_target(map_key, job, notify)
+  let updates = background_cancel_updates([target], reason, [])
+  match self.store.record_job_snapshots(updates) {
+    @session.JobRecordRecorded => {
+      self.apply_background_cancel_targets([target], reason)
+      JobCancelled
     }
-    None => false
+    @session.JobRecordAlreadyTerminal => JobCancelAlreadyTerminal
+    @session.JobRecordFailed => JobCancelPersistFailed
   }
 }
 
@@ -179,7 +339,10 @@ pub async fn Server::cancel_background_job(
   id : String,
   reason : String,
 ) -> Bool {
-  self.cancel_background_job_with_notify(id, reason, true)
+  match self.cancel_background_job_with_notify(id, reason, true) {
+    JobCancelled => true
+    _ => false
+  }
 }
 
 pub async fn Server::cancel_background_jobs_for_parent_turn(
@@ -187,18 +350,95 @@ pub async fn Server::cancel_background_jobs_for_parent_turn(
   session_id : String,
   turn_id : String,
   reason : String,
-) -> Unit {
-  let ids : Array[String] = []
-  for id, job in self.background_jobs {
+) -> Bool {
+  match self.cancel_background_jobs_for_parent_turn_with_updates(
+    session_id,
+    turn_id,
+    reason,
+    [],
+  ) {
+    JobCancelPersistFailed => false
+    _ => true
+  }
+}
+
+async fn Server::cancel_background_jobs_for_parent_turn_with_updates(
+  self : Server,
+  session_id : String,
+  turn_id : String,
+  reason : String,
+  extra : Array[@session.JobSnapshotUpdate],
+) -> JobCancelOutcome {
+  let targets : Array[BackgroundCancelTarget] = []
+  for map_key, job in self.background_jobs {
     if (job.session_id == session_id && job.parent_turn_id == turn_id) ||
       (job.kind == "subagent" &&
       job.actor_session_id == session_id &&
       job.actor_turn_id == turn_id) {
-      ids.push(id)
+      targets.push(self.background_cancel_target(map_key, job, true))
     }
   }
-  for id in ids {
-    let _ = self.cancel_background_job(id, reason)
+  if targets.is_empty() && extra.is_empty() {
+    return JobCancelNotFound
+  }
+  let updates = background_cancel_updates(targets, reason, extra)
+  match self.store.record_job_snapshots(updates) {
+    @session.JobRecordRecorded => {
+      self.apply_background_cancel_targets(targets, reason)
+      JobCancelled
+    }
+    @session.JobRecordAlreadyTerminal => JobCancelAlreadyTerminal
+    @session.JobRecordFailed => JobCancelPersistFailed
+  }
+}
+
+async fn Server::cancel_active_turn(
+  self : Server,
+  session_id : String,
+  turn_id : String,
+  reason : String,
+) -> JobCancelOutcome {
+  match self.active_turns.get(session_id) {
+    Some(active) =>
+      if active.turn_id != turn_id {
+        return JobCancelNotFound
+      }
+    None => return JobCancelNotFound
+  }
+  match self.store.find_job_snapshot(turn_id) {
+    Some(snapshot) if job_json_is_terminal(snapshot) =>
+      return JobCancelAlreadyTerminal
+    _ => ()
+  }
+  let update : @session.JobSnapshotUpdate = {
+    record_id: turn_id,
+    job_alias: None,
+    snapshot: job_terminal_snapshot(
+      turn_id,
+      session_id,
+      "turn",
+      "cancelled",
+      Some(reason),
+    ),
+  }
+  match self.cancel_background_jobs_for_parent_turn_with_updates(
+    session_id,
+    turn_id,
+    reason,
+    [update],
+  ) {
+    JobCancelled => {
+      match self.active_turns.get(session_id) {
+        Some(active) =>
+          if active.turn_id == turn_id {
+            active.cancelled = true
+            self.cancel_reverse_for_turn(session_id, turn_id, reason)
+          }
+        None => ()
+      }
+      JobCancelled
+    }
+    outcome => outcome
   }
 }
 
@@ -206,19 +446,41 @@ pub async fn Server::cancel_background_jobs_for_session(
   self : Server,
   session_id : String,
   reason : String,
-) -> Unit {
-  let targets : Array[(String, Bool)] = []
-  for id, job in self.background_jobs {
+) -> Bool {
+  match self.cancel_background_jobs_for_session_outcome(session_id, reason) {
+    JobCancelPersistFailed => false
+    _ => true
+  }
+}
+
+async fn Server::cancel_background_jobs_for_session_outcome(
+  self : Server,
+  session_id : String,
+  reason : String,
+) -> JobCancelOutcome {
+  let targets : Array[BackgroundCancelTarget] = []
+  for map_key, job in self.background_jobs {
     if job.session_id == session_id || job.actor_session_id == session_id {
-      targets.push((id, job.session_id != session_id))
+      targets.push(
+        self.background_cancel_target(
+          map_key,
+          job,
+          job.session_id != session_id,
+        ),
+      )
     }
   }
-  for target in targets {
-    let _ = self.cancel_background_job_with_notify(
-      target.0,
-      reason,
-      target.1,
-    )
+  if targets.is_empty() {
+    return JobCancelNotFound
+  }
+  let updates = background_cancel_updates(targets, reason, [])
+  match self.store.record_job_snapshots(updates) {
+    @session.JobRecordRecorded => {
+      self.apply_background_cancel_targets(targets, reason)
+      JobCancelled
+    }
+    @session.JobRecordAlreadyTerminal => JobCancelAlreadyTerminal
+    @session.JobRecordFailed => JobCancelPersistFailed
   }
 }
 
@@ -226,11 +488,30 @@ pub async fn Server::handle_request_cancel(
   self : Server,
   params : Map[String, Json],
 ) -> Unit {
+  let reason = match params.get("reason") {
+    Some(String(value)) if !value.is_empty() => value
+    _ => "cancelled"
+  }
   match params.get("id") {
     Some(raw_id) => {
+      let request_key = compact_request_key(raw_id)
+      if self.mcp_requests.contains(request_key) {
+        self.mcp_requests.set(request_key, true)
+        return
+      }
       match self.compact_requests.get(compact_request_key(raw_id)) {
         Some(job) => {
-          job.cancelled = true
+          match self.record_job_terminal(
+            job.job_id,
+            Some(job.request_key),
+            job.session_id,
+            "compact",
+            "cancelled",
+            Some(reason),
+          ) {
+            @session.JobRecordRecorded => job.cancelled = true
+            _ => ()
+          }
           return
         }
         None => ()
@@ -239,7 +520,17 @@ pub async fn Server::handle_request_cancel(
         String(value) =>
           match self.active_compacts.get(value) {
             Some(job) => {
-              job.cancelled = true
+              match self.record_job_terminal(
+                job.job_id,
+                Some(job.request_key),
+                job.session_id,
+                "compact",
+                "cancelled",
+                Some(reason),
+              ) {
+                @session.JobRecordRecorded => job.cancelled = true
+                _ => ()
+              }
               return
             }
             None => ()
@@ -253,18 +544,14 @@ pub async fn Server::handle_request_cancel(
     Some(String(value)) if !value.is_empty() => value
     _ => return
   }
-  let reason = match params.get("reason") {
-    Some(String(value)) if !value.is_empty() => value
-    _ => "cancelled"
-  }
   if self.cancel_reverse_request(cancel_id, reason) {
     return
   }
   if self.media_jobs.contains(cancel_id) {
-    let _ = self.cancel_media_job(cancel_id, reason)
+    let _ = self.cancel_media_job_persisted(cancel_id, reason)
     return
   }
-  if self.background_jobs.contains(cancel_id) {
+  if self.background_map_key_for_id(cancel_id) is Some(_) {
     let _ = self.cancel_background_job(cancel_id, reason)
     return
   }
@@ -273,8 +560,11 @@ pub async fn Server::handle_request_cancel(
       if meta.kind == "subagent" || meta.kind == "background" {
         match self.active_turns.get(cancel_id) {
           Some(active) => {
-            active.cancelled = true
-            self.cancel_reverse_for_turn(cancel_id, active.turn_id, reason)
+            let _ = self.cancel_active_turn(
+              cancel_id,
+              active.turn_id,
+              reason,
+            )
           }
           None => ()
         }
@@ -288,21 +578,21 @@ pub async fn Server::begin_derived_turn_background(
   session_id : String,
   turn_id : String,
   generation : UInt64,
-) -> Unit {
+) -> Bool {
   if !self.is_generation_current(session_id, generation) {
-    return
+    return false
   }
   let meta = match self.store.get_meta(session_id) {
     Some(value) => value
-    None => return
+    None => return false
   }
   if meta.kind != "subagent" && meta.kind != "background" {
-    return
+    return true
   }
   match self.active_turns.get(session_id) {
     Some(active) =>
       if active.turn_id == turn_id && active.cancelled {
-        return
+        return true
       }
     None => ()
   }
@@ -336,13 +626,14 @@ pub async fn Server::begin_derived_turn_background(
         }
       None => ()
     }
-    return
+    return true
   }
   let summary = if meta.title.trim().is_empty() {
     "subagent"
   } else {
     meta.title
   }
+  let record_id = self.next_id("bg")
   let job : @subagent.BackgroundJob = {
     id: session_id,
     session_id: event_session,
@@ -357,13 +648,27 @@ pub async fn Server::begin_derived_turn_background(
     actor_turn_id: turn_id,
     status: "running",
   }
-  self.background_jobs.set(job.id, job)
-  self.emit_event(
+  match self.record_job_terminal(
+    record_id,
+    Some(job.id),
     job.session_id,
-    job.generation,
-    "background/updated",
-    @subagent.background_event_data(job, "running"),
-  )
+    "background:subagent",
+    "running",
+    None,
+  ) {
+    @session.JobRecordRecorded => {
+      self.background_jobs.set(job.id, job)
+      self.background_record_ids.set(job.id, record_id)
+      self.emit_event(
+        job.session_id,
+        job.generation,
+        "background/updated",
+        @subagent.background_event_data(job, "running"),
+      )
+      true
+    }
+    _ => false
+  }
 }
 
 pub async fn Server::finish_derived_turn_background(
@@ -375,9 +680,12 @@ pub async fn Server::finish_derived_turn_background(
   match job_opt {
     Some(job) =>
       if job.kind == "subagent" && job.actor_session_id == session_id {
+        let record_id = self.background_record_id(session_id, job)
         let _ = self.background_jobs.remove(session_id)
-        self.remember_job_terminal(
-          job.id,
+        self.background_record_ids.remove(session_id)
+        let _ = self.record_job_terminal_best_effort(
+          record_id,
+          Some(job.id),
           job.session_id,
           "background:subagent",
           if status == "completed" { "completed" } else if status == "cancelled" { "cancelled" } else { "failed" },
@@ -474,6 +782,20 @@ pub async fn Server::create_subagent_turn(
     cancelled: false,
     goal_continuation: false,
   })
+  match self.record_job_terminal(
+    turn_id,
+    None,
+    child_session_id,
+    "turn",
+    "queued",
+    None,
+  ) {
+    @session.JobRecordRecorded => ()
+    _ => {
+      self.active_turns.remove(child_session_id)
+      return (None, Some("failed to persist subagent turn"))
+    }
+  }
   let _ = self.run_lifecycle_hook(
     child_session_id,
     child_generation,

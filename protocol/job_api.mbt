@@ -19,6 +19,29 @@ fn job_filter_session(params : Map[String, Json]) -> String? {
   }
 }
 
+fn job_json_is_terminal(snapshot : Json) -> Bool {
+  match snapshot {
+    Object(fields) =>
+      match fields.get("status") {
+        Some(String(status)) =>
+          status == "completed" || status == "failed" || status == "cancelled"
+        _ => false
+      }
+    _ => false
+  }
+}
+
+fn Server::job_snapshot_preferring_terminal(
+  self : Server,
+  job_id : String,
+  fallback : Json,
+) -> Json {
+  match self.store.find_job_snapshot(job_id) {
+    Some(snapshot) if job_json_is_terminal(snapshot) => snapshot
+    _ => fallback
+  }
+}
+
 fn job_matches_session(session_id : String, filter : String?) -> Bool {
   match filter {
     Some(value) => value == session_id
@@ -28,33 +51,49 @@ fn job_matches_session(session_id : String, filter : String?) -> Bool {
 
 fn Server::job_snapshots(self : Server, session_filter : String?) -> Array[Json] {
   let result : Array[Json] = []
-  for id, job in self.background_jobs {
-    if job_matches_session(job.session_id, session_filter) {
-      result.push(job_json(id, job.session_id, "background:" + job.kind, job.status))
+  let seen : Map[String, Bool] = Map([])
+  for map_key, job in self.background_jobs {
+    let job_id = self.background_record_id(map_key, job)
+    if job_matches_session(job.session_id, session_filter) && !seen.contains(job_id) {
+      result.push(self.job_snapshot_preferring_terminal(
+        job_id,
+        job_json(job_id, job.session_id, "background:" + job.kind, job.status),
+      ))
+      seen.set(job_id, true)
     }
   }
   for id, state in self.media_jobs {
-    if job_matches_session(state.session_id, session_filter) {
-      result.push(job_json(id, state.session_id, "media", state.status))
+    if job_matches_session(state.session_id, session_filter) && !seen.contains(id) {
+      result.push(self.job_snapshot_preferring_terminal(
+        id,
+        job_json(id, state.session_id, "media", state.status),
+      ))
+      seen.set(id, true)
     }
   }
   for session_id, active in self.active_turns {
-    if job_matches_session(session_id, session_filter) {
-      result.push(job_json(active.turn_id, session_id, "turn", "running"))
+    if job_matches_session(session_id, session_filter) && !seen.contains(active.turn_id) {
+      result.push(self.job_snapshot_preferring_terminal(
+        active.turn_id,
+        job_json(active.turn_id, session_id, "turn", "running"),
+      ))
+      seen.set(active.turn_id, true)
     }
   }
   for session_id, compact in self.active_compacts {
-    if job_matches_session(session_id, session_filter) {
-      result.push(job_json(compact.request_key, session_id, "compact", "running"))
+    if job_matches_session(session_id, session_filter) && !seen.contains(compact.job_id) {
+      result.push(self.job_snapshot_preferring_terminal(
+        compact.job_id,
+        job_json(compact.job_id, session_id, "compact", "running"),
+      ))
+      seen.set(compact.job_id, true)
     }
   }
-  for _id, snapshot in self.job_history {
-    match snapshot {
-      Object(map) => {
-        let session_id = match map.get("sessionId") { Some(String(value)) => value; _ => "" }
-        if job_matches_session(session_id, session_filter) {
-          result.push(snapshot)
-        }
+  for snapshot in self.store.job_snapshots(session_filter) {
+    match job_snapshot_id(snapshot) {
+      Some(job_id) if !seen.contains(job_id) => {
+        result.push(snapshot)
+        seen.set(job_id, true)
       }
       _ => ()
     }
@@ -62,9 +101,36 @@ fn Server::job_snapshots(self : Server, session_filter : String?) -> Array[Json]
   result
 }
 
+fn job_snapshot_id(snapshot : Json) -> String? {
+  match snapshot {
+    Object(fields) =>
+      match fields.get("jobId") {
+        Some(String(value)) if !value.trim().is_empty() => Some(value)
+        _ => None
+      }
+    _ => None
+  }
+}
+
 fn Server::find_job_snapshot(self : Server, job_id : String) -> Json? {
-  match self.background_jobs.get(job_id) {
-    Some(job) => return Some(job_json(job.id, job.session_id, "background:" + job.kind, job.status))
+  match self.store.find_job_snapshot(job_id) {
+    Some(snapshot) if job_json_is_terminal(snapshot) => return Some(snapshot)
+    _ => ()
+  }
+  match self.background_map_key_for_id(job_id) {
+    Some(map_key) =>
+      match self.background_jobs.get(map_key) {
+        Some(job) =>
+          return Some(
+            job_json(
+              self.background_record_id(map_key, job),
+              job.session_id,
+              "background:" + job.kind,
+              job.status,
+            ),
+          )
+        None => ()
+      }
     None => ()
   }
   match self.media_jobs.get(job_id) {
@@ -77,11 +143,11 @@ fn Server::find_job_snapshot(self : Server, job_id : String) -> Json? {
     }
   }
   for session_id, compact in self.active_compacts {
-    if compact.request_key == job_id {
-      return Some(job_json(job_id, session_id, "compact", "running"))
+    if compact.job_id == job_id || compact.request_key == job_id {
+      return Some(job_json(compact.job_id, session_id, "compact", "running"))
     }
   }
-  match self.job_history.get(job_id) {
+  match self.store.find_job_snapshot(job_id) {
     Some(snapshot) => return Some(snapshot)
     None => ()
   }
@@ -94,6 +160,7 @@ async fn Server::handle_job_api(
   method_name : String,
   params : Map[String, Json],
 ) -> Json? {
+  self.store.ensure_loaded()
   if method_name == "job/list" {
     let jobs = self.job_snapshots(job_filter_session(params))
     return Some(success_response(id, make_object([
@@ -126,31 +193,64 @@ async fn Server::handle_job_api(
       Some(String(value)) if !value.trim().is_empty() => value.trim().to_owned()
       _ => "cancelled_by_client"
     }
-    let mut cancelled = self.cancel_media_job(job_id, reason)
-    if !cancelled {
-      cancelled = self.cancel_background_job(job_id, reason)
+    let mut cancelled = false
+    let mut persist_failed = false
+    match self.cancel_media_job_persisted(job_id, reason) {
+      JobCancelled => cancelled = true
+      JobCancelPersistFailed => persist_failed = true
+      JobCancelAlreadyTerminal => ()
+      JobCancelNotFound => ()
     }
-    if !cancelled {
+    if !cancelled && !persist_failed {
+      match self.cancel_background_job_with_notify(job_id, reason, true) {
+        JobCancelled => cancelled = true
+        JobCancelPersistFailed => persist_failed = true
+        JobCancelAlreadyTerminal => ()
+        JobCancelNotFound => ()
+      }
+    }
+    if !cancelled && !persist_failed {
       for session_id, active in self.active_turns {
         if active.turn_id == job_id {
-          active.cancelled = true
-          self.cancel_reverse_for_turn(session_id, active.turn_id, reason)
-          self.cancel_background_jobs_for_parent_turn(
-            session_id,
-            active.turn_id,
-            reason,
-          )
-          cancelled = true
+          match self.cancel_active_turn(session_id, active.turn_id, reason) {
+            JobCancelled => cancelled = true
+            JobCancelPersistFailed => persist_failed = true
+            _ => ()
+          }
         }
       }
     }
-    if !cancelled {
-      for _session_id, compact in self.active_compacts {
-        if compact.request_key == job_id {
-          compact.cancelled = true
-          cancelled = true
+    if !cancelled && !persist_failed {
+      for session_id, compact in self.active_compacts {
+        if compact.job_id == job_id || compact.request_key == job_id {
+          match self.record_job_terminal(
+            compact.job_id,
+            Some(compact.request_key),
+            session_id,
+            "compact",
+            "cancelled",
+            Some(reason),
+          ) {
+            @session.JobRecordRecorded => {
+              compact.cancelled = true
+              cancelled = true
+            }
+            @session.JobRecordFailed => persist_failed = true
+            _ => ()
+          }
         }
       }
+    }
+    if persist_failed {
+      return Some(error_response(
+        id,
+        err_internal_error,
+        "internal_error: failed to persist job cancellation",
+        make_object([
+          ("component", Json::string("job")),
+          ("jobId", Json::string(job_id)),
+        ]),
+      ))
     }
     return Some(success_response(id, make_object([
       ("jobId", Json::string(job_id)),

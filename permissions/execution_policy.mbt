@@ -78,8 +78,8 @@ pub fn execution_policy_denies(
     policy.network == "deny" {
     return Some("network_access_denied")
   }
-  if policy.sandbox == "platform" {
-    return Some("sandbox_unavailable")
+  if policy.sandbox == "platform" && !@platform.sandbox_available() {
+    return Some("sandbox_unavailable: " + @platform.sandbox_unavailable_reason())
   }
   None
 }

@@ -1,6 +1,7 @@
 pub(all) struct CompactJob {
   request_id : Json
   request_key : String
+  job_id : String
   session_id : String
   generation : UInt64
   provider : @model.ProviderConfig
@@ -67,9 +68,11 @@ pub async fn Server::handle_session_compact(
   let (prompt, dropped_before) = @context.compact_prompt(events, 8)
   let request_key = compact_request_key(id)
   let generation = self.session_generation(session_id)
+  let job_id = self.next_id("compact")
   let job : CompactJob = {
     request_id: id,
     request_key: request_key,
+    job_id: job_id,
     session_id: session_id,
     generation: generation,
     provider: provider,
@@ -78,20 +81,41 @@ pub async fn Server::handle_session_compact(
     dropped_before: dropped_before,
     cancelled: false,
   }
-  self.active_compacts.set(session_id, job)
-  self.compact_requests.set(request_key, job)
-  self.pending_compact_jobs.push(job)
-  let _ = self.run_lifecycle_hook(
+  match self.record_job_terminal(
+    job.job_id,
+    Some(request_key),
     session_id,
-    generation,
-    "CompactionStart",
+    "compact",
+    "queued",
     None,
-    None,
-    None,
-    fn() { false },
-  )
-  self.defer_response = true
-  Json::null()
+  ) {
+    @session.JobRecordRecorded => {
+      self.active_compacts.set(session_id, job)
+      self.compact_requests.set(request_key, job)
+      self.pending_compact_jobs.push(job)
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "CompactionStart",
+        None,
+        None,
+        None,
+        fn() { false },
+      )
+      self.defer_response = true
+      Json::null()
+    }
+    _ =>
+      error_response(
+        id,
+        err_internal_error,
+        "internal_error: failed to persist compact job",
+        make_object([
+          ("component", Json::string("compact")),
+          ("sessionId", Json::string(session_id)),
+        ]),
+      )
+  }
 }
 
 pub async fn Server::compact_for_turn(
@@ -202,6 +226,20 @@ pub async fn Server::complete_compact_job(
   job : CompactJob,
 ) -> Json {
   let session_id = job.session_id
+  let mut started = false
+  let mut persist_failed = false
+  match self.record_job_terminal(
+    job.job_id,
+    Some(job.request_key),
+    session_id,
+    "compact",
+    "running",
+    None,
+  ) {
+    @session.JobRecordRecorded => started = true
+    @session.JobRecordFailed => persist_failed = true
+    @session.JobRecordAlreadyTerminal => ()
+  }
   let noop : async (String, String) -> Unit = async fn(_channel, _delta) {
     @async.sleep(0)
   }
@@ -209,21 +247,35 @@ pub async fn Server::complete_compact_job(
     job.cancelled ||
     !self.is_generation_current(session_id, job.generation) ||
     self.is_shutdown_requested()
-  let outcome = try {
-    @model.stream_chat(
-      job.provider,
-      job.model_id,
-      job.prompt,
-      "You are a concise conversation summarizer.",
-      noop,
-      is_cancelled,
-    )
-  } catch {
-    _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
+  let outcome = if !started {
+    @model.ModelOutcome::Failed(@model.ProviderFailure::network())
+  } else {
+    try {
+      @model.stream_chat(
+        job.provider,
+        job.model_id,
+        job.prompt,
+        "You are a concise conversation summarizer.",
+        noop,
+        is_cancelled,
+      )
+    } catch {
+      _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
+    }
   }
   self.output_lock.acquire()
   let notifications : Array[Json] = []
-  let response = if job.cancelled ||
+  let response = if persist_failed {
+    error_response(
+      job.request_id,
+      err_internal_error,
+      "internal_error: failed to persist compact running state",
+      make_object([
+        ("component", Json::string("compact")),
+        ("sessionId", Json::string(session_id)),
+      ]),
+    )
+  } else if job.cancelled ||
     !self.is_generation_current(session_id, job.generation) {
     if !self.store.exists(session_id) {
       session_not_found_response(job.request_id, session_id)
@@ -235,6 +287,16 @@ pub async fn Server::complete_compact_job(
         Server::compact_cancelled_data(),
       )
     }
+  } else if !started {
+    error_response(
+      job.request_id,
+      err_internal_error,
+      "internal_error: compact job is already terminal",
+      make_object([
+        ("component", Json::string("compact")),
+        ("sessionId", Json::string(session_id)),
+      ]),
+    )
   } else {
     match outcome {
       @model.ModelOutcome::Ok(result) => {
@@ -301,8 +363,9 @@ pub async fn Server::complete_compact_job(
         )
     }
   }
-  self.remember_job_terminal(
-    job.request_key,
+  let _ = self.record_job_terminal_best_effort(
+    job.job_id,
+    Some(job.request_key),
     session_id,
     "compact",
     if job.cancelled || !self.is_generation_current(session_id, job.generation) {
@@ -321,7 +384,7 @@ pub async fn Server::complete_compact_job(
   )
   match self.active_compacts.get(session_id) {
     Some(current) =>
-      if current.request_key == job.request_key {
+      if current.job_id == job.job_id {
         self.active_compacts.remove(session_id)
       }
     None => ()

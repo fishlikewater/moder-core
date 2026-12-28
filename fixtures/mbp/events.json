@@ -171,7 +171,7 @@
       "name": "usage_updated",
       "direction": "core->bridge",
       "method": "usage/updated",
-      "notes": "usage 为会话累计，turnUsage 为该回合累计；totalTokens = inputTokens + outputTokens",
+      "notes": "单次请求，缓存已计入 inputTokens。usage 为会话累计，turnUsage 为回合累计；压缩前后为本地估算，usedTokens 按本次模型输入量校准。",
       "frame": {
         "jsonrpc": "2.0",
         "method": "usage/updated",
@@ -183,16 +183,37 @@
           "usage": {
             "inputTokens": 1200,
             "outputTokens": 340,
-            "cacheReadTokens": 0,
-            "cacheWriteTokens": 0,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 50,
             "totalTokens": 1540
           },
           "turnUsage": {
             "inputTokens": 900,
             "outputTokens": 120,
-            "cacheReadTokens": 0,
-            "cacheWriteTokens": 0,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 50,
             "totalTokens": 1020
+          },
+          "context": {
+            "windowTokens": 128000,
+            "effectiveWindowTokens": 123904,
+            "usedTokens": 900,
+            "remainingTokens": 123004,
+            "systemTokens": 300,
+            "toolTokens": 41,
+            "historyTokens": 90,
+            "imageTokens": 256,
+            "imageCount": 1,
+            "imageBytes": 20480,
+            "imageTokensEstimated": true,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 50,
+            "compressionBeforeTokens": 900,
+            "compressionAfterTokens": 687,
+            "compressionSavingsTokens": 213,
+            "reservedOutputTokens": 4096,
+            "estimated": false,
+            "source": "provider-usage"
           }
         }
       }

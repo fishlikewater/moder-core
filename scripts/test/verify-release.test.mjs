@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { platformKey, releaseContract } from "../build.mjs";
+import { readVersion } from "../build-info.mjs";
+import { createTarGz, packCorePackage, readTarGz } from "../package-format.mjs";
+import { parseVerifyArgs, verifyReleaseDirectory } from "../verify-release.mjs";
+
+const REPOSITORY_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
+
+function hash(buffer) {
+  return createHash("sha256").update(buffer).digest("hex");
+}
+
+function makeRelease(root, platforms = ["win32-x64", "linux-x64", "darwin-arm64"]) {
+  const version = "0.1.7";
+  const contract = releaseContract(REPOSITORY_ROOT);
+  const archives = [];
+  for (const platform of platforms) {
+    const binaryName = platform.startsWith("win32") ? "moder-core.exe" : "moder-core";
+    const binary = Buffer.from(`binary-${platform}`);
+    const binaryPath = path.join(root, `${platform}-${binaryName}`);
+    writeFileSync(binaryPath, binary);
+    const archivePath = path.join(root, `moder-core-${version}-${platform}.tar.gz`);
+    const packed = packCorePackage({
+      binaryPath,
+      binaryName,
+      archivePath,
+      manifest: {
+        schemaVersion: 1,
+        name: "moder-core",
+        version,
+        mbpVersion: "mbp/1",
+        platform,
+        binary: binaryName,
+        binarySha256: "",
+        contract: { ...contract },
+      },
+      mtime: 1700000000,
+    });
+    archives.push({ name: path.basename(archivePath), hash: packed.archiveSha256 });
+  }
+  writeFileSync(
+    path.join(root, "SHA256SUMS"),
+    `${archives.map((item) => `${item.hash}  ${item.name}`).join("\n")}\n`,
+    "utf8",
+  );
+  return { version, archives };
+}
+
+function rewriteManifest(root, archiveName, mutate) {
+  const archivePath = path.join(root, archiveName);
+  const files = readTarGz(readFileSync(archivePath));
+  const manifest = JSON.parse(files.get("manifest.json").toString("utf8"));
+  mutate(manifest);
+  const binaryName = [...files.keys()].find((name) => name !== "manifest.json");
+  writeFileSync(
+    archivePath,
+    createTarGz([
+      { name: "manifest.json", data: Buffer.from(`${JSON.stringify(manifest)}\n`) },
+      { name: binaryName, data: files.get(binaryName) },
+    ]),
+  );
+  const sumsPath = path.join(root, "SHA256SUMS");
+  const sums = readFileSync(sumsPath, "utf8")
+    .split(/\r?\n/)
+    .map((line) =>
+      line.endsWith(`  ${archiveName}`)
+        ? `${hash(readFileSync(archivePath))}  ${archiveName}`
+        : line,
+    )
+    .join("\n");
+  writeFileSync(sumsPath, sums, "utf8");
+}
+
+test("release verifier accepts valid archives and exact SHA256SUMS", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-"));
+  try {
+    const release = makeRelease(root);
+    assert.deepEqual(verifyReleaseDirectory({ directory: root, version: release.version }), {
+      ok: true,
+      version: release.version,
+      platforms: ["win32-x64", "linux-x64", "darwin-arm64"],
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier rejects missing, tampered, extra and mismatched assets", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-errors-"));
+  try {
+    const release = makeRelease(root);
+    rmSync(path.join(root, release.archives[0].name));
+    assert.throws(
+      () => verifyReleaseDirectory({ directory: root, version: release.version }),
+      /missing release archives/,
+    );
+
+    makeRelease(root);
+    const sumsPath = path.join(root, "SHA256SUMS");
+    writeFileSync(sumsPath, readFileSync(sumsPath, "utf8").replace(/^./, "0"), "utf8");
+    assert.throws(
+      () => verifyReleaseDirectory({ directory: root, version: release.version }),
+      /SHA256SUMS mismatch/,
+    );
+
+    makeRelease(root);
+    writeFileSync(path.join(root, "moder-core-0.1.7-unknown.tar.gz"), "extra", "utf8");
+    assert.throws(
+      () => verifyReleaseDirectory({ directory: root, version: release.version }),
+      /unexpected release archives/,
+    );
+
+    makeRelease(root);
+    const badRoot = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-bad-"));
+    try {
+      const bad = makeRelease(badRoot, ["linux-x64"]);
+      const manifestArchive = path.join(badRoot, bad.archives[0].name);
+      const files = readTarGz(readFileSync(manifestArchive));
+      const manifest = JSON.parse(files.get("manifest.json").toString("utf8"));
+      manifest.platform = "win32-x64";
+      const binaryName = [...files.keys()].find((name) => name !== "manifest.json");
+      writeFileSync(
+        manifestArchive,
+        createTarGz([
+          { name: "manifest.json", data: Buffer.from(`${JSON.stringify(manifest)}\n`) },
+          { name: binaryName, data: files.get(binaryName) },
+        ]),
+      );
+      writeFileSync(path.join(badRoot, "SHA256SUMS"), `${hash(readFileSync(manifestArchive))}  ${bad.archives[0].name}\n`, "utf8");
+      assert.throws(
+        () => verifyReleaseDirectory({ directory: badRoot, version: bad.version, platforms: ["linux-x64"] }),
+        /manifest mismatch/,
+      );
+    } finally {
+      rmSync(badRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier parses release version and platform options", () => {
+  assert.deepEqual(parseVerifyArgs(["--release", "v0.1.7", "--dir", "assets", "--platforms", "linux-x64", "--smoke-platform", "linux-x64"]), {
+    directory: "assets",
+    version: "0.1.7",
+    release: "v0.1.7",
+    platforms: ["linux-x64"],
+    smokePlatform: "linux-x64",
+    current: false,
+  });
+  assert.equal(parseVerifyArgs(["--current"]).current, true);
+});
+
+test("release verifier CLI --current verifies and smoke-tests the native build", () => {
+  const platform = platformKey();
+  const version = readVersion(REPOSITORY_ROOT);
+  const archiveName = `moder-core-${version}-${platform}.tar.gz`;
+  const sourceArchive = path.join(REPOSITORY_ROOT, "dist", archiveName);
+  assert.equal(
+    existsSync(sourceArchive),
+    true,
+    `missing ${archiveName}; build the current platform package before running release tests`,
+  );
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-current-"));
+  try {
+    const archivePath = path.join(root, archiveName);
+    copyFileSync(sourceArchive, archivePath);
+    writeFileSync(
+      path.join(root, "SHA256SUMS"),
+      `${hash(readFileSync(archivePath))}  ${archiveName}\n`,
+      "utf8",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [path.join(REPOSITORY_ROOT, "scripts", "verify-release.mjs"), "--dir", root, "--current"],
+      {
+        cwd: REPOSITORY_ROOT,
+        encoding: "utf8",
+        windowsHide: true,
+      },
+    );
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      ok: true,
+      version,
+      platforms: [platform],
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier rejects a renamed platform binary", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-binary-"));
+  try {
+    const release = makeRelease(root, ["win32-x64"]);
+    const archiveName = release.archives[0].name;
+    const archivePath = path.join(root, archiveName);
+    const files = readTarGz(readFileSync(archivePath));
+    const manifest = JSON.parse(files.get("manifest.json").toString("utf8"));
+    const customPath = path.join(root, "custom-name.exe");
+    writeFileSync(customPath, files.get("moder-core.exe"));
+    const packed = packCorePackage({
+      binaryPath: customPath,
+      binaryName: "custom-name.exe",
+      archivePath,
+      manifest: {
+        ...manifest,
+        binary: "custom-name.exe",
+        binarySha256: "",
+      },
+      mtime: 1700000000,
+    });
+    const sumsPath = path.join(root, "SHA256SUMS");
+    const sums = readFileSync(sumsPath, "utf8")
+      .split(/\r?\n/)
+      .map((line) => (line.endsWith(`  ${archiveName}`) ? `${packed.archiveSha256}  ${archiveName}` : line))
+      .join("\n");
+    writeFileSync(sumsPath, sums, "utf8");
+    assert.throws(
+      () => verifyReleaseDirectory({ directory: root, version: release.version, platforms: ["win32-x64"] }),
+      /binary name mismatch/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier requires the manifest schema version and contract digests", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-contract-"));
+  try {
+    const cases = [
+      [
+        "missing contract",
+        (manifest) => {
+          delete manifest.contract;
+        },
+        /manifest contract missing/,
+      ],
+      [
+        "schema version",
+        (manifest) => {
+          manifest.schemaVersion = 999;
+        },
+        /manifest mismatch/,
+      ],
+      [
+        "schema digest",
+        (manifest) => {
+          manifest.contract.schemaSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*schemaSha256/,
+      ],
+      [
+        "fixture digest",
+        (manifest) => {
+          manifest.contract.fixturesSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*fixturesSha256/,
+      ],
+      [
+        "fixture count",
+        (manifest) => {
+          manifest.contract.fixtureCount += 1;
+        },
+        /manifest contract mismatch.*fixtureCount/,
+      ],
+    ];
+    for (const [label, mutate, expectedError] of cases) {
+      const release = makeRelease(root, ["win32-x64"]);
+      rewriteManifest(root, release.archives[0].name, mutate);
+      assert.throws(
+        () =>
+          verifyReleaseDirectory({
+            directory: root,
+            version: release.version,
+            platforms: ["win32-x64"],
+          }),
+        expectedError,
+        label,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

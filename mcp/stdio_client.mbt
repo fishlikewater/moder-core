@@ -147,7 +147,14 @@ async fn stdio_notify(
   if conn.closed || conn.broken {
     return false
   }
+  if @async.is_being_cancelled() {
+    return false
+  }
   conn.io_lock.acquire()
+  if @async.is_being_cancelled() {
+    conn.io_lock.release()
+    return false
+  }
   let mut written = false
   if !conn.closed && !conn.broken {
     let frame = rpc_notification_frame(method_name, params)
@@ -172,7 +179,14 @@ async fn stdio_rpc(
   if conn.closed || conn.broken {
     return RpcBroken("MCP server connection is closed")
   }
+  if @async.is_being_cancelled() || is_cancelled() {
+    return RpcCancelled
+  }
   conn.io_lock.acquire()
+  if @async.is_being_cancelled() || is_cancelled() {
+    conn.io_lock.release()
+    return RpcCancelled
+  }
   if conn.closed || conn.broken {
     conn.io_lock.release()
     return RpcBroken("MCP server connection is closed")
@@ -254,11 +268,27 @@ async fn stdio_rpc(
   outcome
 }
 
+pub async fn mcp_stdio_request(
+  conn : StdioConnection,
+  method_name : String,
+  params : Json,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  match stdio_rpc(conn, method_name, params, timeout_ms, is_cancelled) {
+    RpcResult(result) => bounded_mcp_request_result(method_name, result)
+    RpcError(message) => McpUpstreamError(message)
+    RpcTimeout => McpTimeout
+    RpcCancelled => McpCancelled
+    RpcBroken(message) => McpBroken(message)
+  }
+}
+
 async fn stdio_connect(
   config : McpServerConfig,
   cwd : String,
   timeout_ms : Int,
-) -> (StdioConnection?, Array[McpTool], Array[String], String) {
+) -> (StdioConnection?, Array[McpTool], Array[McpResource], Array[McpPrompt], Array[String], String) {
   let working_dir = if cwd.is_empty() { "." } else { cwd }
   let (launch_command, launch_args, launch_env) = resolve_windows_mcp_launch(
     config.command,
@@ -299,7 +329,7 @@ async fn stdio_connect(
   }
   let process = match spawned {
     Some(value) => value
-    None => return (None, [], [], "failed to start MCP server")
+    None => return (None, [], [], [], [], "failed to start MCP server")
   }
   let conn : StdioConnection = {
     process: process,
@@ -324,19 +354,19 @@ async fn stdio_connect(
     RpcResult(result) => parse_mcp_capabilities(result)
     RpcError(message) => {
       close_stdio(conn)
-      return (None, [], [], message)
+      return (None, [], [], [], [], message)
     }
     RpcTimeout => {
       close_stdio(conn)
-      return (None, [], [], "MCP initialize timed out")
+      return (None, [], [], [], [], "MCP initialize timed out")
     }
     RpcCancelled => {
       close_stdio(conn)
-      return (None, [], [], "MCP initialize cancelled")
+      return (None, [], [], [], [], "MCP initialize cancelled")
     }
     RpcBroken(message) => {
       close_stdio(conn)
-      return (None, [], [], message)
+      return (None, [], [], [], [], message)
     }
   }
   if !stdio_notify(
@@ -345,28 +375,73 @@ async fn stdio_connect(
     mcp_make_object([]),
   ) {
     close_stdio(conn)
-    return (None, [], [], "MCP initialized notification failed")
+    return (None, [], [], [], [], "MCP initialized notification failed")
   }
-  match stdio_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
-    RpcResult(result) => {
-      let tools = parse_mcp_tools(result, config.name)
-      (Some(conn), tools, capabilities, "")
-    }
-    RpcError(message) => {
-      close_stdio(conn)
-      (None, [], [], message)
-    }
-    RpcTimeout => {
-      close_stdio(conn)
-      (None, [], [], "MCP tools/list timed out")
-    }
-    RpcCancelled => {
-      close_stdio(conn)
-      (None, [], [], "MCP tools/list cancelled")
-    }
-    RpcBroken(message) => {
-      close_stdio(conn)
-      (None, [], [], message)
+  let mut tools : Array[McpTool] = []
+  if capabilities.contains("tools") {
+    match stdio_rpc(conn, "tools/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(result) => tools = parse_mcp_tools(result, config.name)
+      RpcError(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
+      RpcTimeout => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP tools/list timed out")
+      }
+      RpcCancelled => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP tools/list cancelled")
+      }
+      RpcBroken(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
     }
   }
+  let mut resources : Array[McpResource] = []
+  if capabilities.contains("resources") {
+    match stdio_rpc(conn, "resources/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(value) => resources = parse_mcp_resources(value)
+      RpcError(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
+      RpcTimeout => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP resources/list timed out")
+      }
+      RpcCancelled => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP resources/list cancelled")
+      }
+      RpcBroken(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
+    }
+  }
+  let mut prompts : Array[McpPrompt] = []
+  if capabilities.contains("prompts") {
+    match stdio_rpc(conn, "prompts/list", mcp_make_object([]), timeout_ms, never_cancelled) {
+      RpcResult(value) => prompts = parse_mcp_prompts(value)
+      RpcError(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
+      RpcTimeout => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP prompts/list timed out")
+      }
+      RpcCancelled => {
+        close_stdio(conn)
+        return (None, [], [], [], [], "MCP prompts/list cancelled")
+      }
+      RpcBroken(message) => {
+        close_stdio(conn)
+        return (None, [], [], [], [], message)
+      }
+    }
+  }
+  (Some(conn), tools, resources, prompts, capabilities, "")
 }

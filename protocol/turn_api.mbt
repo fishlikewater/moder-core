@@ -261,11 +261,6 @@ async fn Server::enqueue_turn(
       ]),
     )
   }
-  match rewrite_source {
-    Some(source) => self.truncate_before_turn(session_id, source, rewrite_index)
-    None => ()
-  }
-  self.queue_hook_audits(session_id, None, hook_outcome.audits)
   let system_text = if hook_outcome.contexts.length() > 0 {
     let builder = StringBuilder()
     builder.write_string(base_system_text)
@@ -279,6 +274,28 @@ async fn Server::enqueue_turn(
     builder.to_string()
   } else {
     base_system_text
+  }
+  let mut rewrite_original : Array[@session.SessionEvent]? = None
+  match rewrite_source {
+    Some(source) => {
+      if !self.rewrite_history_before_turn(
+        session_id,
+        source,
+        rewrite_index,
+      ) {
+        return error_response(
+          id,
+          err_internal_error,
+          "internal_error: failed to persist turn history rewrite",
+          make_object([
+            ("component", Json::string("turn")),
+            ("sessionId", Json::string(session_id)),
+          ]),
+        )
+      }
+      rewrite_original = Some(source)
+    }
+    None => ()
   }
   let turn_id = self.next_id("turn")
   let message_id = self.next_id("msg")
@@ -307,6 +324,67 @@ async fn Server::enqueue_turn(
     attachments: attachments,
     goal_continuation: false,
   })
+  let persisted = match self.record_job_terminal(
+    turn_id,
+    None,
+    session_id,
+    "turn",
+    "queued",
+    None,
+  ) {
+    @session.JobRecordRecorded => true
+    _ => false
+  }
+  if !persisted {
+    let mut pending_index = 0
+    while pending_index < self.pending_jobs.length() {
+      if self.pending_jobs[pending_index].turn_id == turn_id {
+        let _ = self.pending_jobs.remove(pending_index)
+        break
+      }
+      pending_index = pending_index + 1
+    }
+    match self.active_turns.get(session_id) {
+      Some(active) =>
+        if active.turn_id == turn_id {
+          self.active_turns.remove(session_id)
+        }
+      None => ()
+    }
+    match rewrite_original {
+      Some(source) =>
+        if !self.store.replace_events(session_id, source) {
+          return error_response(
+            id,
+            err_internal_error,
+            "internal_error: failed to persist turn job and restore history",
+            make_object([
+              ("component", Json::string("turn")),
+              ("sessionId", Json::string(session_id)),
+            ]),
+          )
+        }
+      None => ()
+    }
+    return error_response(
+      id,
+      err_internal_error,
+      "internal_error: failed to persist turn job",
+      make_object([
+        ("component", Json::string("turn")),
+        ("sessionId", Json::string(session_id)),
+      ]),
+    )
+  }
+  match rewrite_original {
+    Some(source) =>
+      self.discard_stale_pending_notifications(
+        session_id,
+        history_kept_seq(source, rewrite_index),
+      )
+    None => ()
+  }
+  self.queue_hook_audits(session_id, None, hook_outcome.audits)
   success_response(
     id,
     make_object([
@@ -452,25 +530,39 @@ fn Server::discard_stale_pending_notifications(
   self.pending_notifications = kept
 }
 
-async fn Server::truncate_before_turn(
+async fn Server::rewrite_history_before_turn(
   self : Server,
   session_id : String,
   events : Array[@session.SessionEvent],
   target_index : Int,
-) -> Unit {
+) -> Bool {
   let prefix : Array[@session.SessionEvent] = []
   let mut index = 0
   while index < events.length() && index < target_index {
     prefix.push(events[index])
     index = index + 1
   }
-  let _ = self.store.replace_events(session_id, prefix)
-  let last_valid_seq = if prefix.length() > 0 {
-    prefix[prefix.length() - 1].seq
-  } else {
+  self.store.replace_events(session_id, prefix)
+}
+
+fn history_kept_seq(
+  events : Array[@session.SessionEvent],
+  target_index : Int,
+) -> Int {
+  if target_index <= 0 || events.is_empty() {
     0
+  } else {
+    let kept = if target_index < events.length() {
+      target_index
+    } else {
+      events.length()
+    }
+    if kept > 0 {
+      events[kept - 1].seq
+    } else {
+      0
+    }
   }
-  self.discard_stale_pending_notifications(session_id, last_valid_seq)
 }
 
 fn validate_turn_id_param(
@@ -668,18 +760,33 @@ async fn Server::handle_turn_interrupt(
         None => true
       }
       if matches {
-        active.cancelled = true
-        self.cancel_reverse_for_turn(
+        match self.cancel_active_turn(
           session_id,
           active.turn_id,
           "turn_interrupted",
-        )
-        self.cancel_background_jobs_for_parent_turn(
-          session_id,
-          active.turn_id,
-          "turn_interrupted",
-        )
-        success_response(id, make_object([("interrupted", Json::boolean(true))]))
+        ) {
+          JobCancelled =>
+            success_response(
+              id,
+              make_object([("interrupted", Json::boolean(true))]),
+            )
+          JobCancelPersistFailed =>
+            error_response(
+              id,
+              err_internal_error,
+              "internal_error: failed to persist turn interruption",
+              make_object([
+                ("component", Json::string("turn")),
+                ("sessionId", Json::string(session_id)),
+                ("turnId", Json::string(active.turn_id)),
+              ]),
+            )
+          _ =>
+            success_response(
+              id,
+              make_object([("interrupted", Json::boolean(false))]),
+            )
+        }
       } else {
         success_response(id, make_object([("interrupted", Json::boolean(false))]))
       }

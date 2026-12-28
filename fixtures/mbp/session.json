@@ -98,7 +98,7 @@
       "name": "session_load",
       "direction": "bridge->core",
       "method": "session/load",
-      "notes": "replay.status 为 ok 或 repaired。序号空洞不代表历史损坏；修复时检查 recovery.historyTruncated 和 interruptedTurnId。",
+      "notes": "replay.status 为 ok 或 repaired。序号空洞不代表历史损坏；修复时检查 recovery.historyTruncated 和 interruptedTurnId。job/status 的 queued/running 快照在 Core 重启后恢复为 failed，并通过 recovery.code=core_restart 说明原因；已接受取消的任务保留 cancelled 和取消原因，首次终态不会被后续活动或终态更新覆盖。",
       "frame": {
         "jsonrpc": "2.0",
         "id": 2,
@@ -211,8 +211,8 @@
           "usage": {
             "inputTokens": 1200,
             "outputTokens": 340,
-            "cacheReadTokens": 0,
-            "cacheWriteTokens": 0,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 50,
             "totalTokens": 1540
           },
           "goal": {
@@ -453,6 +453,113 @@
             "src/a.ts"
           ],
           "failed": []
+        }
+      }
+    },
+    {
+      "name": "job_list",
+      "direction": "bridge->core",
+      "method": "job/list",
+      "notes": "列出指定会话的任务快照，包含已持久化的终态与取消原因",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 20,
+        "method": "job/list",
+        "params": {
+          "sessionId": "sess_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 20,
+        "result": {
+          "jobs": [
+            {
+              "jobId": "turn_01HZY0000000001",
+              "sessionId": "sess_01HZY0000000001",
+              "kind": "turn",
+              "status": "cancelled",
+              "error": "user_cancelled"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "job_status_cancelled",
+      "direction": "bridge->core",
+      "method": "job/status",
+      "notes": "首次终态不可被后续完成覆盖，取消原因保持一致",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "method": "job/status",
+        "params": {
+          "jobId": "turn_01HZY0000000001"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 21,
+        "result": {
+          "jobId": "turn_01HZY0000000001",
+          "sessionId": "sess_01HZY0000000001",
+          "kind": "turn",
+          "status": "cancelled",
+          "error": "user_cancelled"
+        }
+      }
+    },
+    {
+      "name": "job_cancel",
+      "direction": "bridge->core",
+      "method": "job/cancel",
+      "notes": "取消活动任务并记录取消原因；重复取消或终态后取消返回 cancelled:false",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "method": "job/cancel",
+        "params": {
+          "jobId": "turn_01HZY0000000001",
+          "reason": "user_cancelled"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 22,
+        "result": {
+          "jobId": "turn_01HZY0000000001",
+          "cancelled": true
+        }
+      }
+    },
+    {
+      "name": "job_status_recovered",
+      "direction": "bridge->core",
+      "method": "job/status",
+      "notes": "Core 重启后将遗留的 running 快照恢复为 failed，并通过 recovery 字段说明原状态",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 23,
+        "method": "job/status",
+        "params": {
+          "jobId": "turn_recovered_01"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 23,
+        "result": {
+          "jobId": "turn_recovered_01",
+          "sessionId": "sess_01HZY0000000001",
+          "kind": "turn",
+          "status": "failed",
+          "error": "job_recovery_failed",
+          "recovery": {
+            "code": "core_restart",
+            "previousStatus": "running",
+            "reason": "job was active when Core stopped"
+          }
         }
       }
     }

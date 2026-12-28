@@ -113,14 +113,32 @@ async fn Server::handle_goal_set(
     created_at: created_at,
     updated_at: now,
   }
+  let previous_goal = meta.goal
   meta.goal = Some(next_goal)
-  self.cancel_pending_goal_continuation(session_id)
   if !self.store.update_meta(session_id) {
+    meta.goal = previous_goal
     return error_response(
       id,
       err_internal_error,
       "internal_error: failed to persist goal",
       make_object([("component", Json::string("session"))]),
+    )
+  }
+  if !self.cancel_pending_goal_continuation(session_id) {
+    meta.goal = previous_goal
+    let rolled_back = self.store.update_meta(session_id)
+    return error_response(
+      id,
+      err_internal_error,
+      if rolled_back {
+        "internal_error: failed to persist goal cancellation"
+      } else {
+        "internal_error: failed to persist goal cancellation and rollback"
+      },
+      make_object([
+        ("component", Json::string("goal")),
+        ("sessionId", Json::string(session_id)),
+      ]),
     )
   }
   self.emit_goal_event(session_id, next_goal)
@@ -155,16 +173,33 @@ async fn Server::handle_goal_status_transition(
     created_at: goal.created_at,
     updated_at: @env.now(),
   }
+  let previous_goal = meta.goal
   meta.goal = Some(next_goal)
-  if target_status == "paused" {
-    self.cancel_pending_goal_continuation(session_id)
-  }
   if !self.store.update_meta(session_id) {
+    meta.goal = previous_goal
     return error_response(
       id,
       err_internal_error,
       "internal_error: failed to persist goal",
       make_object([("component", Json::string("session"))]),
+    )
+  }
+  if target_status == "paused" &&
+    !self.cancel_pending_goal_continuation(session_id) {
+    meta.goal = previous_goal
+    let rolled_back = self.store.update_meta(session_id)
+    return error_response(
+      id,
+      err_internal_error,
+      if rolled_back {
+        "internal_error: failed to persist goal cancellation"
+      } else {
+        "internal_error: failed to persist goal cancellation and rollback"
+      },
+      make_object([
+        ("component", Json::string("goal")),
+        ("sessionId", Json::string(session_id)),
+      ]),
     )
   }
   self.emit_goal_event(session_id, next_goal)
@@ -198,14 +233,32 @@ async fn Server::handle_goal_clear(
     created_at: goal.created_at,
     updated_at: @env.now(),
   }
+  let previous_goal = meta.goal
   meta.goal = None
-  self.cancel_pending_goal_continuation(session_id)
   if !self.store.update_meta(session_id) {
+    meta.goal = previous_goal
     return error_response(
       id,
       err_internal_error,
       "internal_error: failed to persist goal",
       make_object([("component", Json::string("session"))]),
+    )
+  }
+  if !self.cancel_pending_goal_continuation(session_id) {
+    meta.goal = previous_goal
+    let rolled_back = self.store.update_meta(session_id)
+    return error_response(
+      id,
+      err_internal_error,
+      if rolled_back {
+        "internal_error: failed to persist goal cancellation"
+      } else {
+        "internal_error: failed to persist goal cancellation and rollback"
+      },
+      make_object([
+        ("component", Json::string("goal")),
+        ("sessionId", Json::string(session_id)),
+      ]),
     )
   }
   self.emit_goal_event(session_id, cancelled)

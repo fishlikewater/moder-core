@@ -100,6 +100,7 @@
         "result": {
           "jobId": "media_01HZY0000000001",
           "sessionId": "sess_01HZY0000000001",
+          "kind": "media",
           "status": "running",
           "model": {
             "providerId": "p1",
@@ -134,6 +135,7 @@
         "result": {
           "jobId": "media_01HZY0000000001",
           "sessionId": "sess_01HZY0000000001",
+          "kind": "media",
           "status": "completed",
           "model": {
             "providerId": "p1",
@@ -175,6 +177,7 @@
         "result": {
           "jobId": "media_01HZY0000000002",
           "sessionId": "sess_01HZY0000000001",
+          "kind": "media",
           "status": "failed",
           "model": {
             "providerId": "p1",
@@ -201,7 +204,7 @@
       "name": "media_cancel",
       "direction": "bridge->core",
       "method": "media/cancel",
-      "notes": "取消请求被接受，最终状态由 media/completed 确认；终态后再次取消返回 cancelled:false",
+      "notes": "取消请求被接受并持久化 cancelled，最终状态由 media/completed 确认；终态后再次取消返回 cancelled:false",
       "frame": {
         "jsonrpc": "2.0",
         "id": 6,
@@ -234,6 +237,7 @@
           "seq": 20,
           "ts": 1765760001010,
           "jobId": "media_01HZY0000000001",
+          "kind": "media",
           "status": "running",
           "model": {
             "providerId": "p1",
@@ -262,6 +266,7 @@
           "seq": 21,
           "ts": 1765760002000,
           "jobId": "media_01HZY0000000001",
+          "kind": "media",
           "status": "completed",
           "model": {
             "providerId": "p1",
@@ -297,6 +302,7 @@
           "seq": 23,
           "ts": 1765760003100,
           "jobId": "media_01HZY0000000002",
+          "kind": "media",
           "status": "failed",
           "model": { "providerId": "p1", "modelId": "img-1" },
           "prompt": "quota test",
@@ -320,7 +326,7 @@
       "name": "media_cancelled",
       "direction": "core->bridge",
       "method": "media/completed",
-      "notes": "运行中取消，若排队时已取消则省略 startedAt",
+      "notes": "运行中取消，若排队时已取消则省略 startedAt；cancelled 终态跨 Core 重启保留",
       "frame": {
         "jsonrpc": "2.0",
         "method": "media/completed",
@@ -329,6 +335,7 @@
           "seq": 25,
           "ts": 1765760004300,
           "jobId": "media_01HZY0000000003",
+          "kind": "media",
           "status": "cancelled",
           "model": { "providerId": "p1", "modelId": "img-1" },
           "prompt": "a blue bird",
@@ -343,6 +350,136 @@
             "retryable": false,
             "status": 0,
             "category": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "name": "media_capabilities",
+      "direction": "bridge->core",
+      "method": "media/capabilities",
+      "notes": "声明图片生成、图片编辑、图片变体与视频生成的支持状态与稳定原因",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 30,
+        "method": "media/capabilities",
+        "params": {}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 30,
+        "result": {
+          "kinds": [
+            {
+              "kind": "image_generation",
+              "supported": true,
+              "method": "media/generate"
+            },
+            {
+              "kind": "image_edit",
+              "supported": false,
+              "method": "media/edit",
+              "reason": "provider_contract_unavailable"
+            },
+            {
+              "kind": "image_variation",
+              "supported": false,
+              "method": "media/variation",
+              "reason": "provider_contract_unavailable"
+            },
+            {
+              "kind": "video_generation",
+              "supported": false,
+              "method": "media/video",
+              "reason": "provider_contract_unavailable"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "media_edit_unsupported",
+      "direction": "bridge->core",
+      "method": "media/edit",
+      "notes": "未配置支持图片编辑的 Provider 合同时返回稳定的 -32008",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 31,
+        "method": "media/edit",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "prompt": "replace background",
+          "source": {
+            "artifactPath": "C:/Users/<user>/.moder/sessions/sess_01HZY0000000001/artifacts/images/source.png"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 31,
+        "error": {
+          "code": -32008,
+          "message": "unsupported_capability: image_edit is not available from the configured providers",
+          "data": {
+            "capability": "media.image_edit",
+            "reason": "provider_contract_unavailable"
+          }
+        }
+      }
+    },
+    {
+      "name": "media_variation_unsupported",
+      "direction": "bridge->core",
+      "method": "media/variation",
+      "notes": "未配置支持图片变体的 Provider 合同时返回稳定的 -32008",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "method": "media/variation",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "prompt": "blue bird variant",
+          "source": {
+            "artifactPath": "C:/Users/<user>/.moder/sessions/sess_01HZY0000000001/artifacts/images/source.png"
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 32,
+        "error": {
+          "code": -32008,
+          "message": "unsupported_capability: image_variation is not available from the configured providers",
+          "data": {
+            "capability": "media.image_variation",
+            "reason": "provider_contract_unavailable"
+          }
+        }
+      }
+    },
+    {
+      "name": "media_video_unsupported",
+      "direction": "bridge->core",
+      "method": "media/video",
+      "notes": "未配置支持视频生成的 Provider 合同时返回稳定的 -32008",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 33,
+        "method": "media/video",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "prompt": "a red fox running"
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 33,
+        "error": {
+          "code": -32008,
+          "message": "unsupported_capability: video_generation is not available from the configured providers",
+          "data": {
+            "capability": "media.video_generation",
+            "reason": "provider_contract_unavailable"
           }
         }
       }

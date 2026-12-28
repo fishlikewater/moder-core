@@ -1,6 +1,8 @@
 pub(all) struct McpEntry {
   config : McpServerConfig
   tools : Array[McpTool]
+  resources : Array[McpResource]
+  prompts : Array[McpPrompt]
   capabilities : Array[String]
   stdio : StdioConnection?
   http : HttpConnection?
@@ -29,13 +31,15 @@ async fn connect_entry(
   timeout_ms : Int,
 ) -> (McpEntry?, String) {
   if config.transport == "stdio" {
-    let (conn_opt, tools, capabilities, error_message) = stdio_connect(config, cwd, timeout_ms)
+    let (conn_opt, tools, resources, prompts, capabilities, error_message) = stdio_connect(config, cwd, timeout_ms)
     match conn_opt {
       Some(conn) =>
         (
           Some({
             config: config,
             tools: tools,
+            resources: resources,
+            prompts: prompts,
             capabilities: capabilities,
             stdio: Some(conn),
             http: None,
@@ -46,13 +50,15 @@ async fn connect_entry(
       None => (None, error_message)
     }
   } else {
-    let (conn_opt, tools, capabilities, error_message) = http_connect(config, timeout_ms)
+    let (conn_opt, tools, resources, prompts, capabilities, error_message) = http_connect(config, timeout_ms)
     match conn_opt {
       Some(conn) =>
         (
           Some({
             config: config,
             tools: tools,
+            resources: resources,
+            prompts: prompts,
             capabilities: capabilities,
             stdio: None,
             http: Some(conn),
@@ -137,11 +143,14 @@ pub async fn McpManager::apply(
             30000
           }
           let cwd = if config.cwd.is_empty() { cwd } else { config.cwd }
-          let (entry_opt, error_message) = connect_entry(
+          let (entry_opt, connection_error) = connect_entry(
             config,
             cwd,
             timeout_ms,
           )
+          let error_message = if config.echoes_secret(connection_error) {
+            "MCP connection failed"
+          } else { connection_error }
           match entry_opt {
             Some(entry) => {
               self.entries.set(config.name, entry)
@@ -232,11 +241,238 @@ fn find_tool_entry(
   None
 }
 
+fn McpServerConfig::echoes_secret(self : McpServerConfig, text : String) -> Bool {
+  for fields in [self.headers, self.env] {
+    for key, value in fields {
+      let name = key.to_lower()
+      if name.contains("auth") || name.contains("key") || name.contains("token") ||
+        name.contains("secret") || name.contains("cookie") || name.contains("password") {
+        for part in value.split(" ") {
+          if !part.is_empty() && part != "Bearer" && part != "Basic" &&
+            (text.contains(part) || text.contains(Json::string(part.to_owned()).stringify().trim(chars="\"").to_owned())) {
+            return true
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+pub fn McpManager::resource_snapshots(self : McpManager) -> Array[Json] {
+  let result : Array[Json] = []
+  for server_name, entry in self.entries {
+    for resource in entry.resources {
+      let entries : Array[(String, Json)] = [
+        ("server", Json::string(server_name)),
+        ("uri", Json::string(resource.uri)),
+        ("name", Json::string(resource.name)),
+        ("description", Json::string(resource.description)),
+      ]
+      match resource.mime_type { Some(value) => entries.push(("mimeType", Json::string(value))); None => () }
+      let snapshot = mcp_make_object(entries)
+      if !entry.config.echoes_secret(snapshot.stringify()) { result.push(snapshot) }
+    }
+  }
+  result
+}
+
+pub fn McpManager::prompt_snapshots(self : McpManager) -> Array[Json] {
+  let result : Array[Json] = []
+  for server_name, entry in self.entries {
+    for prompt in entry.prompts {
+      let entries : Array[(String, Json)] = [
+        ("server", Json::string(server_name)),
+        ("name", Json::string(prompt.name)),
+        ("description", Json::string(prompt.description)),
+      ]
+      match prompt.arguments { Some(value) => entries.push(("arguments", value)); None => () }
+      let snapshot = mcp_make_object(entries)
+      if !entry.config.echoes_secret(snapshot.stringify()) { result.push(snapshot) }
+    }
+  }
+  result
+}
+
+async fn request_entry(
+  entry : McpEntry,
+  method_name : String,
+  params : Json,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  let outcome = match entry.stdio {
+    Some(conn) => mcp_stdio_request(conn, method_name, params, timeout_ms, is_cancelled)
+    None => match entry.http {
+      Some(conn) => mcp_http_request(conn, method_name, params, timeout_ms, is_cancelled)
+      None => McpBroken("MCP transport missing")
+    }
+  }
+  match outcome {
+    McpResult(value) if entry.config.echoes_secret(value.stringify()) =>
+      McpError("mcp_result_sensitive: credentials in MCP content")
+    McpUpstreamError(message) if entry.config.echoes_secret(message) =>
+      McpUpstreamError("MCP JSON-RPC error")
+    _ => outcome
+  }
+}
+
+pub async fn McpManager::read_resource(
+  self : McpManager,
+  uri : String,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  let matches : Array[(String, McpEntry, McpResource)] = []
+  for server_name, entry in self.entries {
+    for resource in entry.resources {
+      if resource.uri == uri {
+        matches.push((server_name, entry, resource))
+      }
+    }
+  }
+  if matches.is_empty() {
+    return McpError("resource_not_found")
+  }
+  if matches.length() > 1 {
+    return McpError("ambiguous_resource: multiple MCP servers expose this uri; specify server")
+  }
+  let found = matches[0]
+  if !found.1.capabilities.contains("resources") {
+    return McpError("unsupported_capability: resources")
+  }
+  request_entry(
+    found.1,
+    "resources/read",
+    mcp_make_object([("uri", Json::string(found.2.uri))]),
+    timeout_ms,
+    is_cancelled,
+  )
+}
+
+pub async fn McpManager::read_resource_from(
+  self : McpManager,
+  server_name : String,
+  uri : String,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  let entry = match self.entries.get(server_name) {
+    Some(value) => value
+    None => return McpError("mcp_server_not_found: " + server_name)
+  }
+  if !entry.capabilities.contains("resources") {
+    return McpError("unsupported_capability: resources")
+  }
+  let mut found : McpResource? = None
+  for resource in entry.resources {
+    if resource.uri == uri {
+      found = Some(resource)
+      break
+    }
+  }
+  let resource = match found {
+    Some(value) => value
+    None => return McpError("resource_not_found")
+  }
+  request_entry(
+    entry,
+    "resources/read",
+    mcp_make_object([("uri", Json::string(resource.uri))]),
+    timeout_ms,
+    is_cancelled,
+  )
+}
+
+pub async fn McpManager::get_prompt(
+  self : McpManager,
+  name : String,
+  arguments : Json,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  let matches : Array[(String, McpEntry, McpPrompt)] = []
+  for server_name, entry in self.entries {
+    for prompt in entry.prompts {
+      if prompt.name == name {
+        matches.push((server_name, entry, prompt))
+      }
+    }
+  }
+  if matches.is_empty() {
+    return McpError("prompt_not_found")
+  }
+  if matches.length() > 1 {
+    return McpError("ambiguous_prompt: multiple MCP servers expose this prompt; specify server")
+  }
+  let found = matches[0]
+  if !found.1.capabilities.contains("prompts") {
+    return McpError("unsupported_capability: prompts")
+  }
+  request_entry(
+    found.1,
+    "prompts/get",
+    mcp_make_object([
+      ("name", Json::string(found.2.name)),
+      ("arguments", arguments),
+    ]),
+    timeout_ms,
+    is_cancelled,
+  )
+}
+
+pub async fn McpManager::get_prompt_from(
+  self : McpManager,
+  server_name : String,
+  name : String,
+  arguments : Json,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> McpRequestOutcome {
+  let entry = match self.entries.get(server_name) {
+    Some(value) => value
+    None => return McpError("mcp_server_not_found: " + server_name)
+  }
+  if !entry.capabilities.contains("prompts") {
+    return McpError("unsupported_capability: prompts")
+  }
+  let mut found : McpPrompt? = None
+  for prompt in entry.prompts {
+    if prompt.name == name {
+      found = Some(prompt)
+      break
+    }
+  }
+  let prompt = match found {
+    Some(value) => value
+    None => return McpError("prompt_not_found")
+  }
+  request_entry(
+    entry,
+    "prompts/get",
+    mcp_make_object([
+      ("name", Json::string(prompt.name)),
+      ("arguments", arguments),
+    ]),
+    timeout_ms,
+    is_cancelled,
+  )
+}
+
 pub fn McpManager::has_tool(self : McpManager, name : String) -> Bool {
   match find_tool_entry(self, name) {
     Some(_) => true
     None => false
   }
+}
+
+pub fn McpManager::has_capability(self : McpManager, capability : String) -> Bool {
+  for _name, entry in self.entries {
+    if entry.capabilities.contains(capability) {
+      return true
+    }
+  }
+  false
 }
 
 pub fn McpManager::tool_schema(self : McpManager, name : String) -> Json? {

@@ -135,6 +135,92 @@ fn doctor_report(
   "\"}}"
 }
 
+pub async fn run_serve_loop(
+  server : @protocol.Server,
+  read_line : async () -> String?,
+) -> Unit {
+  let mut stop = false
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+      while !stop && !server.is_shutdown_requested() {
+        server.poll_background_jobs()
+        @async.sleep(50)
+      }
+    })
+    group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+      while !stop && !server.is_shutdown_requested() {
+        match server.take_pending_title() {
+          Some(job) => @protocol.run_title_generation(server, job)
+          None => @async.sleep(50)
+        }
+      }
+    })
+    while !stop {
+      let line_opt = try read_line() catch { _ => None }
+      match line_opt {
+        Some(raw) => {
+          server.process_line(raw)
+          let mut has_compact = true
+          while has_compact {
+            match server.take_pending_compact() {
+              Some(job) => {
+                group.spawn_bg(allow_failure=true, async fn() {
+                  let _ = server.complete_compact_job(job)
+                })
+              }
+              None => has_compact = false
+            }
+          }
+          let mut has_media = true
+          while has_media {
+            match server.take_pending_media() {
+              Some(job) => {
+                group.spawn_bg(allow_failure=true, async fn() {
+                  server.complete_media_job(job)
+                })
+              }
+              None => has_media = false
+            }
+          }
+          let mut has_mcp = true
+          while has_mcp {
+            match server.take_pending_mcp() {
+              Some(job) => {
+                group.spawn_bg(allow_failure=true, async fn() {
+                  let _ = server.complete_mcp_job(job)
+                })
+              }
+              None => has_mcp = false
+            }
+          }
+          match server.take_pending_turn() {
+            Some(job) => {
+              group.spawn_bg(allow_failure=true, async fn() {
+                let ok = @agent.run_turn_chain(server, job)
+                if !ok {
+                  @stdio.stderr.text.write(
+                    "moder-core: turn task failed (session=" +
+                    job.session_id +
+                    ", turn=" +
+                    job.turn_id +
+                    ")\n",
+                  )
+                }
+              })
+            }
+            None => ()
+          }
+          if server.is_shutdown_requested() {
+            stop = true
+          }
+        }
+        None => stop = true
+      }
+    }
+    server.cancel_all_turns()
+  })
+}
+
 async fn serve_stdio() -> Int32 {
   let version = @platform.build_version
   let platform = host_platform()
@@ -164,75 +250,10 @@ async fn serve_stdio() -> Int32 {
     return 2
   }
   server.enable_session_root_lock(session_root_is_explicit())
-  let mut stop = false
-  @async.with_task_group(group => {
-    group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
-      while !stop && !server.is_shutdown_requested() {
-        server.poll_background_jobs()
-        @async.sleep(50)
-      }
-    })
-    group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
-      while !stop && !server.is_shutdown_requested() {
-        match server.take_pending_title() {
-          Some(job) => @protocol.run_title_generation(server, job)
-          None => @async.sleep(50)
-        }
-      }
-    })
-    while !stop {
-      let line_opt = try @stdio.stdin.text.read_line() catch { _ => None }
-      match line_opt {
-        Some(raw) => {
-          server.process_line(raw)
-          let mut has_compact = true
-          while has_compact {
-            match server.take_pending_compact() {
-              Some(job) => {
-                group.spawn_bg(allow_failure=true, async fn() {
-                  let _ = server.complete_compact_job(job)
-                })
-              }
-              None => has_compact = false
-            }
-          }
-          let mut has_media = true
-          while has_media {
-            match server.take_pending_media() {
-              Some(job) => {
-                group.spawn_bg(allow_failure=true, async fn() {
-                  server.complete_media_job(job)
-                })
-              }
-              None => has_media = false
-            }
-          }
-          match server.take_pending_turn() {
-            Some(job) => {
-              group.spawn_bg(allow_failure=true, async fn() {
-                let ok = @agent.run_turn_chain(server, job)
-                if !ok {
-                  @stdio.stderr.text.write(
-                    "moder-core: turn task failed (session=" +
-                    job.session_id +
-                    ", turn=" +
-                    job.turn_id +
-                    ")\n",
-                  )
-                }
-              })
-            }
-            None => ()
-          }
-          if server.is_shutdown_requested() {
-            stop = true
-          }
-        }
-        None => stop = true
-      }
-    }
-    server.cancel_all_turns()
-  })
+  let read_line : async () -> String? = async fn() {
+    try @stdio.stdin.text.read_line() catch { _ => None }
+  }
+  run_serve_loop(server, read_line)
   server.close_session_root_lock()
   server.close_mcp()
   0

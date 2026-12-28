@@ -706,6 +706,171 @@ async test "sparse replay empty page resumes after a process restart" {
   @test.assert_eq(json_field(recovery, "historyTruncated"), Json::boolean(false))
 }
 
+async test "failed retry and edit preserve durable history and remain retryable" {
+  let (server, root) = temp_session_server("moder-turn-rewrite-tx-")
+  defer { @async.protect_from_cancel(async fn() { cleanup_root(root) }) }
+  let _ = run_line(server, init_request(1))
+  let _ = run_line(server, configure_provider_line(2))
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_1\",\"sessionId\":\"sess_rewrite_tx\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}",
+  )
+  let started = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"input\":{\"text\":\"原始输入\"}}}",
+  )
+  let first_turn = json_string_field(json_field(started, "result"), "turnId")
+  guard server.take_pending_turn() is Some(first_job) else {
+    fail("missing original turn job")
+  }
+  server.emit_event(
+    "sess_rewrite_tx",
+    first_job.session_generation,
+    "turn/started",
+    Json::object(Map([
+      ("turnId", Json::string(first_turn)),
+      ("startedAt", @protocol.json_uint(@env.now())),
+      ("inputText", Json::string("原始输入")),
+    ])),
+  )
+  server.finish_turn(first_job, "end_turn")
+  let before_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_rewrite_tx\"}}",
+  )
+  let before_last_seq = json_number_field(
+    json_field(json_field(before_get, "result"), "session"),
+    "lastSeq",
+  )
+  let before_last_durable_seq = json_number_field(
+    json_field(json_field(before_get, "result"), "session"),
+    "lastDurableSeq",
+  )
+  let before_page = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"fromSeq\":1,\"limit\":100}}",
+  )
+  let before_events = json_field(json_field(before_page, "result"), "events").stringify()
+  let events_path = root + "/sess_rewrite_tx/events.jsonl"
+  let before_disk = @fs.read_text(events_path)
+  let meta_path = root + "/sess_rewrite_tx/meta.json"
+  let before_meta = @fs.read_text(meta_path)
+  let blocked_meta = root + "/sess_rewrite_tx/meta.json.tmp"
+  @fs.mkdir(blocked_meta, recursive=true, allow_existing=true)
+  let meta_blocked_retry = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"turn/retry\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"turnId\":\"" +
+    first_turn +
+    "\"}}",
+  )
+  @test.assert_eq(json_error_code(meta_blocked_retry), -32603)
+  @test.assert_eq(@fs.read_text(events_path), before_disk)
+  @test.assert_eq(@fs.read_text(meta_path), before_meta)
+  let after_meta_retry_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_rewrite_tx\"}}",
+  )
+  let after_meta_session = json_field(
+    json_field(after_meta_retry_get, "result"),
+    "session",
+  )
+  @test.assert_eq(
+    json_number_field(after_meta_session, "lastSeq"),
+    before_last_seq,
+  )
+  @test.assert_eq(
+    json_number_field(after_meta_session, "lastDurableSeq"),
+    before_last_durable_seq,
+  )
+  let after_meta_retry_page = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"fromSeq\":1,\"limit\":100}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(after_meta_retry_page, "result"), "events").stringify(),
+    before_events,
+  )
+  let meta_blocked_edit = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"turn/edit\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"turnId\":\"" +
+    first_turn +
+    "\",\"newText\":\"改过的输入\"}}",
+  )
+  @test.assert_eq(json_error_code(meta_blocked_edit), -32603)
+  @test.assert_eq(@fs.read_text(events_path), before_disk)
+  @test.assert_eq(@fs.read_text(meta_path), before_meta)
+  let _ = try @fs.remove(blocked_meta, recursive=true, allow_missing=true) catch {
+    _ => ()
+  }
+  let blocked = root + "/sess_rewrite_tx/jobs.json.tmp"
+  @fs.mkdir(blocked, recursive=true, allow_existing=true)
+  let blocked_retry = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"turn/retry\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"turnId\":\"" +
+    first_turn +
+    "\"}}",
+  )
+  @test.assert_eq(json_error_code(blocked_retry), -32603)
+  @test.assert_eq(@fs.read_text(events_path), before_disk)
+  let after_retry_page = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"fromSeq\":1,\"limit\":100}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(after_retry_page, "result"), "events").stringify(),
+    before_events,
+  )
+  let after_retry_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_rewrite_tx\"}}",
+  )
+  @test.assert_eq(
+    json_number_field(
+      json_field(json_field(after_retry_get, "result"), "session"),
+      "lastSeq",
+    ),
+    before_last_seq,
+  )
+  let blocked_edit = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"turn/edit\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"turnId\":\"" +
+    first_turn +
+    "\",\"newText\":\"改过的输入\"}}",
+  )
+  @test.assert_eq(json_error_code(blocked_edit), -32603)
+  @test.assert_eq(@fs.read_text(events_path), before_disk)
+  let after_edit_page = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"fromSeq\":1,\"limit\":100}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(after_edit_page, "result"), "events").stringify(),
+    before_events,
+  )
+  let _ = try @fs.remove(blocked, recursive=true, allow_missing=true) catch {
+    _ => ()
+  }
+  let restarted = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(restarted, init_request(1))
+  let _ = run_line(restarted, configure_provider_line(2))
+  let retried = run_line(
+    restarted,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/retry\",\"params\":{\"sessionId\":\"sess_rewrite_tx\",\"turnId\":\"" +
+    first_turn +
+    "\"}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(retried, "result"), "accepted"),
+    Json::boolean(true),
+  )
+  let retry_turn = json_string_field(json_field(retried, "result"), "turnId")
+  guard restarted.take_pending_turn() is Some(retry_job) else {
+    fail("retry after restart must enqueue a turn job")
+  }
+  @test.assert_eq(retry_job.turn_id, retry_turn)
+  @test.assert_eq(retry_job.text, "原始输入")
+}
+
 async test "stale turn cleanup cannot mutate recreated session" {
   let (server, root) = temp_session_server("moder-protocol-reuse-")
   defer {
