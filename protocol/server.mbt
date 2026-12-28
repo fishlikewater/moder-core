@@ -37,7 +37,9 @@ pub struct Server {
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
   mut execution_policy : @permissions.ExecutionPolicy
-  mut image_models : Map[String, Array[String]]
+  mut media_models : Map[String, Array[@model.MediaModelCapability]]
+  media_adapters : @media.MediaAdapterRegistry
+  media_idempotency : Map[String, MediaIdempotencyEntry]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
@@ -65,6 +67,7 @@ pub struct Server {
   reverse_results : Map[String, Json]
   allow_always : Map[String, Array[String]]
   output_lock : @async.Mutex
+  mut request_dispatch_active : Bool
   frame_sink : FrameSink?
   mut id_counter : Int
   mut generation_counter : UInt64
@@ -112,7 +115,9 @@ fn create_server(
     store: @session.SessionStore::new(normalized_session_root),
     providers: Map([]),
     execution_policy: @permissions.ExecutionPolicy::default(),
-    image_models: Map([]),
+    media_models: Map([]),
+    media_adapters: @media.default_media_adapter_registry(),
+    media_idempotency: Map([]),
     active_turns: Map([]),
     pending_jobs: [],
     pending_title_jobs: [],
@@ -140,6 +145,7 @@ fn create_server(
     reverse_results: Map([]),
     allow_always: Map([]),
     output_lock: @async.Mutex(),
+    request_dispatch_active: false,
     frame_sink: frame_sink,
     id_counter: 0,
     generation_counter: 0,
@@ -756,6 +762,29 @@ pub async fn Server::emit_event(
   method_name : String,
   data : Json,
 ) -> Unit {
+  if self.request_dispatch_active {
+    if self.is_generation_current(session_id, generation) {
+      let event = @async.protect_from_cancel(async fn() {
+        self.store.append_event(session_id, method_name, data)
+      })
+      match event {
+        Some(value) =>
+          if self.request_dispatch_active {
+            if self.is_generation_current(session_id, generation) {
+              self.queue_pending_notification(value)
+            }
+          } else {
+            self.output_lock.acquire()
+            defer { self.output_lock.release() }
+            if self.is_generation_current(session_id, generation) {
+              self.publish_event(Some(value))
+            }
+          }
+        None => ()
+      }
+    }
+    return
+  }
   self.output_lock.acquire()
   defer { self.output_lock.release() }
   if self.is_generation_current(session_id, generation) {
@@ -814,19 +843,28 @@ pub async fn Server::finish_turn(
 
 pub async fn Server::process_line(self : Server, raw : String) -> Unit {
   self.output_lock.acquire()
+  self.request_dispatch_active = true
+  defer {
+    self.request_dispatch_active = false
+    self.output_lock.release()
+  }
   match self.handle_line(raw) {
     Some(text) => self.write_sink(text)
     None => ()
   }
-  let notes = self.take_pending_notifications()
-  for note in notes {
-    self.write_sink(note.stringify())
+  while true {
+    let notes = self.take_pending_notifications()
+    let raw_notes = self.take_pending_raw_notifications()
+    if notes.is_empty() && raw_notes.is_empty() {
+      break
+    }
+    for note in notes {
+      self.write_sink(note.stringify())
+    }
+    for note in raw_notes {
+      self.write_sink(note.stringify())
+    }
   }
-  let raw_notes = self.take_pending_raw_notifications()
-  for note in raw_notes {
-    self.write_sink(note.stringify())
-  }
-  self.output_lock.release()
 }
 
 pub fn Server::events(

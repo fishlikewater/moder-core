@@ -195,7 +195,506 @@ fn read_session_id_param(
   }
 }
 
-fn parse_image_models(kind : String, value : Json?) -> Result[Array[String], String] {
+fn valid_media_protocol_family(value : String) -> Bool {
+  if value.is_empty() || value.length() > 64 {
+    return false
+  }
+  let mut first = true
+  for ch in value.iter() {
+    let code = ch.to_int()
+    let is_lower = code >= 97 && code <= 122
+    let is_digit = code >= 48 && code <= 57
+    if first {
+      if !(is_lower || is_digit) {
+        return false
+      }
+      first = false
+    } else if !(is_lower || is_digit || code == 45 || code == 46 ||
+      code == 95) {
+      return false
+    }
+  }
+  true
+}
+
+fn valid_media_mime_type(value : String) -> Bool {
+  if value.is_empty() || value.length() > 64 || !value.contains("/") {
+    return false
+  }
+  let parts = value.split("/").collect()
+  if parts.length() != 2 {
+    return false
+  }
+  for part in parts {
+    if part.is_empty() {
+      return false
+    }
+    for ch in part.iter() {
+      let code = ch.to_int()
+      let allowed = (code >= 48 && code <= 57) ||
+        (code >= 97 && code <= 122) ||
+        code == 43 ||
+        code == 45 ||
+        code == 46
+      if !allowed {
+        return false
+      }
+    }
+  }
+  true
+}
+
+fn parse_media_model_id(fields : Map[String, Json], source : String) -> Result[String, String] {
+  match fields.get("id") {
+    Some(String(value)) if !value.trim().is_empty() &&
+      value.char_length() <= 128 =>
+      Ok(value.trim().to_owned())
+    _ =>
+      Err(source + " model id must be a non-empty string up to 128 characters")
+  }
+}
+
+fn parse_media_model_kinds(
+  fields : Map[String, Json],
+  source : String,
+) -> Result[Array[String], String] {
+  match fields.get("kinds") {
+    None => Ok(["image"])
+    Some(Array(items)) if !items.is_empty() => {
+      let kinds : Array[String] = []
+      for item in items {
+        let value = match item {
+          String(value) => value.trim().to_owned()
+          _ => return Err(source + " kinds entries must be strings")
+        }
+        let kind = match @media.MediaKind::parse(value) {
+          Some(kind) => kind
+          None =>
+            return Err(
+              source + " kinds entries must be image or video",
+            )
+        }
+        let wire = kind.wire_name()
+        if kinds.contains(wire) {
+          return Err(source + " kinds must not contain duplicates")
+        }
+        kinds.push(wire)
+      }
+      Ok(kinds)
+    }
+    _ => Err(source + " kinds must be a non-empty array")
+  }
+}
+
+fn parse_media_model_operations(
+  fields : Map[String, Json],
+  kinds : Array[String],
+  source : String,
+) -> Result[Array[String], String] {
+  match fields.get("operations") {
+    None => {
+      let operations : Array[String] = []
+      if kinds.contains("image") {
+        operations.push("image_generation")
+      }
+      if kinds.contains("video") {
+        operations.push("video_generation")
+      }
+      Ok(operations)
+    }
+    Some(Array(items)) if !items.is_empty() => {
+      let operations : Array[String] = []
+      for item in items {
+        let value = match item {
+          String(value) => value.trim().to_owned()
+          _ => return Err(source + " operations entries must be strings")
+        }
+        let operation = match @media.MediaOperation::parse(value) {
+          Some(operation) => operation
+          None =>
+            return Err(
+              source +
+              " operations entries must be image_generation, image_edit, image_variation, or video_generation",
+            )
+        }
+        let wire = operation.wire_name()
+        if operations.contains(wire) {
+          return Err(source + " operations must not contain duplicates")
+        }
+        if !kinds.contains(operation.kind().wire_name()) {
+          return Err(
+            source + " operation " + wire + " requires a matching kind",
+          )
+        }
+        operations.push(wire)
+      }
+      Ok(operations)
+    }
+    _ => Err(source + " operations must be a non-empty array")
+  }
+}
+
+fn default_media_artifact_types(kinds : Array[String]) -> Array[String] {
+  let result : Array[String] = []
+  if kinds.contains("image") {
+    for mime in @media.MediaKind::Image.default_artifact_types() {
+      if !result.contains(mime) {
+        result.push(mime)
+      }
+    }
+  }
+  if kinds.contains("video") {
+    for mime in @media.MediaKind::Video.default_artifact_types() {
+      if !result.contains(mime) {
+        result.push(mime)
+      }
+    }
+  }
+  result
+}
+
+fn parse_media_model_artifact_types(
+  fields : Map[String, Json],
+  kinds : Array[String],
+  source : String,
+) -> Result[Array[String], String] {
+  match fields.get("artifactTypes") {
+    None => Ok(default_media_artifact_types(kinds))
+    Some(Array(items)) if !items.is_empty() => {
+      let types : Array[String] = []
+      for item in items {
+        let value = match item {
+          String(value) => value.trim().to_owned()
+          _ => return Err(source + " artifactTypes entries must be strings")
+        }
+        if !valid_media_mime_type(value) {
+          return Err(source + " artifactTypes entries must be valid MIME types")
+        }
+        if types.contains(value) {
+          return Err(source + " artifactTypes must not contain duplicates")
+        }
+        if value.has_prefix("image/") && !kinds.contains("image") {
+          return Err(
+            source + " image artifact type requires the image kind",
+          )
+        }
+        if value.has_prefix("video/") && !kinds.contains("video") {
+          return Err(
+            source + " video artifact type requires the video kind",
+          )
+        }
+        types.push(value)
+      }
+      Ok(types)
+    }
+    _ => Err(source + " artifactTypes must be a non-empty array")
+  }
+}
+
+fn parse_optional_media_int(
+  fields : Map[String, Json],
+  key : String,
+  minimum : Int,
+  maximum : Int,
+  source : String,
+) -> Result[Int?, String] {
+  match fields.get(key) {
+    None => Ok(None)
+    Some(Number(value, ..)) if value >= minimum.to_double() &&
+      value <= maximum.to_double() &&
+      value == value.to_int().to_double() => Ok(Some(value.to_int()))
+    Some(_) =>
+      Err(
+        source + " " + key + " must be an integer between " +
+        minimum.to_string() +
+        " and " +
+        maximum.to_string(),
+      )
+  }
+}
+
+fn parse_media_option_constraint(
+  key : String,
+  value : Json,
+  source : String,
+) -> Result[@model.MediaOptionConstraint, String] {
+  let path = source + " providerOptions." + key
+  if !valid_media_option_key(key) {
+    return Err(
+      source +
+      " option keys must be ASCII identifiers of at most 32 characters",
+    )
+  }
+  let fields = match value {
+    Object(fields) => fields
+    _ => return Err(path + " constraint must be an object")
+  }
+  let allowed : Array[String] = [
+    "type",
+    "required",
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "description",
+  ]
+  for field, _ in fields {
+    if !allowed.contains(field) {
+      return Err(path + " has unknown field: " + field)
+    }
+  }
+  let value_type = match fields.get("type") {
+    Some(String(value)) if value == "string" || value == "integer" ||
+      value == "boolean" =>
+      value
+    _ => return Err(path + " type must be string, integer, or boolean")
+  }
+  let required = match fields.get("required") {
+    None => false
+    Some(True) => true
+    Some(False) => false
+    Some(_) => return Err(path + " required must be a boolean")
+  }
+  let enum_values : Array[String] = match fields.get("enum") {
+    None => []
+    Some(Array(items)) if !items.is_empty() => {
+      let values : Array[String] = []
+      for item in items {
+        let entry = match item {
+          String(value) if !value.trim().is_empty() &&
+            value.char_length() <= 256 => value.trim().to_owned()
+          _ =>
+            return Err(
+              path + " enum entries must be non-empty strings up to 256 characters",
+            )
+        }
+        if values.contains(entry) {
+          return Err(path + " enum entries must be unique")
+        }
+        values.push(entry)
+      }
+      values
+    }
+    Some(_) => return Err(path + " enum must be a non-empty array of strings")
+  }
+  if value_type != "string" && !enum_values.is_empty() {
+    return Err(path + " enum is only supported for string options")
+  }
+  let minimum = match parse_optional_media_int(
+    fields,
+    "minimum",
+    -2147483648,
+    2147483647,
+    path,
+  ) {
+    Ok(value) => value
+    Err(reason) => return Err(reason)
+  }
+  let maximum = match parse_optional_media_int(
+    fields,
+    "maximum",
+    -2147483648,
+    2147483647,
+    path,
+  ) {
+    Ok(value) => value
+    Err(reason) => return Err(reason)
+  }
+  if value_type != "integer" && (minimum is Some(_) || maximum is Some(_)) {
+    return Err(path + " minimum/maximum are only supported for integer options")
+  }
+  match (minimum, maximum) {
+    (Some(low), Some(high)) if low > high =>
+      return Err(path + " minimum must not exceed maximum")
+    _ => ()
+  }
+  let min_length = match parse_optional_media_int(
+    fields,
+    "minLength",
+    0,
+    4096,
+    path,
+  ) {
+    Ok(value) => value
+    Err(reason) => return Err(reason)
+  }
+  let max_length = match parse_optional_media_int(
+    fields,
+    "maxLength",
+    0,
+    4096,
+    path,
+  ) {
+    Ok(value) => value
+    Err(reason) => return Err(reason)
+  }
+  if value_type != "string" &&
+    (min_length is Some(_) || max_length is Some(_)) {
+    return Err(path + " minLength/maxLength are only supported for string options")
+  }
+  match (min_length, max_length) {
+    (Some(low), Some(high)) if low > high =>
+      return Err(path + " minLength must not exceed maxLength")
+    _ => ()
+  }
+  let description = match fields.get("description") {
+    None => None
+    Some(String(value)) if value.char_length() <= 512 =>
+      Some(value.trim().to_owned())
+    Some(_) =>
+      return Err(path + " description must be a string up to 512 characters")
+  }
+  Ok({
+    key,
+    value_type,
+    required,
+    enum_values,
+    minimum,
+    maximum,
+    min_length,
+    max_length,
+    description,
+  })
+}
+
+fn parse_media_model_options(
+  fields : Map[String, Json],
+  source : String,
+) -> Result[Array[@model.MediaOptionConstraint], String] {
+  match fields.get("optionsSchema") {
+    None => Ok([])
+    Some(Object(options)) if options.length() <= @media.max_provider_options => {
+      let constraints : Array[@model.MediaOptionConstraint] = []
+      for key, value in options {
+        match parse_media_option_constraint(key, value, source) {
+          Ok(constraint) => constraints.push(constraint)
+          Err(reason) => return Err(reason)
+        }
+      }
+      Ok(constraints)
+    }
+    Some(_) =>
+      Err(
+        source +
+        " optionsSchema must be an object with at most " +
+        @media.max_provider_options.to_string() +
+        " options",
+      )
+  }
+}
+
+fn parse_media_models(
+  kind : String,
+  value : Json?,
+) -> Result[Array[@model.MediaModelCapability], String] {
+  let items = match value {
+    None => return Ok([])
+    Some(Array(items)) if !items.is_empty() => items
+    _ => return Err("mediaModels must be a non-empty array")
+  }
+  let models : Array[@model.MediaModelCapability] = []
+  let seen : Map[String, Bool] = Map([])
+  let mut index = 0
+  for item in items {
+    let source = "mediaModels[" + index.to_string() + "]"
+    let fields = match item {
+      Object(fields) => fields
+      _ => return Err(source + " must be an object")
+    }
+    let allowed : Array[String] = [
+      "id",
+      "protocolFamily",
+      "kinds",
+      "operations",
+      "cancel",
+      "artifactTypes",
+      "optionsSchema",
+    ]
+    for field, _ in fields {
+      if !allowed.contains(field) {
+        return Err(source + " has unknown field: " + field)
+      }
+    }
+    let model_id = match parse_media_model_id(fields, source) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    }
+    if seen.contains(model_id) {
+      return Err("media model id must be unique per provider")
+    }
+    seen.set(model_id, true)
+    let protocol_family = match fields.get("protocolFamily") {
+      Some(String(value)) => {
+        let trimmed = value.trim().to_owned()
+        if !valid_media_protocol_family(trimmed) {
+          return Err(
+            source +
+            " protocolFamily must be a lowercase identifier up to 64 characters",
+          )
+        }
+        trimmed
+      }
+      None =>
+        if kind == "openai-compatible" || kind == "openai-responses" {
+          @model.media_protocol_family_openai_images
+        } else {
+          return Err(
+            source + " protocolFamily is required for this provider kind",
+          )
+        }
+      Some(_) => return Err(source + " protocolFamily must be a string")
+    }
+    let kinds = match parse_media_model_kinds(fields, source) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    }
+    let operations = match parse_media_model_operations(
+      fields,
+      kinds,
+      source,
+    ) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    }
+    let cancel_mode = match fields.get("cancel") {
+      None => "core"
+      Some(String(value)) if @model.is_valid_media_cancel_mode(value) => value
+      Some(_) =>
+        return Err(
+          source + " cancel must be core, provider, or unsupported",
+        )
+    }
+    let artifact_types = match parse_media_model_artifact_types(
+      fields,
+      kinds,
+      source,
+    ) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    }
+    let options_schema = match parse_media_model_options(fields, source) {
+      Ok(value) => value
+      Err(reason) => return Err(reason)
+    }
+    models.push({
+      model_id,
+      protocol_family,
+      kinds,
+      operations,
+      cancel_mode,
+      artifact_types,
+      options_schema,
+    })
+    index = index + 1
+  }
+  Ok(models)
+}
+
+fn parse_image_models(
+  kind : String,
+  value : Json?,
+) -> Result[Array[@model.MediaModelCapability], String] {
   let items = match value {
     None => return Ok([])
     Some(Array(items)) if !items.is_empty() => items
@@ -204,7 +703,7 @@ fn parse_image_models(kind : String, value : Json?) -> Result[Array[String], Str
   if kind != "openai-compatible" && kind != "openai-responses" {
     return Err("imageModels requires openai-compatible or openai-responses")
   }
-  let models : Array[String] = []
+  let models : Array[@model.MediaModelCapability] = []
   let seen : Map[String, Bool] = Map([])
   for item in items {
     let fields = match item {
@@ -212,14 +711,23 @@ fn parse_image_models(kind : String, value : Json?) -> Result[Array[String], Str
       _ => return Err("imageModels entries must be objects")
     }
     let name = match fields.get("id") {
-      Some(String(name)) if !name.trim().is_empty() => name.trim().to_owned()
+      Some(String(name)) if !name.trim().is_empty() =>
+        name.trim().to_owned()
       _ => return Err("image model id must be a non-empty string")
     }
     if seen.contains(name) {
       return Err("image model id must be unique per provider")
     }
     seen.set(name, true)
-    models.push(name)
+    models.push({
+      model_id: name,
+      protocol_family: @model.media_protocol_family_openai_images,
+      kinds: ["image"],
+      operations: ["image_generation"],
+      cancel_mode: "core",
+      artifact_types: @media.MediaKind::Image.default_artifact_types(),
+      options_schema: [],
+    })
   }
   Ok(models)
 }
@@ -240,7 +748,7 @@ fn Server::handle_provider_set(
       )
   }
   let parsed : Map[String, @model.ProviderConfig] = Map([])
-  let parsed_image_models : Map[String, Array[String]] = Map([])
+  let parsed_media_models : Map[String, Array[@model.MediaModelCapability]] = Map([])
   let ids : Array[String] = []
   for item in items {
     let obj = match item {
@@ -291,6 +799,32 @@ fn Server::handle_provider_set(
       Ok(values) => values
       Err(reason) =>
         return invalid_params_response(id, "providers", reason, "invalid_params: " + reason)
+    }
+    let media_models = match parse_media_models(kind, obj.get("mediaModels")) {
+      Ok(values) => values
+      Err(reason) =>
+        return invalid_params_response(id, "providers", reason, "invalid_params: " + reason)
+    }
+    let combined_media_models : Array[@model.MediaModelCapability] = []
+    for model in image_models {
+      combined_media_models.push(model)
+    }
+    for model in media_models {
+      let mut duplicate = false
+      for existing in combined_media_models {
+        if existing.model_id == model.model_id {
+          duplicate = true
+        }
+      }
+      if duplicate {
+        return invalid_params_response(
+          id,
+          "providers",
+          "media model id must be unique per provider",
+          "invalid_params: media model id must be unique per provider",
+        )
+      }
+      combined_media_models.push(model)
     }
     let base_url = match obj.get("baseUrl") {
       Some(String(value)) =>
@@ -454,13 +988,13 @@ fn Server::handle_provider_set(
       models: models,
       headers: headers,
     })
-    if !image_models.is_empty() {
-      parsed_image_models.set(provider_id, image_models)
+    if !combined_media_models.is_empty() {
+      parsed_media_models.set(provider_id, combined_media_models)
     }
     ids.push(provider_id)
   }
   self.providers = parsed
-  self.image_models = parsed_image_models
+  self.media_models = parsed_media_models
   let provider_ids : Array[Json] = []
   for provider_id in ids {
     provider_ids.push(Json::string(provider_id))
@@ -1255,6 +1789,7 @@ async fn Server::handle_session_delete(
       make_object([("component", Json::string("session"))]),
     )
   }
+  self.cleanup_media_session(session_id)
   success_response(id, make_object([("deleted", Json::boolean(true))]))
 }
 

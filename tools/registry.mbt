@@ -373,6 +373,8 @@ pub fn builtin_tool_definitions() -> Array[ToolDefinition] {
             ("modelId", make_object([("type", Json::string("string"))])),
             ("size", make_object([("type", Json::string("string")), ("minLength", Json::number(1.0)), ("maxLength", Json::number(64.0))])),
             ("quality", make_object([("type", Json::string("string")), ("minLength", Json::number(1.0)), ("maxLength", Json::number(32.0))])),
+            ("constraints", make_object([("type", Json::string("object"))])),
+            ("providerOptions", make_object([("type", Json::string("object"))])),
             (
               "count",
               make_object([

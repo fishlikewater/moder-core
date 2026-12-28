@@ -6,9 +6,10 @@ async fn handle_image_generate(
   started_ms : UInt64,
   is_cancelled : () -> Bool,
 ) -> Unit {
+  let public_input = public_tool_input("image_generate", input)
   let finish_error = async fn(code : String, message : String) {
     finish_tool_after_hooks(
-      server, job, call_id, "image_generate", input, false, "",
+      server, job, call_id, "image_generate", public_input, false, "",
       Some(code), Some(message), None, started_ms, is_cancelled,
     )
   }
@@ -16,13 +17,20 @@ async fn handle_image_generate(
     Object(fields) => fields
     _ => return finish_error("invalid_params", "image_generate input must be an object")
   }
-  let (provider, request) = match server.image_generation_target(job.session_id, params, Some(input)) {
-    Ready(provider, request) => (provider, request)
+  let (provider, adapter, capability, request) = match server.image_generation_target(
+    job.session_id,
+    params,
+    Some(input),
+  ) {
+    Ready(provider, adapter, capability, request) =>
+      (provider, adapter, capability, request)
     InvalidParams(_, reason) => return finish_error("invalid_params", reason)
     Unavailable(_, _, reason) => return finish_error("image_provider_unavailable", reason)
   }
-  let outcome = @media.generate_image(
+  let outcome = @media.execute_image_adapter(
+    adapter,
     provider,
+    capability,
     request,
     server.session_directory(job.session_id),
     server.next_id("image"),
@@ -36,7 +44,7 @@ async fn handle_image_generate(
         ("modelId", Json::string(request.model_id)),
       ]).stringify()
       finish_tool_after_hooks(
-        server, job, call_id, "image_generate", input, true, output,
+        server, job, call_id, "image_generate", public_input, true, output,
         None, None, Some(images[0].artifact_path), started_ms, is_cancelled,
       )
     }

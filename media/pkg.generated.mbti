@@ -7,13 +7,37 @@ import {
 }
 
 // Values
+pub fn default_media_adapter_registry() -> MediaAdapterRegistry
+
+pub let default_media_poll_after_ms : Int32
+
+pub let default_media_timeout_ms : Int32
+
+pub async fn execute_image_adapter(MediaProviderAdapter, @model.ProviderConfig, MediaProviderCapability, MediaRequest, String, String, () -> Bool, timeout_ms? : Int32) -> ImageGenerationOutcome
+
 pub async fn generate_image(@model.ProviderConfig, ImageGenerationRequest, String, String, () -> Bool, timeout_ms? : Int32) -> ImageGenerationOutcome
+
+pub async fn materialize_media_artifacts(MediaKind, Array[MediaArtifactPayload], String, String, Array[String], () -> Bool) -> ArtifactMaterializeOutcome
+
+pub let max_aspect_ratio_chars : Int32
+
+pub let max_duration_seconds : Int32
+
+pub let max_idempotency_key_chars : Int32
 
 pub let max_image_bytes : Int32
 
 pub let max_image_count : Int32
 
+pub let max_media_inputs : Int32
+
 pub let max_prompt_chars : Int32
+
+pub let max_provider_handle_chars : Int32
+
+pub let max_provider_options : Int32
+
+pub let max_provider_poll_after_ms : Int32
 
 pub let max_quality_chars : Int32
 
@@ -27,9 +51,21 @@ pub fn media_failure(String, String, retryable? : Bool, status? : Int32) -> @mod
 
 pub fn media_failure_code(@model.ProviderFailure) -> String
 
+pub fn normalize_media_poll_delay(Int32?) -> Int32
+
+pub fn openai_image_adapter() -> MediaProviderAdapter
+
+pub fn validate_media_provider_handle(MediaProviderHandle) -> Result[MediaProviderHandle, String]
+
 // Errors
 
 // Types and methods
+pub(all) enum ArtifactMaterializeOutcome {
+  Stored(Array[GeneratedImage])
+  Cancelled
+  Failed(@model.ProviderFailure)
+}
+
 pub(all) struct GeneratedImage {
   artifact_path : String
   mime_type : String
@@ -49,6 +85,166 @@ pub(all) struct ImageGenerationRequest {
   count : Int32
   size : String?
   quality : String?
+}
+
+pub(all) struct MediaAdapterContract {
+  family : String
+  kinds : Array[MediaKind]
+  operations : Array[MediaOperation]
+  artifact_types : Array[String]
+  supports_provider_cancel : Bool
+  option_keys : Array[String]
+  constraints : Array[String]
+}
+
+pub(all) struct MediaAdapterRegistry {
+  adapters : Map[String, MediaProviderAdapter]
+}
+pub fn MediaAdapterRegistry::capabilities_for_model(Self, String, @model.MediaModelCapability) -> Array[MediaProviderCapability]
+pub fn MediaAdapterRegistry::capability_for_model(Self, String, @model.MediaModelCapability, MediaKind, MediaOperation) -> MediaCapabilityResolution
+pub fn MediaAdapterRegistry::find(Self, String) -> MediaProviderAdapter?
+pub fn MediaAdapterRegistry::new() -> Self
+pub fn MediaAdapterRegistry::register(Self, MediaProviderAdapter) -> Unit
+
+pub(all) struct MediaArtifactPayload {
+  bytes : Bytes
+  mime_type : String?
+}
+
+pub(all) struct MediaCancelContext {
+  provider : @model.ProviderConfig
+  capability : MediaProviderCapability
+  handle : MediaProviderHandle
+  request : MediaRequest
+}
+
+pub(all) enum MediaCancelResult {
+  Accepted
+  Cancelled
+  Unsupported
+  Failed(@model.ProviderFailure)
+}
+
+pub(all) enum MediaCapabilityResolution {
+  Supported(MediaProviderCapability)
+  Unsupported(String)
+}
+
+pub(all) struct MediaConstraints {
+  size : String?
+  quality : String?
+  aspect_ratio : String?
+  duration_seconds : Int32?
+}
+pub fn MediaConstraints::empty() -> Self
+pub fn MediaConstraints::is_empty(Self) -> Bool
+
+pub(all) struct MediaInput {
+  artifact_path : String
+}
+pub fn MediaInput::to_json(Self) -> @json.Json
+
+pub(all) enum MediaKind {
+  Image
+  Video
+}
+pub fn MediaKind::default_artifact_types(Self) -> Array[String]
+pub fn MediaKind::parse(String) -> Self?
+pub fn MediaKind::wire_name(Self) -> String
+
+pub(all) enum MediaOperation {
+  ImageGeneration
+  ImageEdit
+  ImageVariation
+  VideoGeneration
+}
+pub fn MediaOperation::kind(Self) -> MediaKind
+pub fn MediaOperation::operation_method(Self) -> String
+pub fn MediaOperation::parse(String) -> Self?
+pub fn MediaOperation::wire_name(Self) -> String
+
+pub(all) struct MediaPollContext {
+  provider : @model.ProviderConfig
+  capability : MediaProviderCapability
+  handle : MediaProviderHandle
+  request : MediaRequest
+  is_cancelled : () -> Bool
+}
+
+pub(all) enum MediaPollResult {
+  Pending(MediaPollUpdate)
+  Running(MediaPollUpdate)
+  Completed(Array[MediaArtifactPayload])
+  Failed(@model.ProviderFailure)
+  Cancelled
+  Expired
+}
+
+pub(all) struct MediaPollUpdate {
+  percent : Int32?
+  poll_after_ms : Int32?
+}
+
+pub(all) struct MediaProgress {
+  percent : Int32
+}
+pub fn MediaProgress::new(Int32) -> Self?
+pub fn MediaProgress::to_json(Self) -> @json.Json
+
+pub(all) struct MediaProviderAdapter {
+  contract : MediaAdapterContract
+  submit : async (MediaSubmitContext) -> MediaSubmitResult
+  poll : async (MediaPollContext) -> MediaPollResult
+  cancel : async (MediaCancelContext) -> MediaCancelResult
+}
+
+pub(all) struct MediaProviderCapability {
+  provider_id : String
+  model_id : String
+  protocol_family : String
+  kind : MediaKind
+  operations : Array[MediaOperation]
+  cancel_mode : String
+  artifact_types : Array[String]
+  options_schema : Array[@model.MediaOptionConstraint]
+  constraints : Array[String]
+}
+pub fn MediaProviderCapability::to_json(Self) -> @json.Json
+
+pub(all) struct MediaProviderHandle {
+  provider_job_id : String
+  poll_after_ms : Int32?
+}
+pub fn MediaProviderHandle::to_json(Self) -> @json.Json
+
+pub(all) struct MediaRequest {
+  kind : MediaKind
+  operation : MediaOperation
+  model_id : String
+  prompt : String
+  count : Int32
+  inputs : Array[MediaInput]
+  constraints : MediaConstraints
+  idempotency_key : String?
+  provider_options : Map[String, @json.Json]
+}
+pub fn MediaRequest::legacy_image(ImageGenerationRequest) -> Self
+
+pub(all) struct MediaSubmitContext {
+  provider : @model.ProviderConfig
+  capability : MediaProviderCapability
+  request : MediaRequest
+  session_dir : String
+  stem : String
+  is_cancelled : () -> Bool
+  timeout_ms : Int32
+}
+
+pub(all) enum MediaSubmitResult {
+  Completed(Array[MediaArtifactPayload])
+  Pending(MediaProviderHandle)
+  Cancelled
+  Failed(@model.ProviderFailure)
 }
 
 // Type aliases

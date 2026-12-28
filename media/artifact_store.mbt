@@ -115,59 +115,167 @@ async fn ensure_artifact_directory(path : String) -> Bool {
   }
 }
 
-async fn store_generated_images(
+fn detect_video_type(bytes : Bytes) -> (String, String)? {
+  let length = bytes.length().to_int()
+  if length >= 12 &&
+    bytes.at(4).to_int() == 0x66 &&
+    bytes.at(5).to_int() == 0x74 &&
+    bytes.at(6).to_int() == 0x79 &&
+    bytes.at(7).to_int() == 0x70 {
+    Some(("video/mp4", "mp4"))
+  } else if length >= 4 &&
+    bytes.at(0).to_int() == 0x1A &&
+    bytes.at(1).to_int() == 0x45 &&
+    bytes.at(2).to_int() == 0xDF &&
+    bytes.at(3).to_int() == 0xA3 {
+    Some(("video/webm", "webm"))
+  } else {
+    None
+  }
+}
+
+fn detect_media_type(
+  kind : MediaKind,
+  bytes : Bytes,
+) -> (String, String)? {
+  match kind {
+    Image => detect_image_type(bytes)
+    Video => detect_video_type(bytes)
+  }
+}
+
+fn media_artifact_dir_name(kind : MediaKind) -> String {
+  match kind {
+    Image => "images"
+    Video => "videos"
+  }
+}
+
+fn media_dir_failure(kind : MediaKind) -> @model.ProviderFailure {
+  match kind {
+    Image => media_failure("无法创建会话图片 artifacts 目录。", "artifact_error")
+    Video => media_failure("无法创建会话媒体 artifacts 目录。", "artifact_error")
+  }
+}
+
+fn media_write_failure(kind : MediaKind) -> @model.ProviderFailure {
+  match kind {
+    Image => media_failure("无法写入生成图片 artifacts。", "artifact_error")
+    Video => media_failure("无法写入生成媒体 artifacts。", "artifact_error")
+  }
+}
+
+fn media_unsupported_type_failure(
+  kind : MediaKind,
+) -> @model.ProviderFailure {
+  match kind {
+    Image =>
+      media_failure("图片服务返回了不支持的图片格式。", "invalid_response")
+    Video =>
+      media_failure("媒体服务返回了不支持的 artifact 格式。", "invalid_response")
+  }
+}
+
+fn media_empty_failure(kind : MediaKind) -> @model.ProviderFailure {
+  match kind {
+    Image => media_failure("图片服务未返回任何图片。", "invalid_response")
+    Video => media_failure("媒体服务未返回任何内容。", "invalid_response")
+  }
+}
+
+fn media_count_failure(kind : MediaKind) -> @model.ProviderFailure {
+  match kind {
+    Image =>
+      media_failure("图片服务返回的图片数量超过限制。", "invalid_response")
+    Video =>
+      media_failure("媒体服务返回的内容数量超过限制。", "invalid_response")
+  }
+}
+
+pub(all) enum ArtifactMaterializeOutcome {
+  Stored(Array[GeneratedImage])
+  Cancelled
+  Failed(@model.ProviderFailure)
+}
+
+pub async fn materialize_media_artifacts(
+  kind : MediaKind,
+  payloads : Array[MediaArtifactPayload],
   session_dir : String,
   stem_value : String,
-  images : Array[Bytes],
+  allowed_mime_types : Array[String],
   is_cancelled : () -> Bool,
-) -> ImageGenerationOutcome {
-  if images.length() == 0 {
-    return Failed(
-      media_failure("图片服务未返回任何图片。", "invalid_response"),
-    )
+) -> ArtifactMaterializeOutcome {
+  if payloads.length() == 0 {
+    return Failed(media_empty_failure(kind))
   }
-  if images.length() > max_image_count {
-    return Failed(
-      media_failure("图片服务返回的图片数量超过限制。", "invalid_response"),
-    )
+  if payloads.length() > max_image_count {
+    return Failed(media_count_failure(kind))
+  }
+  let per_artifact_limit = match kind {
+    Image => max_image_bytes
+    Video => max_response_bytes
+  }
+  let total_limit = match kind {
+    Image => max_total_image_bytes
+    Video => max_response_bytes
   }
   let types : Array[(String, String)] = []
-  for bytes in images {
-    match detect_image_type(bytes) {
-      Some(detected) => types.push(detected)
-      None => {
-        return Failed(
-          media_failure(
-            "图片服务返回了不支持的图片格式。",
-            "invalid_response",
-          ),
-        )
-      }
+  let mut total_bytes = 0
+  for payload in payloads {
+    let length = payload.bytes.length().to_int()
+    if length == 0 || length > per_artifact_limit {
+      return Failed(media_unsupported_type_failure(kind))
     }
+    let detected = match detect_media_type(kind, payload.bytes) {
+      Some(detected) => detected
+      None => return Failed(media_unsupported_type_failure(kind))
+    }
+    let (mime_type, extension) = detected
+    if !allowed_mime_types.contains(mime_type) {
+      return Failed(media_unsupported_type_failure(kind))
+    }
+    match payload.mime_type {
+      Some(declared) if declared != mime_type =>
+        return Failed(media_unsupported_type_failure(kind))
+      _ => ()
+    }
+    total_bytes += length
+    if total_bytes > total_limit {
+      return Failed(
+        match kind {
+          Image => media_failure("生成图片总大小超过允许范围。", "invalid_response")
+          Video => media_failure("生成媒体总大小超过允许范围。", "invalid_response")
+        },
+      )
+    }
+    types.push((mime_type, extension))
   }
   if @async.is_being_cancelled() || is_cancelled() {
     return Cancelled
   }
   let artifacts_dir = @platform.path_join(session_dir, "artifacts")
-  let images_dir = @platform.path_join(artifacts_dir, "images")
-  if !ensure_artifact_directory(artifacts_dir) || !ensure_artifact_directory(images_dir) {
-    return Failed(
-      media_failure("无法创建会话图片 artifacts 目录。", "artifact_error"),
-    )
+  let media_dir = @platform.path_join(
+    artifacts_dir,
+    media_artifact_dir_name(kind),
+  )
+  if !ensure_artifact_directory(artifacts_dir) ||
+    !ensure_artifact_directory(media_dir) {
+    return Failed(media_dir_failure(kind))
   }
   let stem = safe_artifact_stem(stem_value)
   let written_paths : Array[String] = []
   let stored : Array[GeneratedImage] = []
   let mut index = 0
-  while index < images.length() {
+  while index < payloads.length() {
     if @async.is_being_cancelled() || is_cancelled() {
       cleanup_files(written_paths)
       return Cancelled
     }
     let (mime_type, extension) = types[index]
     let file_name = stem + "-" + (index + 1).to_string() + "." + extension
-    let artifact_path = @platform.path_join(images_dir, file_name)
-    let bytes = images[index]
+    let artifact_path = @platform.path_join(media_dir, file_name)
+    let bytes = payloads[index].bytes
     let written = @async.protect_from_cancel(async fn() {
       write_artifact_file(artifact_path, bytes)
     })
@@ -180,9 +288,7 @@ async fn store_generated_images(
     }
     if !written {
       cleanup_files(written_paths)
-      return Failed(
-        media_failure("无法写入生成图片 artifacts。", "artifact_error"),
-      )
+      return Failed(media_write_failure(kind))
     }
     stored.push({
       artifact_path,
@@ -191,5 +297,5 @@ async fn store_generated_images(
     })
     index = index + 1
   }
-  Ok(stored)
+  Stored(stored)
 }

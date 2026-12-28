@@ -2,6 +2,39 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [v0.1.8] - 2026-12-28
+
+补齐统一媒体 Provider Adapter 架构与 Harness Runtime 生命周期边界：媒体能力声明、受控扩展参数、异步任务状态机、MCP resources/prompts、上下文预算统计和发布资产校验。平台级 OS 沙箱仍未实现，本版本继续明确返回 `sandbox_unavailable`。
+
+### Added
+
+- 新增统一媒体请求 `media/generate`：支持 `kind`、`operation`、`inputs`、`constraints`、`idempotencyKey` 和受控 `providerOptions`；兼容旧图片字段，未知或冲突字段返回 `-32602`，不静默丢弃。
+- 新增 `mediaModels` 能力声明与 `media/capabilities` 查询：Host 可查看协议家族、媒体种类、操作、取消语义、artifact 类型、已声明约束和过滤后的 `optionsSchema`；无可用 Adapter 的能力返回 `-32008 unsupported_capability`。
+- 新增媒体 Adapter Registry 与统一状态机：支持 `queued`、`submitted`、`running`、`cancel_requested`、`completed`、`failed`、`cancelled`、`expired`，异步任务持久化 `providerHandle`，按 `pollAfterMs` 自动轮询，重启时不重复提交 Provider。
+- 新增 MCP resources 与 prompts 协议方法 `mcp/resources/list|read`、`mcp/prompts/list|get`；按握手协商能力调用，只返回有界文本和元数据。
+- 上下文预算新增图片数量与大小、估算图片 token、缓存读写 token、压缩前后估算等字段；`usage/updated.context` 继续区分 Core 估算、Provider 校准和未知窗口。
+- 新增发布校验脚本 `scripts/verify-release.mjs` 与显式 opt-in 的 `scripts/live-provider-test.mjs`；构建输出包含 `SHA256SUMS` 与 schema/fixtures 契约摘要。
+
+### Changed
+
+- 统一媒体任务支持幂等重放、完成/取消竞态保护、会话 generation 隔离、失败/取消/重启终态快照、artifact 安全物化与清理；`job/list`、`job/status` 可查询持久化任务状态。
+- 现有 OpenAI-compatible 图片生成迁移到 Adapter Registry，`image_generate` 与其共享能力校验与参数边界；图片编辑、图片变体和视频生成在无真实 Adapter 时明确拒绝。
+- MCP 客户端按服务端声明的能力读取 tools/resources/prompts；失败、取消或超时不会伪造成功，二进制 blob、Base64、data URI 和签名 URL 不会进入 MBP 帧。
+- 任务终态与取消原因跨重启保留；普通任务重启恢复为失败并标记 `recovery.code=core_restart`，活动媒体任务转为 `expired` 且保留 `providerHandle`。
+- GitHub Actions 构建在打包前后验证发行契约，发布后重新下载 Release 资产复核三平台归档与 `SHA256SUMS`；文档站与 README 同步到统一媒体适配架构。
+
+### Security
+
+- Provider、MCP 与媒体错误统一脱敏并截断，API Key、Authorization、签名 URL、Base64/data URI、原始第三方响应和敏感配置不进入 MBP 响应、事件、hooks 或持久化日志。
+- `providerOptions` 只在 Adapter 执行边界使用，工具事件、审批帧和事件日志仅暴露脱敏后的公共输入。
+- 平台级 OS 沙箱保持 fail-closed：三平台 `capabilities.sandbox.available=false`，请求 `sandbox=platform` 返回 `sandbox_unavailable`；不把资源上限或普通进程启动声称为隔离。
+
+### Fixed
+
+- 修复媒体取消与异步轮询的交错竞态，迟到取消 ACK 不会覆盖已完成状态；取消确认前先持久化终态，写入失败返回 `internal_error` 而非假成功。
+- 修复 stdio 请求分发期间的输出锁/通知队列交错，确保响应写出后仍能刷新排队事件。
+- 修复 MCP 资源/提示方法与上下文统计的跨层边界，保持 `mbp/1` 向后兼容与 golden fixtures 校验。
+
 ## [v0.1.7] - 2026-12-26
 
 补齐通用 Harness Runtime 能力：上下文压力与自动压缩、任务查询、工具授权与执行策略、Provider 请求参数和 telemetry、MCP/Hooks 生命周期，以及文件检查点恢复边界。
@@ -155,3 +188,4 @@
 [v0.1.5]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.5
 [v0.1.6]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.6
 [v0.1.7]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.7
+[v0.1.8]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.8

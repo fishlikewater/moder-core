@@ -90,6 +90,41 @@ async test "HTTP error fallbacks omit HTML, malformed and oversized bodies" {
   @test.assert_eq(failure.message.length() < 600, true)
 }
 
+test "provider text redacts short and quoted media payloads without hiding ordinary errors" {
+  let config = retry_test_config(1)
+  let samples = [
+    "rejected image b64_json=iVBORw0KGgoAAAANSUhEUg",
+    "{\"b64_json\":\"iVBORw0KGgpwbmc=\"}",
+    "{\"image_base64\":\"abcd\"}",
+    "payload=AAAA",
+    "data:image/png;base64,AAAA",
+    "x-api-key: short-secret",
+    "{\"access_token\":\"short-token\"}",
+  ]
+  for sample in samples {
+    let cleaned = @model.sanitize_provider_text(sample, config)
+    @test.assert_eq(cleaned.contains("iVBORw0KGgo"), false)
+    @test.assert_eq(cleaned.contains("iVBORw0KGgpwbmc"), false)
+    @test.assert_eq(cleaned.contains("AAAA"), false)
+    @test.assert_eq(cleaned.contains("short-secret"), false)
+    @test.assert_eq(cleaned.contains("short-token"), false)
+    @test.assert_eq(cleaned.contains("[REDACTED]"), true)
+  }
+  let ordinary = "invalid image request: prompt is too long"
+  @test.assert_eq(
+    @model.sanitize_provider_text(ordinary, config),
+    ordinary,
+  )
+  let failure = @model.provider_http_failure(
+    400,
+    "{\"error\":{\"message\":\"rejected b64_json: iVBORw0KGgoAAAANSUhEUg\"}}",
+    config,
+  )
+  @test.assert_eq(failure.category, "invalid_request")
+  @test.assert_eq(failure.message.contains("iVBORw0KGgo"), false)
+  @test.assert_eq(failure.message.contains("[REDACTED]"), true)
+}
+
 async test "an empty or HTML response is not a successful chat" {
   for body in ["", "<html>\ninternal trace\n</html>"] {
     let failure = check_provider_failure("openai-responses", 200, body)

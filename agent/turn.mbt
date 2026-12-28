@@ -28,7 +28,7 @@ fn parts_json(
     ("text", Json::string(text)),
   ]))
   for call in tool_calls {
-    let input = parse_tool_arguments(call.arguments)
+    let input = public_tool_input(call.name, parse_tool_arguments(call.arguments))
     parts.push(make_obj([
       ("type", Json::string("tool_call")),
       ("callId", Json::string(call.id)),

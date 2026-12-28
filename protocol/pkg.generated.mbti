@@ -103,7 +103,7 @@ pub(all) struct CompactJob {
 }
 
 pub(all) enum ImageGenerationTarget {
-  Ready(@model.ProviderConfig, @media.ImageGenerationRequest)
+  Ready(@model.ProviderConfig, @media.MediaProviderAdapter, @media.MediaProviderCapability, @media.MediaRequest)
   InvalidParams(String, String)
   Unavailable(String, String, String)
 }
@@ -116,6 +116,8 @@ pub(all) struct McpRequestJob {
   arguments : @json.Json
   request_key : String
 }
+
+type MediaIdempotencyEntry
 
 type MediaJob
 
@@ -153,7 +155,9 @@ pub struct Server {
   store : @session.SessionStore
   mut providers : Map[String, @model.ProviderConfig]
   mut execution_policy : @permissions.ExecutionPolicy
-  mut image_models : Map[String, Array[String]]
+  mut media_models : Map[String, Array[@model.MediaModelCapability]]
+  media_adapters : @media.MediaAdapterRegistry
+  media_idempotency : Map[String, MediaIdempotencyEntry]
   active_turns : Map[String, ActiveTurn]
   pending_jobs : Array[TurnJob]
   pending_title_jobs : Array[TitleJob]
@@ -181,6 +185,7 @@ pub struct Server {
   reverse_results : Map[String, @json.Json]
   allow_always : Map[String, Array[String]]
   output_lock : @async.Mutex
+  mut request_dispatch_active : Bool
   frame_sink : (async (String) -> Unit)?
   mut id_counter : Int32
   mut generation_counter : UInt64
@@ -235,6 +240,7 @@ pub async fn Server::handle_request_cancel(Self, Map[String, @json.Json]) -> Uni
 pub async fn Server::handle_session_compact(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub async fn Server::handle_session_rewind_files(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
 pub fn Server::handle_workspace_configure(Self, @json.Json, Map[String, @json.Json]) -> @json.Json
+pub fn Server::has_capability(Self, @media.MediaKind, @media.MediaOperation) -> Bool
 pub fn Server::has_image_models(Self) -> Bool
 pub fn Server::image_generation_target(Self, String, Map[String, @json.Json], @json.Json?) -> ImageGenerationTarget
 pub fn Server::is_allow_always(Self, String, String) -> Bool
@@ -247,10 +253,15 @@ pub fn Server::maybe_enqueue_title_generation(Self, String, UInt64, String, Stri
 pub fn Server::mcp_has_tool(Self, String) -> Bool
 pub fn Server::mcp_tool_schema(Self, String) -> @json.Json?
 pub fn Server::mcp_tool_specs(Self) -> Array[@json.Json]
+pub fn Server::media_capabilities(Self) -> Array[@media.MediaProviderCapability]
 pub fn Server::new(String, String, String, String, Bool) -> Self
 pub fn Server::next_id(Self, String) -> String
+pub fn Server::next_media_poll_delay_ms(Self) -> Int32?
 pub async fn Server::poll_background_jobs(Self) -> Unit
+pub async fn Server::poll_media_job(Self, String) -> Unit
+pub async fn Server::poll_media_jobs(Self) -> Unit
 pub async fn Server::process_line(Self, String) -> Unit
+pub fn Server::register_media_provider_adapter(Self, @media.MediaProviderAdapter) -> Unit
 pub fn Server::remember_allow_always(Self, String, String) -> Unit
 pub async fn Server::remember_job_snapshot(Self, @json.Json) -> Bool
 pub async fn Server::remember_job_terminal(Self, String, String, String, String, String?) -> Bool

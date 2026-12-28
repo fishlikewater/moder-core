@@ -66,7 +66,53 @@ fn build_image_headers(
   headers
 }
 
-fn image_request_body(request : ImageGenerationRequest) -> String {
+fn openai_option_field(key : String) -> String? {
+  match key {
+    "style" => Some("style")
+    "background" => Some("background")
+    "outputFormat" => Some("output_format")
+    "moderation" => Some("moderation")
+    _ => None
+  }
+}
+
+fn image_request_body(
+  request : MediaRequest,
+  capability : MediaProviderCapability,
+) -> Result[String, @model.ProviderFailure] {
+  if !request.inputs.is_empty() {
+    return Err(
+      media_failure("当前图片适配器不支持输入媒体引用。", "invalid_request"),
+    )
+  }
+  if request.constraints.aspect_ratio is Some(_) {
+    return Err(
+      media_failure(
+        "当前图片适配器不支持 aspectRatio 约束。",
+        "invalid_request",
+      ),
+    )
+  }
+  if request.constraints.duration_seconds is Some(_) {
+    return Err(
+      media_failure(
+        "当前图片适配器不支持 durationSeconds 约束。",
+        "invalid_request",
+      ),
+    )
+  }
+  if request.constraints.size is Some(_) &&
+    !capability.constraints.contains("size") {
+    return Err(
+      media_failure("当前图片适配器不支持 size 约束。", "invalid_request"),
+    )
+  }
+  if request.constraints.quality is Some(_) &&
+    !capability.constraints.contains("quality") {
+    return Err(
+      media_failure("当前图片适配器不支持 quality 约束。", "invalid_request"),
+    )
+  }
   let entries : Array[(String, Json)] = [
     ("model", Json::string(request.model_id)),
     ("prompt", Json::string(request.prompt)),
@@ -74,15 +120,54 @@ fn image_request_body(request : ImageGenerationRequest) -> String {
   if request.count > 1 {
     entries.push(("n", @model.json_int(request.count)))
   }
-  match request.size {
+  match request.constraints.size {
     Some(value) => entries.push(("size", Json::string(value)))
     None => ()
   }
-  match request.quality {
+  match request.constraints.quality {
     Some(value) => entries.push(("quality", Json::string(value)))
     None => ()
   }
-  @model.make_json_object(entries).stringify()
+  for key, value in request.provider_options {
+    let mut constraint_opt : @model.MediaOptionConstraint? = None
+    for option in capability.options_schema {
+      if option.key == key {
+        constraint_opt = Some(option)
+        break
+      }
+    }
+    let constraint = match constraint_opt {
+      Some(constraint) => constraint
+      None =>
+        return Err(
+          media_failure(
+            "不支持的图片扩展参数：" + key,
+            "invalid_request",
+          ),
+        )
+    }
+    match constraint.validate(value) {
+      Ok(validated) =>
+        match openai_option_field(key) {
+          Some(field) => entries.push((field, validated))
+          None =>
+            return Err(
+              media_failure(
+                "不支持的图片扩展参数：" + key,
+                "invalid_request",
+              ),
+            )
+        }
+      Err(reason) =>
+        return Err(
+          media_failure(
+            "图片扩展参数无效：" + key + " " + reason,
+            "invalid_request",
+          ),
+        )
+    }
+  }
+  Ok(@model.make_json_object(entries).stringify())
 }
 
 async fn read_body_bounded(
@@ -386,14 +471,14 @@ async fn parse_image_response(
 
 async fn perform_attempt(
   config : @model.ProviderConfig,
-  request : ImageGenerationRequest,
+  body : String,
+  requested_count : Int,
   is_cancelled : () -> Bool,
 ) -> AttemptOutcome {
   if @async.is_being_cancelled() || is_cancelled() {
     return Cancelled
   }
   let url = images_generation_url(config.base_url)
-  let body = image_request_body(request)
   let conn = try @http.post_stream(
     url,
     headers=build_image_headers(config),
@@ -454,7 +539,7 @@ async fn perform_attempt(
   match read_body_bounded(conn, max_response_bytes, is_cancelled) {
     Complete(bytes) => {
       let text = @utf8.decode_lossy(bytes)
-      parse_image_response(config, text, request.count, is_cancelled)
+      parse_image_response(config, text, requested_count, is_cancelled)
     }
     Cancelled => Cancelled
     TooLarge =>
@@ -476,7 +561,8 @@ async fn perform_attempt(
 
 async fn perform_attempt_timed(
   config : @model.ProviderConfig,
-  request : ImageGenerationRequest,
+  body : String,
+  requested_count : Int,
   is_cancelled : () -> Bool,
   timeout_ms : Int,
 ) -> AttemptOutcome {
@@ -495,7 +581,9 @@ async fn perform_attempt_timed(
         timed_out = true
         group.return_immediately()
       })
-      result = Some(perform_attempt(config, request, is_cancelled))
+      result = Some(
+        perform_attempt(config, body, requested_count, is_cancelled),
+      )
     })
   })
   if @async.is_being_cancelled() || is_cancelled() {
@@ -513,34 +601,13 @@ async fn perform_attempt_timed(
   }
 }
 
-pub async fn generate_image(
+async fn run_image_adapter_submit(
   config : @model.ProviderConfig,
-  request : ImageGenerationRequest,
-  session_dir : String,
-  stem : String,
-  is_cancelled : () -> Bool,
-  timeout_ms? : Int = image_request_timeout_ms,
-) -> ImageGenerationOutcome {
-  let outcome = try run_generation(config, request, session_dir, stem, is_cancelled, timeout_ms) catch {
-    _ => Failed(media_failure("图片生成过程中发生内部错误，请检查服务状态。", "artifact_error"))
-  }
-  if is_cancelled() || @async.is_being_cancelled() {
-    if outcome is Ok(images) {
-      cleanup_files(images.map(image => image.artifact_path))
-    }
-    return Cancelled
-  }
-  outcome
-}
-
-async fn run_generation(
-  config : @model.ProviderConfig,
-  request : ImageGenerationRequest,
-  session_dir : String,
-  stem : String,
+  request : MediaRequest,
+  capability : MediaProviderCapability,
   is_cancelled : () -> Bool,
   timeout_ms : Int,
-) -> ImageGenerationOutcome {
+) -> MediaSubmitResult {
   if request.model_id.trim().is_empty() {
     return Failed(
       media_failure("图片模型 id 不能为空。", "invalid_request"),
@@ -557,18 +624,28 @@ async fn run_generation(
       media_failure("图片数量必须在 1 到 4 之间。", "invalid_request"),
     )
   }
+  let body = match image_request_body(request, capability) {
+    Ok(body) => body
+    Err(failure) => return Failed(failure)
+  }
   let mut attempt = 0
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
       return Cancelled
     }
-    match perform_attempt_timed(config, request, is_cancelled, timeout_ms) {
+    match perform_attempt_timed(
+      config,
+      body,
+      request.count,
+      is_cancelled,
+      timeout_ms,
+    ) {
       Images(images) =>
-        return store_generated_images(
-          session_dir,
-          stem,
-          images,
-          is_cancelled,
+        return Completed(
+          images.map(bytes => {
+            bytes,
+            mime_type: None,
+          }),
         )
       Cancelled => return Cancelled
       Failed(failure, retry_after_ms) =>
@@ -587,4 +664,162 @@ async fn run_generation(
     }
   }
   Cancelled
+}
+
+pub fn openai_image_adapter() -> MediaProviderAdapter {
+  {
+    contract: {
+      family: @model.media_protocol_family_openai_images,
+      kinds: [Image],
+      operations: [ImageGeneration],
+      artifact_types: ["image/png", "image/jpeg", "image/webp"],
+      supports_provider_cancel: false,
+      option_keys: ["style", "background", "outputFormat", "moderation"],
+      constraints: ["size", "quality"],
+    },
+    submit: async fn(
+      context : MediaSubmitContext,
+    ) -> MediaSubmitResult {
+      run_image_adapter_submit(
+        context.provider,
+        context.request,
+        context.capability,
+        context.is_cancelled,
+        context.timeout_ms,
+      )
+    },
+    poll: async fn(
+      _context : MediaPollContext,
+    ) -> MediaPollResult {
+      @async.sleep(0)
+      Failed(
+        media_failure(
+          "同步图片适配器不支持异步任务轮询。",
+          "internal_error",
+        ),
+      )
+    },
+    cancel: async fn(
+      _context : MediaCancelContext,
+    ) -> MediaCancelResult {
+      @async.sleep(0)
+      Unsupported
+    },
+  }
+}
+
+pub async fn generate_image(
+  config : @model.ProviderConfig,
+  request : ImageGenerationRequest,
+  session_dir : String,
+  stem : String,
+  is_cancelled : () -> Bool,
+  timeout_ms? : Int = image_request_timeout_ms,
+) -> ImageGenerationOutcome {
+  let media_request = MediaRequest::legacy_image(request)
+  let capability : MediaProviderCapability = {
+    provider_id: config.id,
+    model_id: request.model_id,
+    protocol_family: @model.media_protocol_family_openai_images,
+    kind: Image,
+    operations: [ImageGeneration],
+    cancel_mode: "core",
+    artifact_types: ["image/png", "image/jpeg", "image/webp"],
+    options_schema: [],
+    constraints: ["size", "quality"],
+  }
+  let adapter = openai_image_adapter()
+  execute_image_adapter(
+    adapter,
+    config,
+    capability,
+    media_request,
+    session_dir,
+    stem,
+    is_cancelled,
+    timeout_ms~,
+  )
+}
+
+pub async fn execute_image_adapter(
+  adapter : MediaProviderAdapter,
+  config : @model.ProviderConfig,
+  capability : MediaProviderCapability,
+  request : MediaRequest,
+  session_dir : String,
+  stem : String,
+  is_cancelled : () -> Bool,
+  timeout_ms? : Int = image_request_timeout_ms,
+) -> ImageGenerationOutcome {
+  match request.kind {
+    Image => ()
+    Video =>
+      return Failed(
+        media_failure(
+          "图片工具只支持图片生成请求。",
+          "invalid_request",
+        ),
+      )
+  }
+  if capability.protocol_family != adapter.contract.family {
+    return Failed(
+      media_failure(
+        "图片适配器与模型能力协议家族不匹配。",
+        "internal_error",
+      ),
+    )
+  }
+  let submitted : MediaSubmitResult = (adapter.submit)({
+    provider: config,
+    capability,
+    request,
+    session_dir,
+    stem,
+    is_cancelled,
+    timeout_ms,
+  })
+  let outcome : ImageGenerationOutcome = match submitted {
+    Completed(payloads) => {
+      let stored : ArtifactMaterializeOutcome = try {
+        materialize_media_artifacts(
+          Image,
+          payloads,
+          session_dir,
+          stem,
+          capability.artifact_types,
+          is_cancelled,
+        )
+      } catch {
+        _ =>
+          Failed(
+            media_failure(
+              "图片生成过程中发生内部错误，请检查服务状态。",
+              "artifact_error",
+            ),
+          )
+      }
+      match stored {
+        Stored(images) => Ok(images)
+        Cancelled => Cancelled
+        Failed(failure) => Failed(failure)
+      }
+    }
+    Cancelled => Cancelled
+    Failed(failure) =>
+      Failed(@model.sanitize_provider_failure(failure, config))
+    Pending(_) =>
+      Failed(
+        media_failure(
+          "图片适配器返回了不支持的异步状态。",
+          "internal_error",
+        ),
+      )
+  }
+  if is_cancelled() || @async.is_being_cancelled() {
+    if outcome is Ok(images) {
+      cleanup_files(images.map(image => image.artifact_path))
+    }
+    return Cancelled
+  }
+  outcome
 }

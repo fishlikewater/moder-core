@@ -134,6 +134,20 @@ fn parse_tool_arguments(arguments : String) -> Json {
   try @json.parse(trimmed) catch { _ => Json::null() }
 }
 
+fn public_tool_input(tool_name : String, input : Json) -> Json {
+  if tool_name != "image_generate" {
+    return input
+  }
+  match input {
+    Object(fields) => {
+      let copy = fields.copy()
+      copy.remove("providerOptions")
+      Json::object(copy)
+    }
+    _ => input
+  }
+}
+
 fn json_error_object(code : String, message : String) -> Json {
   make_obj([
     ("code", Json::string(code)),
@@ -524,6 +538,7 @@ pub async fn execute_tool_call(
   let call_id = call.id
   let tool_name = call.name
   let input = parse_tool_arguments(call.arguments)
+  let public_input = public_tool_input(tool_name, input)
   let builtin_definition = if tool_name == "image_generate" && !server.has_image_models() {
     None
   } else {
@@ -573,7 +588,7 @@ pub async fn execute_tool_call(
       ("callId", Json::string(call_id)),
       ("tool", Json::string(tool_name)),
       ("source", Json::string(source)),
-      ("input", input),
+      ("input", public_input),
     ]),
   )
   emit_tool_progress(server, job, call_id, tool_name, 0, "tool started")
@@ -694,7 +709,7 @@ pub async fn execute_tool_call(
     job.turn_id,
     tool_name,
     call_id,
-    input,
+    public_input,
     job.mode,
     is_cancelled,
   )
@@ -722,7 +737,7 @@ pub async fn execute_tool_call(
   let decision = @permissions.evaluate_tool_with_execution_policy(
     job.mode,
     tool_name,
-    input,
+    public_input,
     workspace_root,
     server.execution_policy(),
   )
@@ -753,14 +768,14 @@ pub async fn execute_tool_call(
             ("turnId", Json::string(job.turn_id)),
             ("callId", Json::string(call_id)),
             ("tool", Json::string(tool_name)),
-            ("input", input),
+            ("input", public_input),
             ("reason", Json::string(reason)),
           ]),
         )
         let payload = make_obj([
           ("tool", Json::string(tool_name)),
           ("callId", Json::string(call_id)),
-          ("input", input),
+          ("input", public_input),
           ("reason", Json::string(reason)),
         ])
         let interaction = server.call_host_interaction(
@@ -864,7 +879,7 @@ pub async fn execute_tool_call(
             job,
             call_id,
             tool_name,
-            input,
+            public_input,
             true,
             message,
             None,
@@ -879,7 +894,7 @@ pub async fn execute_tool_call(
             job,
             call_id,
             tool_name,
-            input,
+            public_input,
             false,
             "",
             Some("background_failed"),
@@ -894,7 +909,7 @@ pub async fn execute_tool_call(
             job,
             call_id,
             tool_name,
-            input,
+            public_input,
             false,
             "",
             Some("background_failed"),
@@ -958,7 +973,7 @@ pub async fn execute_tool_call(
         job,
         call_id,
         tool_name,
-        input,
+        public_input,
         result.ok,
         result.output,
         result.error_code,
@@ -1000,7 +1015,7 @@ pub async fn execute_tool_call(
               job,
               call_id,
               tool_name,
-              input,
+              public_input,
               ok,
               output,
               error_code,

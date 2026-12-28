@@ -88,3 +88,134 @@ async test "serve loop cancels in-flight MCP resource reads" {
   @test.assert_eq(cancelled, true)
   @test.assert_eq(succeeded, false)
 }
+
+fn app_media_loop_adapter(poll_times : Array[Int]) -> @media.MediaProviderAdapter {
+  {
+    contract: {
+      family: "app-loop-media",
+      kinds: [@media.MediaKind::Image],
+      operations: [@media.MediaOperation::ImageGeneration],
+      artifact_types: ["image/png"],
+      supports_provider_cancel: false,
+      option_keys: [],
+      constraints: [],
+    },
+    submit: async fn(
+      _context : @media.MediaSubmitContext,
+    ) -> @media.MediaSubmitResult {
+      @async.sleep(0)
+      @media.MediaSubmitResult::Pending({
+        provider_job_id: "loop_job_1",
+        poll_after_ms: Some(30),
+      })
+    },
+    poll: async fn(
+      _context : @media.MediaPollContext,
+    ) -> @media.MediaPollResult {
+      @async.sleep(0)
+      poll_times.push(1)
+      if poll_times.length() == 1 {
+        @media.MediaPollResult::Running({
+          percent: Some(50),
+          poll_after_ms: Some(30),
+        })
+      } else {
+        @media.MediaPollResult::Completed([
+          {
+            bytes: Bytes::from_array([
+              b'\x89',
+              b'P',
+              b'N',
+              b'G',
+              b'\x0D',
+              b'\x0A',
+              b'\x1A',
+              b'\x0A',
+            ]),
+            mime_type: Some("image/png"),
+          },
+        ])
+      }
+    },
+    cancel: async fn(
+      _context : @media.MediaCancelContext,
+    ) -> @media.MediaCancelResult {
+      @async.sleep(0)
+      @media.MediaCancelResult::Unsupported
+    },
+  }
+}
+
+async test "serve loop drives asynchronous media polling after the provider delay" {
+  let root = @fs.tmpdir(prefix="moder-serve-media-root-")
+  let workspace = @fs.tmpdir(prefix="moder-serve-media-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let frames : Array[String] = []
+  let sink : @protocol.FrameSink = fn(frame : String) {
+    frames.push(frame)
+  }
+  let server = @protocol.Server::with_sink(
+    "0.1.7",
+    "win32",
+    "x64",
+    root,
+    true,
+    sink,
+  )
+  let poll_times : Array[Int] = []
+  server.register_media_provider_adapter(app_media_loop_adapter(poll_times))
+  let lines : Array[String] = [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_media\",\"root\":\"" +
+    workspace_norm +
+    "\"}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\"}],\"mediaModels\":[{\"id\":\"loop-img\",\"protocolFamily\":\"app-loop-media\",\"kinds\":[\"image\"],\"operations\":[\"image_generation\"],\"cancel\":\"unsupported\",\"artifactTypes\":[\"image/png\"]}]}]}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_media\",\"sessionId\":\"sess_media_loop\",\"titleGenerationEnabled\":false,\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"media/generate\",\"params\":{\"sessionId\":\"sess_media_loop\",\"prompt\":\"loop driven image\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"loop-img\"}}}",
+  ]
+  let mut index = 0
+  let read_line : async () -> String? = async fn() {
+    if index < lines.length() {
+      let line = lines[index]
+      index = index + 1
+      Some(line)
+    } else {
+      let mut completed = false
+      while !completed {
+        for frame in frames {
+          if frame.contains("\"method\":\"media/completed\"") &&
+            frame.contains("\"status\":\"completed\"") {
+            completed = true
+          }
+        }
+        if !completed {
+          @async.sleep(10)
+        }
+      }
+      None
+    }
+  }
+  @core.run_serve_loop(server, read_line)
+  @test.assert_eq(poll_times.length() >= 2, true)
+  let mut completed_frame = ""
+  for frame in frames {
+    if frame.contains("\"method\":\"media/completed\"") &&
+      frame.contains("\"status\":\"completed\"") {
+      completed_frame = frame
+    }
+  }
+  @test.assert_eq(completed_frame.contains("\"mimeType\":\"image/png\""), true)
+  @test.assert_eq(completed_frame.contains("\"providerJobId\":\"loop_job_1\""), true)
+}

@@ -373,7 +373,20 @@
             {
               "kind": "image_generation",
               "supported": true,
-              "method": "media/generate"
+              "method": "media/generate",
+              "models": [
+                {
+                  "providerId": "p1",
+                  "modelId": "img-1",
+                  "protocolFamily": "openai-images",
+                  "kind": "image",
+                  "operations": ["image_generation"],
+                  "cancel": "core",
+                  "artifactTypes": ["image/png", "image/jpeg", "image/webp"],
+                  "constraints": ["size", "quality"],
+                  "optionsSchema": {}
+                }
+              ]
             },
             {
               "kind": "image_edit",
@@ -480,6 +493,202 @@
           "data": {
             "capability": "media.video_generation",
             "reason": "provider_contract_unavailable"
+          }
+        }
+      }
+    },
+    {
+      "name": "config_providers_set_media_models",
+      "direction": "bridge->core",
+      "method": "config/providers/set",
+      "notes": "Provider 用 mediaModels 声明协议家族、媒体能力、取消语义、artifact 类型和受控 providerOptions Schema",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 40,
+        "method": "config/providers/set",
+        "params": {
+          "providers": [
+            {
+              "id": "p2",
+              "kind": "openai-compatible",
+              "baseUrl": "https://api.example.invalid/v1",
+              "apiKey": "<redacted-api-key>",
+              "models": [{"id": "m1", "contextWindow": 128000, "maxOutput": 8192}],
+              "mediaModels": [
+                {
+                  "id": "img-unified",
+                  "protocolFamily": "openai-images",
+                  "kinds": ["image"],
+                  "operations": ["image_generation"],
+                  "cancel": "core",
+                  "artifactTypes": ["image/png", "image/jpeg"],
+                  "optionsSchema": {
+                    "style": {"type": "string", "enum": ["vivid", "natural"]}
+                  }
+                },
+                {
+                  "id": "video-pending",
+                  "protocolFamily": "vendor-video",
+                  "kinds": ["video"],
+                  "operations": ["video_generation"],
+                  "cancel": "unsupported",
+                  "artifactTypes": ["video/mp4"]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 40,
+        "result": {"applied": true, "providers": ["p2"]}
+      }
+    },
+    {
+      "name": "media_generate_unified",
+      "direction": "bridge->core",
+      "method": "media/generate",
+      "notes": "Host 使用统一字段和受控 providerOptions；不发送任何 Provider 原生 body 或鉴权字段",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 41,
+        "method": "media/generate",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "kind": "image",
+          "operation": "image_generation",
+          "prompt": "a red fox in snow",
+          "count": 2,
+          "constraints": {"size": "1024x1024", "quality": "high"},
+          "idempotencyKey": "create-red-fox-1",
+          "providerOptions": {"style": "vivid"},
+          "model": {"providerId": "p2", "modelId": "img-unified"}
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 41,
+        "result": {
+          "accepted": true,
+          "jobId": "media_01HZY0000000010",
+          "sessionId": "sess_01HZY0000000001",
+          "model": {"providerId": "p2", "modelId": "img-unified"},
+          "status": "queued",
+          "mediaKind": "image",
+          "operation": "image_generation"
+        }
+      }
+    },
+    {
+      "name": "media_status_submitted_async",
+      "direction": "bridge->core",
+      "method": "media/status",
+      "notes": "异步 Adapter 受理后持久化 opaque providerHandle 与进度；事件和快照不包含 providerOptions 原值",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 42,
+        "method": "media/status",
+        "params": {"jobId": "media_01HZY0000000010"}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 42,
+        "result": {
+          "jobId": "media_01HZY0000000010",
+          "sessionId": "sess_01HZY0000000001",
+          "kind": "media",
+          "status": "submitted",
+          "model": {"providerId": "p2", "modelId": "img-unified"},
+          "prompt": "a red fox in snow",
+          "count": 2,
+          "createdAt": 1765760010000,
+          "startedAt": 1765760010010,
+          "images": [],
+          "artifacts": [],
+          "mediaKind": "image",
+          "operation": "image_generation",
+          "cancelMode": "provider",
+          "size": "1024x1024",
+          "quality": "high",
+          "idempotencyKey": "create-red-fox-1",
+          "requestDigest": "18446744073709551615",
+          "providerHandle": {"providerJobId": "provider_job_abc123", "pollAfterMs": 500},
+          "progress": {"percent": 25}
+        }
+      }
+    },
+    {
+      "name": "media_updated",
+      "direction": "core->bridge",
+      "method": "media/updated",
+      "notes": "异步提交、进度变化或取消请求状态更新；持久化后可经 session/events 回放",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "media/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 31,
+          "ts": 1765760010500,
+          "jobId": "media_01HZY0000000010",
+          "kind": "media",
+          "status": "running",
+          "model": {"providerId": "p2", "modelId": "img-unified"},
+          "prompt": "a red fox in snow",
+          "count": 2,
+          "createdAt": 1765760010000,
+          "startedAt": 1765760010010,
+          "images": [],
+          "artifacts": [],
+          "mediaKind": "image",
+          "operation": "image_generation",
+          "cancelMode": "provider",
+          "providerHandle": {"providerJobId": "provider_job_abc123"},
+          "progress": {"percent": 60}
+        }
+      }
+    },
+    {
+      "name": "media_status_expired_after_restart",
+      "direction": "bridge->core",
+      "method": "job/status",
+      "notes": "Core 重启时活动媒体任务转为 expired，保留 handle 和恢复信息，不自动重新提交",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 43,
+        "method": "job/status",
+        "params": {"jobId": "media_01HZY0000000010"}
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 43,
+        "result": {
+          "jobId": "media_01HZY0000000010",
+          "sessionId": "sess_01HZY0000000001",
+          "kind": "media",
+          "status": "expired",
+          "model": {"providerId": "p2", "modelId": "img-unified"},
+          "prompt": "a red fox in snow",
+          "count": 2,
+          "createdAt": 1765760010000,
+          "startedAt": 1765760010010,
+          "images": [],
+          "artifacts": [],
+          "mediaKind": "image",
+          "operation": "image_generation",
+          "cancelMode": "provider",
+          "providerHandle": {"providerJobId": "provider_job_abc123", "pollAfterMs": 500},
+          "error": {
+            "code": "media_error",
+            "message": "媒体任务在 Core 重启时已过期，未重新提交。",
+            "retryable": false,
+            "status": 0,
+            "category": "expired"
+          },
+          "recovery": {
+            "code": "core_restart",
+            "previousStatus": "submitted",
+            "reason": "media job was active when Core stopped; provider job is not resubmitted"
           }
         }
       }

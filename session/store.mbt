@@ -117,7 +117,10 @@ fn job_snapshot_public(snapshot : Json) -> Json {
 fn job_snapshot_is_terminal(snapshot : Json) -> Bool {
   match job_snapshot_status(snapshot) {
     Some(status) =>
-      status == "completed" || status == "failed" || status == "cancelled"
+      status == "completed" ||
+      status == "failed" ||
+      status == "cancelled" ||
+      status == "expired"
     None => false
   }
 }
@@ -126,16 +129,43 @@ fn recovered_job_snapshot(snapshot : Json, previous_status : String) -> Json? {
   match snapshot {
     Object(fields) => {
       let recovered = fields.copy()
-      recovered.set("status", Json::string("failed"))
-      recovered.set("error", Json::string("job_recovery_failed"))
-      recovered.set(
-        "recovery",
-        make_json_object([
-          ("code", Json::string("core_restart")),
-          ("previousStatus", Json::string(previous_status)),
-          ("reason", Json::string("job was active when Core stopped")),
-        ]),
-      )
+      if job_snapshot_field(snapshot, "kind") == Some("media") {
+        recovered.set("status", Json::string("expired"))
+        let error : Map[String, Json] = Map([])
+        error.set("code", Json::string("media_error"))
+        error.set(
+          "message",
+          Json::string("媒体任务在 Core 重启时已过期，未重新提交。"),
+        )
+        error.set("retryable", Json::boolean(false))
+        error.set("status", Json::number(0.0))
+        error.set("category", Json::string("expired"))
+        recovered.set("error", Json::object(error))
+        recovered.set(
+          "recovery",
+          make_json_object([
+            ("code", Json::string("core_restart")),
+            ("previousStatus", Json::string(previous_status)),
+            (
+              "reason",
+              Json::string(
+                "media job was active when Core stopped; provider job is not resubmitted",
+              ),
+            ),
+          ]),
+        )
+      } else {
+        recovered.set("status", Json::string("failed"))
+        recovered.set("error", Json::string("job_recovery_failed"))
+        recovered.set(
+          "recovery",
+          make_json_object([
+            ("code", Json::string("core_restart")),
+            ("previousStatus", Json::string(previous_status)),
+            ("reason", Json::string("job was active when Core stopped")),
+          ]),
+        )
+      }
       Some(Json::object(recovered))
     }
     _ => None
@@ -185,7 +215,10 @@ async fn SessionStore::load_job_history(self : SessionStore, session_id : String
           match self.job_history.get(job_id) {
             Some(snapshot) =>
               match job_snapshot_status(snapshot) {
-                Some(status) if status == "queued" || status == "running" =>
+                Some(status) if status == "queued" ||
+                  status == "running" ||
+                  status == "submitted" ||
+                  status == "cancel_requested" =>
                   match recovered_job_snapshot(snapshot, status) {
                     Some(recovered) => {
                       self.job_history.set(

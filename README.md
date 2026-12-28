@@ -9,13 +9,13 @@
 
 [文档站点](https://fishlikewater.github.io/moder-core/) · [Releases](https://github.com/fishlikewater/moder-core/releases) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [CHANGELOG](CHANGELOG.md) · [Issues](https://github.com/fishlikewater/moder-core/issues)
 
-当前版本 `v0.1.7`（2026-12-26），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
+当前版本 `v0.1.8`（2026-12-28），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
 
 ## 包含什么
 
 - **Agent 回合**：Anthropic、OpenAI Chat Completions、OpenAI Responses；支持图片输入、上下文预算、流式调用、工具循环、重试/编辑/打断、上下文压缩、目标调度、后台任务与子 Agent。
 - **模型错误处理**：余额不足、认证失败、限流等模型服务错误返回脱敏的可读提示与结构化 `category`／`status`／`providerCode`，余额不足不自动重试。
-- **图片生成**：[MBP 异步媒体任务](#图片生成)和 `image_generate` 工具共用图片服务；生成文件保存在会话目录 artifacts，协议只返回图片元数据。
+- **图片生成**：[MBP 异步媒体任务](#图片生成与媒体任务)和 `image_generate` 工具共用图片服务与 Adapter Registry；生成文件保存在会话目录 artifacts，协议只返回图片元数据。
 - **工具与权限**：12 个内置工具、Host 反向工具、workspace 路径约束、权限模式、交互审批和高风险命令检测。
 - **扩展与会话**：MCP（stdio / HTTP）、Skills、Hooks；JSONL 事件日志、会话分叉、检查点/回滚与会话根锁。
 - **协议与发布**：MBP v1 Schema 与 12 份 golden fixtures；三平台原生归档，附带 `manifest.json` 和 SHA-256。
@@ -27,15 +27,15 @@
 
 | 平台 | 架构 | 下载 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.7-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.7-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.7-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.7/moder-core-0.1.7-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.8-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.8/moder-core-0.1.8-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.8-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.8/moder-core-0.1.8-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.8-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.8/moder-core-0.1.8-darwin-arm64.tar.gz) |
 
 **Windows（PowerShell）**
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.7-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.8-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -44,7 +44,7 @@ tar -xzf moder-core-0.1.7-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.7-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.8-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -53,7 +53,7 @@ tar -xzf moder-core-0.1.7-linux-x64.tar.gz -C moder-core-linux-x64
 
 ```bash
 mkdir -p moder-core-darwin-arm64
-tar -xzf moder-core-0.1.7-darwin-arm64.tar.gz -C moder-core-darwin-arm64
+tar -xzf moder-core-0.1.8-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
 ./moder-core-darwin-arm64/moder-core doctor
 ```
@@ -71,7 +71,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\moder-core-0.1.7-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.8-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 ```text
@@ -108,7 +108,7 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 
 - **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。`usage/updated.context` 区分 `core-estimate`、Provider `usage` 校准和未知窗口，并记录 `imageCount`、`imageBytes`、估算图片 token、`cacheReadTokens`、`cacheWriteTokens` 与压缩前后 token。图片附件元数据不重复计入文本历史 token。
 - **统一任务查询**：`job/list`、`job/status`、`job/cancel` 覆盖回合、压缩、后台和媒体任务。终态快照持久化到会话目录，Core 重启后仍可查询，`job/status` 不依赖实时通知是否已到达。`job/cancel`、`turn/interrupt` 和 `request/cancel` 接受的取消会保留 `cancelled` 与取消原因；首次终态（含错误与取消原因）不可被后续终态或 `queued`／`running` 更新覆盖。取消只有在终态持久化成功后才确认成功；写入失败会返回 `internal_error`，不会假称已取消。
-- 如果 Core 退出时任务处于 `queued` 或 `running`，下次启动会将它恢复为 `failed`，并附带 `error=job_recovery_failed` 与 `recovery.code=core_restart`。Core 不会把无法恢复的外部进程或供应商请求伪装成仍在运行；同一个 `jobId` 只保留首次接受的终态，后续完成、失败或活动状态都不会覆盖它。
+- 如果 Core 退出时普通任务处于 `queued` 或 `running`，下次启动会将它恢复为 `failed`，并附带 `error=job_recovery_failed` 与 `recovery.code=core_restart`；活动媒体任务则恢复为 `expired`，附带 `code=media_error`、`category=expired`，保留 `providerHandle` 与 `recovery` 信息且不重新提交 Provider。Core 不会把无法恢复的外部进程或供应商请求伪装成仍在运行；同一个 `jobId` 只保留首次接受的终态，后续完成、失败或活动状态都不会覆盖它。
 - **工具授权**：有效工具集合按会话 `toolPolicy`、当前 Skill 的 `allowed-tools` 和 denylist 计算，再经过 `ExecutionPolicy`。`yolo` 不绕过进程、网络、输出和时长限制。`parallelReadOnlyTools=true` 只对 yolo 模式下标记为只读的内置工具启用；写工具、MCP、Host 工具保持串行。
 - **执行策略配置**：Host 可用 `workspace/configure.executionPolicy` 设置 `filesystem`、`network`、`process`、`environment`、`sandbox` 以及 `maxOutputBytes`、`maxDurationMs`、`maxProcesses`。Core 会校验整组策略并在响应中返回生效值；`sandbox=platform` 在没有原生适配器时明确返回 `sandbox_unavailable`，资源上限字段是 Core 的执行合同，具体 OS 隔离仍由平台适配层提供。
 - **沙箱边界**：`capabilities.sandbox` 与 `capabilities.sandboxInfo` 共同描述当前平台的原生适配状态；本构建在 Windows 上返回 `available=false` 和明确 `reason`。请求 `sandbox=platform` 会返回 `sandbox_unavailable`，下游可以据此选择平台适配层。Core 不把普通进程启动或资源上限伪装成 OS 隔离。
@@ -161,29 +161,32 @@ Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安�
 
 `usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。`context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示用本次 Provider 返回的 `input_tokens` 校准；`unknown` 表示模型没有配置 `contextWindow`。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责视频生成。
 
-### 图片生成
+### 图片生成与媒体任务
 
-**先检查能力，再配置模型。** `initialize` 或 `server/info` 返回 `result.capabilities.media: true` 表示 Core 支持媒体任务，不代表上游已开通生图。Host 在 `config/providers/set` 的 `openai-compatible` 或 `openai-responses` Provider 中增加 `"imageModels":[{"id":"img-1"}]`，使用上游实际支持的 ID。数组不可为空，ID 在同一 Provider 内不可重复。聊天模型仍由 `models` 声明。
+**先检查能力，再配置模型。** `initialize` 或 `server/info` 返回 `result.capabilities.media: true` 表示 Core 支持媒体任务，不代表上游已开通模型。Host 在 `config/providers/set` 中声明媒体模型，聊天模型仍由 `models` 声明；同一 Provider 的模型 ID 在 `imageModels` 与 `mediaModels` 合并后必须唯一。
 
-**Host 直接生图。** 对已有会话发送以下 NDJSON 请求。第一条响应只表示受理；使用实际返回的 `jobId` 查询或取消，不要重复提交。完整帧见 [media.json](fixtures/mbp/media.json)。
+- **兼容声明**：`"imageModels":[{"id":"img-1"}]` 继续用于 `openai-compatible` / `openai-responses` Provider，映射到 `openai-images` 协议家族的文生图能力。
+- **统一声明**：`mediaModels[]` 可声明 `id`、`protocolFamily`、`kinds`、`operations`、`cancel`、`artifactTypes` 和 `optionsSchema`。`cancel` 为 `core`、`provider` 或 `unsupported`；`optionsSchema` 描述可接受的 `providerOptions` 类型、枚举和范围。`media/capabilities` 只列出已配置且有可用 Adapter 的模型能力，并返回稳定状态与 `reason`；每个能力同时声明实际支持的 `constraints` 与过滤后的 `optionsSchema`。Adapter 不支持的 `providerOptions` 不会暴露给 Host；若模型将某个 Adapter 不支持的选项声明为 `required`，该模型能力视为不可用。
+
+**Host 直接发起媒体任务。** Host 只发送统一公共字段，不发送 Provider 原生 body、URL 模板、任意 Header 或 API Key。第一条响应只表示受理；使用实际返回的 `jobId` 查询或取消。完整帧见 [media.json](fixtures/mbp/media.json)。
 
 ```jsonl
-{"jsonrpc":"2.0","id":1,"method":"media/generate","params":{"sessionId":"s1","prompt":"雪地里的一只红狐","model":{"providerId":"p1","modelId":"img-1"},"count":1,"size":"1024x1024"}}
-{"jsonrpc":"2.0","id":1,"result":{"accepted":true,"jobId":"media_123_1","sessionId":"s1","model":{"providerId":"p1","modelId":"img-1"},"status":"queued"}}
+{"jsonrpc":"2.0","id":1,"method":"media/generate","params":{"sessionId":"s1","kind":"image","operation":"image_generation","prompt":"雪地里的一只红狐","count":1,"constraints":{"size":"1024x1024","quality":"high"},"idempotencyKey":"fox-001","providerOptions":{"style":"vivid"},"model":{"providerId":"p1","modelId":"img-1"}}}
+{"jsonrpc":"2.0","id":1,"result":{"accepted":true,"jobId":"media_123_1","sessionId":"s1","model":{"providerId":"p1","modelId":"img-1"},"status":"queued","mediaKind":"image","operation":"image_generation"}}
 {"jsonrpc":"2.0","id":2,"method":"media/status","params":{"jobId":"media_123_1"}}
 {"jsonrpc":"2.0","id":3,"method":"media/cancel","params":{"jobId":"media_123_1"}}
 ```
 
-- **选模**：省略 `model.providerId` 使用会话 Provider；省略 `model.modelId` 时优先用已列入该 Provider `imageModels` 的当前会话模型，否则用列表第一项。不自动切换 Provider。参数错误返回 `-32602`，未配置目标返回 `-32006`，均不发起请求。
-- **状态**：任务进入 `running` 时发送 `media/started`，终态统一发 `media/completed`。按 `status` 区分 `completed`、`failed` 和 `cancelled`，排队时取消可跳过 `running`。`media/status` 可查询当前进程的活动任务及最近 256 个终态；找不到时返回 `-32013`。进程重启后用 `session/events` 回放已持久化的事件，不会自动重新提交。
-- **结果**：`images[]` 只有 `artifactPath`、`mimeType`、`sizeBytes`。PNG、JPEG、WebP 文件写入会话目录 `artifacts/images/`，不将图片字节、下载链接或 Provider 凭据送入工具输出或会话事件。快照会记录 `prompt`，请勿在提示词中放置密钥。失败时直接展示 `error.message`，并按 `code`、`category`、`retryable`、`status` 和可选 `providerCode` 处理。
-- **取消**：`media/cancel` 返回 `cancelled:true` 表示已接受取消，并持久化 `cancelled` 终态，最终以 `media/completed` 事件为准；终态后再取消返回 `false`，终态写入失败则返回 `internal_error`。也可发送 `request/cancel` 通知，令 `params.id` 等于 **jobId**。删除会话或关闭 Core 会取消关联任务。停止本地请求不保证上游停止生成或免于计费。
+- **统一输入**：`kind` 支持 `image`、`video`；`operation` 支持 `image_generation`、`image_edit`、`image_variation`、`video_generation`。`inputs[]` 通过 `artifactPath` 引用最多 4 个工作区文件；`constraints` 支持 `size`、`quality`、`aspectRatio` 和 `durationSeconds`。旧 `size`、`quality` 与 `imageModels` 保持兼容（旧 `imageModels.id` 保留原有的非空与唯一规则）；冲突、未知顶层字段、未知 constraints/input/model 字段、当前 Adapter 能力未声明的约束，以及未在模型 `optionsSchema` 声明或被 Adapter 过滤掉的 `providerOptions` 都在创建任务前返回 `-32602`，不会静默丢弃。
+- **职责边界**：Host → Core 公共请求 → Core 校验能力与扩展参数 → Adapter Registry 选择协议适配器 → Adapter 完成 Provider 字段映射、认证和响应规范化 → Core 统一持久化状态并物化 artifact。当前真实内置适配器为 OpenAI-compatible 图片生成（`POST {baseUrl}/images/generations`，支持 Base64 或受限 HTTP(S) 下载）；图片编辑、图片变体和视频生成没有真实适配器时稳定返回 `-32008 unsupported_capability`，不创建假任务、假进度或假 artifact。
+- **状态与事件**：任务状态为 `queued`、`submitted`、`running`、`cancel_requested`、`completed`、`failed`、`cancelled`、`expired`。进入执行时发 `media/started`；异步提交、运行进度或取消请求变化发 `media/updated`；终态统一发 `media/completed`。`media/status` 查询当前活动任务及最近 256 个终态；`job/status` 与 `job/list` 对活动及终态媒体任务都返回完整持久化快照（包含请求标识、handle、进度、artifact 与脱敏错误）。异步媒体任务由 Core 按 `providerHandle.pollAfterMs` 与轮询结果返回的延迟自动调度，到期前不调用 Adapter，Host 无需轮询。
+- **幂等与恢复**：相同会话内相同 `idempotencyKey` 且规范化请求一致时返回原任务（`replayed:true` 与当前状态），不同请求复用同一 key 返回 `-32602`；幂等指纹对 `providerOptions` 键做确定性排序，不受配置声明顺序影响。异步提交返回的 opaque `providerHandle` 会在轮询前持久化；`cancel.mode=core` 的取消会先持久化完整 `cancelled` 终态快照，再确认取消，因此重启后同 key 重放仍命中原任务。Core 重启时未终态的活动媒体任务转为 `expired`，保留 handle 和 `recovery` 信息，不重复提交 Provider，也不会自动扣费重试。
+- **结果与错误**：`images[]` 保留旧字段，`artifacts[]` 统一返回 `artifactPath`、`mimeType`、`sizeBytes`。图片和视频分别写入会话目录 `artifacts/images/`、`artifacts/videos/`，经 MIME、数量、大小校验和原子写入；取消会清理未完成文件。图片字节、Base64、data URI、签名或普通 URL、Provider 原始响应、Header 和 API Key 不进入响应、事件或持久化日志。快照会记录 `prompt`，请勿在提示词中放置密钥。失败时直接展示脱敏后的 `error.message`，并按 `code`、`category`、`retryable`、`status` 和可选 `providerCode` 处理。
+- **取消语义**：`media/cancel` 返回 `cancelled:true` 表示本地已接受；`cancel.mode` 区分 `core`、`provider` 和 `unsupported`。`provider` 模式在适配器确认前进入 `cancel_requested`，最终结果以 `media/completed` 为准；`unsupported`、Provider 拒绝或终态后取消返回 `cancelled:false`。也可发送 `request/cancel` 通知，令 `params.id` 等于 **jobId**。停止本地请求或取消任务不保证上游立即停止生成或免于计费。
 
-**模型工具调用。** 配置图片模型后，`image_generate` 通过既有工具循环执行；`providerId`、`modelId` 为顶层可选参数。工具受 `toolPolicy`、Hooks 和 `network` 权限约束：`plan` 拒绝，`build`、`edit`、`guarded` 需审批，`yolo` 允许。监听 `tool/started` 和 `tool/completed`，首张图片路径在 `artifactPath`，通过 `turn/interrupt` 取消。工具不额外创建 `media/*` 任务。Host 直接调用 `media/generate` 不走工具审批，应由 Host 确认用户意图。
+**模型工具调用。** 配置可用图片模型后，`image_generate` 通过既有工具循环执行，并与 `media/generate` 共享 Adapter Registry、能力约束、`providerOptions` 校验和 artifact MIME/数量/大小限制；`providerId`、`modelId` 为顶层可选参数，也接受 `constraints` 与 `providerOptions`。工具受 `toolPolicy`、Hooks 和 `network` 权限约束：`plan` 拒绝，`build`、`edit`、`guarded` 需审批，`yolo` 允许。监听 `tool/started` 和 `tool/completed`，首张图片路径在 `artifactPath`，通过 `turn/interrupt` 取消。工具不额外创建 `media/*` 任务；同步工具调用遇到只返回 `pending` 的异步 Adapter 时会明确报错，不伪造成功。Host 直接调用 `media/generate` 不走工具审批，应由 Host 确认用户意图。
 
-**上游与限制。** Core 调用 `POST {baseUrl}/images/generations`，接受 `b64_json` 或 HTTP(S) 下载地址，下载不携带 Provider 凭据。`prompt` 最长 16000 字符，`count` 默认 1、最多 4，`size` 和 `quality` 分别最多 64、32 字符，具体可用值由上游决定。单图最多 12 MiB、合计 32 MiB、响应体 64 MiB。单次尝试超时 180 秒，仅对可重试的限流或服务端错误最多重试两次；余额不足、超时、连接中断、图片解析和落盘失败不自动重试。
-
-调用 `media/capabilities` 可查询每种媒体任务的真实支持状态。目前 Core 只对文生图创建真实任务；图片编辑、图片变体和视频生成会明确返回 `-32008 unsupported_capability`，并附带 `reason=provider_contract_unavailable`，不会创建假任务或伪造 artifact。等 Provider 请求、轮询、取消和结果格式能够稳定统一后，再按同一状态机扩展实现。
+**上游与限制。** `prompt` 最长 16000 字符，`count` 默认 1、最多 4；`size`、`quality`、`aspectRatio` 分别最多 64、32、32 字符；`durationSeconds` 为 1–600 秒；`providerOptions` 最多 16 项且只接受字符串、整数或布尔值。单图最多 12 MiB、图片合计 32 MiB，视频单产物与合计最多 64 MiB；响应体最多 64 MiB，单次尝试超时 180 秒。仅对可重试的限流或服务端错误最多重试两次；余额不足、超时、连接中断、响应解析、artifact 写入和 `unsupported_capability` 不自动重试。
 
 ## 环境变量
 

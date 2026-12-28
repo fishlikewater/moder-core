@@ -24,7 +24,10 @@ fn job_json_is_terminal(snapshot : Json) -> Bool {
     Object(fields) =>
       match fields.get("status") {
         Some(String(status)) =>
-          status == "completed" || status == "failed" || status == "cancelled"
+          status == "completed" ||
+          status == "failed" ||
+          status == "cancelled" ||
+          status == "expired"
         _ => false
       }
     _ => false
@@ -66,7 +69,7 @@ fn Server::job_snapshots(self : Server, session_filter : String?) -> Array[Json]
     if job_matches_session(state.session_id, session_filter) && !seen.contains(id) {
       result.push(self.job_snapshot_preferring_terminal(
         id,
-        job_json(id, state.session_id, "media", state.status),
+        state.snapshot(),
       ))
       seen.set(id, true)
     }
@@ -134,7 +137,8 @@ fn Server::find_job_snapshot(self : Server, job_id : String) -> Json? {
     None => ()
   }
   match self.media_jobs.get(job_id) {
-    Some(state) => return Some(job_json(state.job_id, state.session_id, "media", state.status))
+    Some(state) =>
+      return Some(self.job_snapshot_preferring_terminal(job_id, state.snapshot()))
     None => ()
   }
   for session_id, active in self.active_turns {

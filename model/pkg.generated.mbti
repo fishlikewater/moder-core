@@ -8,9 +8,13 @@ import {
 // Values
 pub fn anthropic_parse_data(String) -> SseDelta
 
+pub fn is_valid_media_cancel_mode(String) -> Bool
+
 pub fn json_int(Int32) -> @json.Json
 
 pub fn make_json_object(Array[(String, @json.Json)]) -> @json.Json
+
+pub let media_protocol_family_openai_images : String
 
 pub fn openai_parse_data(String) -> SseDelta
 
@@ -21,6 +25,10 @@ pub fn provider_http_failure(Int32, String, ProviderConfig) -> ProviderFailure
 pub fn responses_parse_data(String) -> SseDelta
 
 pub fn retry_delay_ms(Int32, Int32) -> Int32
+
+pub fn sanitize_provider_failure(ProviderFailure, ProviderConfig) -> ProviderFailure
+
+pub fn sanitize_provider_text(String, ProviderConfig) -> String
 
 pub async fn stream_agent(ProviderConfig, String, Array[@json.Json], Array[@json.Json], String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
 
@@ -33,6 +41,32 @@ pub async fn stream_chat_with_options(ProviderConfig, String, String, String, @j
 // Errors
 
 // Types and methods
+pub(all) struct MediaModelCapability {
+  model_id : String
+  protocol_family : String
+  kinds : Array[String]
+  operations : Array[String]
+  cancel_mode : String
+  artifact_types : Array[String]
+  options_schema : Array[MediaOptionConstraint]
+}
+pub fn MediaModelCapability::options_schema_json(Self) -> @json.Json
+pub fn MediaModelCapability::to_json(Self) -> @json.Json
+
+pub(all) struct MediaOptionConstraint {
+  key : String
+  value_type : String
+  required : Bool
+  enum_values : Array[String]
+  minimum : Int32?
+  maximum : Int32?
+  min_length : Int32?
+  max_length : Int32?
+  description : String?
+}
+pub fn MediaOptionConstraint::to_json(Self) -> @json.Json
+pub fn MediaOptionConstraint::validate(Self, @json.Json) -> Result[@json.Json, String]
+
 pub(all) enum ModelOutcome {
   Ok(StreamResult)
   Cancelled

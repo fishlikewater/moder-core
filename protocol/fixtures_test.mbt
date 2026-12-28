@@ -189,7 +189,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 109)
+  @test.assert_eq(total_cases, 114)
 }
 
 async test "golden fixtures include job recovery and calibrated context budgets" {
