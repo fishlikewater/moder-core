@@ -2752,6 +2752,7 @@ static int macos_profile_for_network(int allow_network, char *out, size_t size) 
 }
 
 static int macos_probe_access(const char *profile, const char *path, const char *expected) {
+  int diagnostics = getenv("MODER_SANDBOX_REQUIRE_AVAILABLE") != 0;
   int output[2];
   if (pipe(output) != 0) return 0;
   pid_t pid = fork();
@@ -2759,8 +2760,10 @@ static int macos_probe_access(const char *profile, const char *path, const char 
     close(output[0]);
     if (dup2(output[1], 1) < 0) _exit(127);
     close(output[1]);
-    int nullfd = open("/dev/null", O_WRONLY);
-    if (nullfd >= 0) { dup2(nullfd, 2); close(nullfd); }
+    if (!diagnostics) {
+      int nullfd = open("/dev/null", O_WRONLY);
+      if (nullfd >= 0) { dup2(nullfd, 2); close(nullfd); }
+    }
     alarm(8);
     char *args[] = {"/usr/bin/sandbox-exec", "-D", "WORKSPACE=/private/var/empty",
                     "-p", (char *)profile, "/usr/bin/perl", "-e",
@@ -2792,17 +2795,17 @@ static int macos_probe_access(const char *profile, const char *path, const char 
 static int macos_probe(void) {
   if (!path_executable("/usr/bin/sandbox-exec")) return -1;
   if (!path_executable("/usr/bin/perl")) return -4;
-  if (mac_proc_probe() != 0) return -2;
+  if (mac_proc_probe() != 0) return -5;
   char profile[4096];
-  if (macos_profile_for_network(0, profile, sizeof(profile)) != 0) return -2;
+  if (macos_profile_for_network(0, profile, sizeof(profile)) != 0) return -6;
   char private_file[] = "/private/tmp/moder-seatbelt-probe-XXXXXX";
   int fd = mkstemp(private_file);
-  if (fd < 0) return -2;
+  if (fd < 0) return -7;
   close(fd);
   int positive = macos_probe_access(profile, "/dev/null", "ALLOWED");
   int negative = positive && macos_probe_access(profile, private_file, "DENIED");
   unlink(private_file);
-  return positive && negative ? 2 : -4;
+  return !positive ? -8 : negative ? 2 : -9;
 }
 #endif
 

@@ -70,8 +70,13 @@ async fn close_stdio(conn : StdioConnection) -> Unit {
   conn.process.stdin.close()
   conn.process.stdout.close()
   conn.process.stderr.close()
-  conn.process.close()
+  defer { conn.process.close() }
   terminate_pid(pid)
+  if !@platform.is_windows() {
+    let _ = try @async.with_timeout(2000, async fn() { conn.process.wait() }) catch {
+      _ => -1
+    }
+  }
 }
 
 priv enum LineOutcome {

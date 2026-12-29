@@ -93,8 +93,8 @@ async test "sandbox probe reports a stable capability" {
     Some(value) => value.trim() == "1"
     None => false
   }
-  if required {
-    assert_true(capability.available)
+  if required && !capability.available {
+    fail("required sandbox unavailable: " + capability.reason + " probe=" + @platform.sandbox_probe_error_code().to_string())
   }
   if capability.available {
     assert_true(!capability.kind.is_empty())
