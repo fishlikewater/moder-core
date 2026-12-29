@@ -410,7 +410,20 @@ async test "shell tool enforces platform sandbox policy and bounded execution" {
       Some(value) => value
       None => ""
     }
-    fail("sandbox shell failed: " + code + ": " + message + " output=" + ok_result.output)
+    fail(
+      "sandbox shell failed: " +
+      code +
+      ": " +
+      message +
+      " output=" +
+      ok_result.output +
+      " program=" +
+      spec.program +
+      " workspace=" +
+      workspace +
+      " capability=" +
+      @platform.sandbox_capability_json().stringify(),
+    )
   }
   assert_true(ok_result.output.contains("sandbox-tool-ok"))
 

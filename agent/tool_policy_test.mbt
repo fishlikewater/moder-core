@@ -291,7 +291,9 @@ async test "execute_tool_call carries platform sandbox policy into shell tool" {
               _ => false
             }
             if @platform.sandbox_available() {
-              assert_true(ok)
+              if !ok {
+                fail("sandbox tool call failed: " + event.data.stringify())
+              }
             } else {
               assert_false(ok)
               match map.get("error") {

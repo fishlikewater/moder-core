@@ -404,12 +404,20 @@ async test "background shell carries sandbox policy and cancels process tree" {
   }
   let marker = @platform.path_join(workspace, "sandbox-bg.txt")
   let marker_os = @platform.to_os_path(marker).replace_all(old="'", new="''")
+  let marker_target = if @platform.platform_sandbox_capability().kind ==
+    "linux-bubblewrap" {
+    "/workspace/sandbox-bg.txt"
+  } else {
+    marker_os
+  }
   let command = if is_ps {
     "Start-Sleep -Milliseconds 150; Write-Output 'bg-sandbox-ok'; Set-Content -Path '" +
-    marker_os +
+    marker_target +
     "' -Value 'sandbox-bg' -Encoding UTF8"
   } else {
-    "sleep 0.15; printf 'bg-sandbox-ok\\n'; printf 'sandbox-bg' > '" + marker_os + "'"
+    "sleep 0.15; printf 'bg-sandbox-ok\\n'; printf 'sandbox-bg' > '" +
+    marker_target +
+    "'"
   }
   if @platform.sandbox_available() {
     let configured = run_line(
@@ -446,16 +454,35 @@ async test "background shell carries sandbox policy and cancels process tree" {
         attempts += 1
       }
     }
-    assert_true(completed)
+    if !completed {
+      let status = bg_background_status(server, session_id, job_id)
+      let artifact = try @fs.read_text(job.artifact_path) catch { _ => "" }
+      fail(
+        "background sandbox job did not complete: status=" +
+        status +
+        " artifact=" +
+        artifact +
+        " program=" +
+        spec.program +
+        " workspace=" +
+        workspace_norm,
+      )
+    }
     assert_true(@fs.read_text(marker).contains("sandbox-bg"))
     assert_true(@fs.read_text(job.artifact_path).contains("bg-sandbox-ok"))
 
     let cancel_marker = @platform.path_join(workspace, "sandbox-bg-cancel.txt")
     let cancel_os = @platform.to_os_path(cancel_marker).replace_all(old="'", new="''")
-    let cancel_command = if is_ps {
-      "Start-Sleep -Seconds 2; Set-Content -Path '" + cancel_os + "' -Value 'alive'"
+    let cancel_target = if @platform.platform_sandbox_capability().kind ==
+      "linux-bubblewrap" {
+      "/workspace/sandbox-bg-cancel.txt"
     } else {
-      "sleep 2; printf alive > '" + cancel_os + "'"
+      cancel_os
+    }
+    let cancel_command = if is_ps {
+      "Start-Sleep -Seconds 2; Set-Content -Path '" + cancel_target + "' -Value 'alive'"
+    } else {
+      "sleep 2; printf alive > '" + cancel_target + "'"
     }
     let (cancel_started, cancel_error) = server.start_background_shell(
       session_id,

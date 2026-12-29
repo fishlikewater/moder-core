@@ -1342,6 +1342,8 @@ async test "media async adapter persists handles supports cancel idempotency and
   @async.sleep(1050)
   server.poll_media_jobs()
   @test.assert_eq(poll_calls.length(), 1)
+  server.poll_media_jobs()
+  @test.assert_eq(poll_calls.length(), 1)
   let running = media_test_field(
     media_run_line(
       server,
@@ -1359,8 +1361,6 @@ async test "media async adapter persists handles supports cancel idempotency and
     ),
     Json::number(40.0),
   )
-  server.poll_media_jobs()
-  @test.assert_eq(poll_calls.length(), 1)
   @async.sleep(1050)
   server.poll_media_jobs()
   @test.assert_eq(poll_calls.length(), 2)
