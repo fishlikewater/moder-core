@@ -13,6 +13,10 @@ extern "C" fn moder_sandbox_test_state_file_count() -> Int32 =
 extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_env_failure"
 
+#cfg(platform="windows")
+extern "C" fn moder_sandbox_test_env_variant(variant : Int32) -> Int32 =
+  "moder_sandbox_test_env_variant"
+
 let sandbox_test_lock : @async.Mutex = @async.Mutex()
 
 fn sandbox_test_restore_env(name : String, value : String?) -> Unit {
@@ -684,21 +688,23 @@ async test "windows sandbox diagnostic environment" {
       sandbox_test_remove(session)
     })
   }
-  let command = "[Console]::WriteLine('CWD=' + [Environment]::CurrentDirectory); " +
-    "foreach ($name in @('PSHOME','PSModulePath','SystemRoot','WINDIR','LOCALAPPDATA','APPDATA','ProgramFiles','ProgramFiles(x86)','ProgramData','SystemDrive','ComSpec','USERPROFILE','TEMP','TMP')) { [Console]::WriteLine('ENV ' + $name + '=' + [Environment]::GetEnvironmentVariable($name)) }; " +
-    "try { [Console]::WriteLine('LOCALAPPDATA_EXISTS=' + [IO.Directory]::Exists($env:LOCALAPPDATA)); $probe = [IO.Path]::Combine($env:LOCALAPPDATA, 'probe.txt'); [IO.File]::WriteAllText($probe, 'ok'); [Console]::WriteLine('LOCALAPPDATA_WRITE=True') } catch { [Console]::WriteLine('LOCALAPPDATA_ERR=' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('MODULE_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries('C:/Windows/System32/WindowsPowerShell/v1.0/Modules')).Length) } catch { [Console]::WriteLine('MODULE_DIR_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PSD1=' + [IO.File]::Exists('C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1')) } catch { [Console]::WriteLine('PSD1_ERR=' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PSD1_READ=' + [IO.File]::ReadAllText('C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1').Length) } catch { [Console]::WriteLine('PSD1_READ_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('SNAPIN_READ=' + [IO.File]::ReadAllBytes('C:/Windows/System32/WindowsPowerShell/v1.0/Microsoft.PowerShell.Commands.Management.dll').Length) } catch { [Console]::WriteLine('SNAPIN_READ_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PF_MODULE_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries('C:/Program Files/WindowsPowerShell/Modules')).Length) } catch { [Console]::WriteLine('PF_MODULE_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PF_PS7_MODULE_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries('C:/Program Files/PowerShell/7/Modules')).Length) } catch { [Console]::WriteLine('PF_PS7_MODULE_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PSHOME_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries($PSHOME)).Length) } catch { [Console]::WriteLine('PSHOME_ERR=' + $_.Exception.Message) }; " +
+  let detail_command = "$ErrorActionPreference='Continue'; " +
+    "[Console]::WriteLine('PS=' + $PSVersionTable.PSVersion.ToString() + ' EDITION=' + $PSVersionTable.PSEdition + ' LANG=' + $ExecutionContext.SessionState.LanguageMode); " +
+    "[Console]::WriteLine('ENV PSModulePath=' + [Environment]::GetEnvironmentVariable('PSModulePath')); " +
+    "[Console]::WriteLine('ENV PATH=' + [Environment]::GetEnvironmentVariable('PATH')); " +
+    "[Console]::WriteLine('ENV PATHEXT=' + [Environment]::GetEnvironmentVariable('PATHEXT')); " +
+    "[Console]::WriteLine('ENV APPDATA=' + [Environment]::GetEnvironmentVariable('APPDATA')); " +
+    "[Console]::WriteLine('ENV USERPROFILE=' + [Environment]::GetEnvironmentVariable('USERPROFILE')); " +
+    "[Console]::WriteLine('ENV HOMEDRIVE=' + [Environment]::GetEnvironmentVariable('HOMEDRIVE') + ' HOMEPATH=' + [Environment]::GetEnvironmentVariable('HOMEPATH')); " +
+    "[Console]::WriteLine('ENV COMPUTERNAME=' + [Environment]::GetEnvironmentVariable('COMPUTERNAME') + ' USERNAME=' + [Environment]::GetEnvironmentVariable('USERNAME')); " +
+    "[Console]::WriteLine('ENV PROCESSOR_ARCHITECTURE=' + [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE') + ' NUMBER_OF_PROCESSORS=' + [Environment]::GetEnvironmentVariable('NUMBER_OF_PROCESSORS')); " +
+    "try { Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('IMPORT_MGMT=OK') } catch { [Console]::WriteLine('IMPORT_MGMT_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
+    "try { Import-Module 'C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1' -ErrorAction Stop; [Console]::WriteLine('LOAD_MGMT=OK') } catch { [Console]::WriteLine('LOAD_MGMT_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
     "Write-Output 'CMDLET_WRITE_OUTPUT_OK'"
   let request : @platform.SandboxRequest = {
     program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
     shell_kind: 1,
-    command,
+    command: detail_command,
     workspace_root: workspace,
     output_path: @platform.path_join(session, "diag.log"),
     marker_path: "",
@@ -708,21 +714,65 @@ async test "windows sandbox diagnostic environment" {
     allow_network: false,
     strip_environment: true,
   }
-  let started = @env.now()
-  let stripped = @platform.sandbox_run_foreground(request, fn() { false })
-  println(
-    "DEBUG diag stripped elapsed_ms=" +
-    (@env.now() - started).to_string() +
-    " exit=" +
-    stripped.exit_code.to_string() +
-    " timed_out=" +
-    stripped.timed_out.to_string() +
-    " output=" +
-    stripped.output,
-  )
+  let names : Array[String] = [
+    "sorted",
+    "parentPSModulePath",
+    "parentProfileVars",
+    "parentPath",
+    "parentExtras",
+    "allParent",
+  ]
+  let variants : Array[Int32] = [0, 1, 2, 4, 8, 15]
+  let mut index = 0
+  let mut sorted_fixed = false
+  while index < variants.length() {
+    if index > 0 && sorted_fixed {
+      break
+    }
+    let variant = variants[index]
+    let _ = moder_sandbox_test_env_variant(variant)
+    let started = @env.now()
+    let result = @platform.sandbox_run_foreground(
+      {
+        ..request,
+        command: if variant == 0 {
+          detail_command
+        } else {
+          "Write-Output 'OUT_OK'"
+        },
+        output_path: @platform.path_join(
+          session,
+          "variant-" + index.to_string() + ".log",
+        ),
+      },
+      fn() { false },
+    )
+    let _ = moder_sandbox_test_env_variant(0)
+    println(
+      "DEBUG variant " +
+      names[index] +
+      " elapsed_ms=" +
+      (@env.now() - started).to_string() +
+      " exit=" +
+      result.exit_code.to_string() +
+      " timed_out=" +
+      result.timed_out.to_string() +
+      " output=" +
+      result.output,
+    )
+    if variant == 0 && result.exit_code == 0 &&
+      result.output.contains("CMDLET_WRITE_OUTPUT_OK") {
+      sorted_fixed = true
+    }
+    index = index + 1
+  }
   let inherited_started = @env.now()
   let inherited = @platform.sandbox_run_foreground(
-    { ..request, strip_environment: false, output_path: @platform.path_join(session, "diag-inherited.log") },
+    {
+      ..request,
+      strip_environment: false,
+      output_path: @platform.path_join(session, "diag-inherited.log"),
+    },
     fn() { false },
   )
   println(

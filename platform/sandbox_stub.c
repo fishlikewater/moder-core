@@ -1304,6 +1304,86 @@ static int derive_local_appdata_base(const WCHAR *ac_path, WCHAR *out, size_t ou
   return 1;
 }
 
+static int env_name_compare(const WCHAR *a, const WCHAR *b) {
+  size_t i = 0;
+  for (;;) {
+    WCHAR ca = a[i];
+    WCHAR cb = b[i];
+    if (ca == '=' || ca == 0 || cb == '=' || cb == 0) break;
+    WCHAR la = ascii_lower_wide(ca);
+    WCHAR lb = ascii_lower_wide(cb);
+    if (la != lb) return la < lb ? -1 : 1;
+    i++;
+  }
+  int end_a = a[i] == '=' || a[i] == 0;
+  int end_b = b[i] == '=' || b[i] == 0;
+  if (end_a && end_b) return 0;
+  return end_a ? -1 : 1;
+}
+
+static WCHAR *sort_env_block(WCHAR *block) {
+  size_t count = 0;
+  size_t pos = 0;
+  while (block[pos] != 0) {
+    count++;
+    pos += (size_t)wlen(block + pos) + 1;
+  }
+  size_t *offsets = (size_t *)calloc(count > 0 ? count : 1, sizeof(size_t));
+  if (!offsets) return 0;
+  size_t index = 0;
+  pos = 0;
+  while (block[pos] != 0) {
+    offsets[index++] = pos;
+    pos += (size_t)wlen(block + pos) + 1;
+  }
+  for (size_t i = 1; i < count; i++) {
+    size_t current = offsets[i];
+    size_t j = i;
+    while (j > 0 && env_name_compare(block + offsets[j - 1], block + current) > 0) {
+      offsets[j] = offsets[j - 1];
+      j--;
+    }
+    offsets[j] = current;
+  }
+  WCHAR *sorted = (WCHAR *)calloc(pos + 1, sizeof(WCHAR));
+  if (!sorted) {
+    free(offsets);
+    return 0;
+  }
+  size_t out = 0;
+  for (size_t i = 0; i < count; i++) {
+    const WCHAR *entry = block + offsets[i];
+    int length = wlen(entry);
+    for (int k = 0; k <= length; k++) sorted[out + (size_t)k] = entry[k];
+    out += (size_t)length + 1;
+  }
+  sorted[out] = 0;
+  free(offsets);
+  return sorted;
+}
+
+static int g_test_env_variant = 0;
+
+static int env_variant_uses(int bit) {
+  return (g_test_env_variant & bit) != 0;
+}
+
+static int parent_env_value(const WCHAR *name, WCHAR *out, DWORD cap) {
+  DWORD n = GetEnvironmentVariableW(name, out, cap);
+  if (n == 0 || n >= cap) return 0;
+  return 1;
+}
+
+static void append_parent_env_entry(WCHAR **cursor, const WCHAR *name) {
+  WCHAR value[2048];
+  if (!parent_env_value(name, value, 2048)) return;
+  WCHAR *p = *cursor;
+  wcopy(p, name);
+  wcat(p, L"=");
+  wcat(p, value);
+  *cursor = p + wlen(p) + 1;
+}
+
 static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *program,
                                          const WCHAR *ac_path) {
   WCHAR name[32];
@@ -1325,12 +1405,13 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   system_drive[1] = ':';
   system_drive[2] = 0;
   size_t cap = (size_t)(wlen(sysroot) * 16 + wlen(workspace) * 8 +
-                        wlen(program) * 2 + wlen(ac_path) * 10 + 4096);
+                        wlen(program) * 2 + wlen(ac_path) * 10 + 16384);
   WCHAR *base = (WCHAR *)calloc(cap, sizeof(WCHAR));
   if (!base) {
     return 0;
   }
   WCHAR *p = base;
+  WCHAR parent_value[2048];
   wcopy(p, L"ComSpec=");
   wcat(p, sysroot);
   wcat(p, L"\\System32\\cmd.exe");
@@ -1339,7 +1420,11 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, local_appdata);
   p += wlen(p) + 1;
   wcopy(p, L"APPDATA=");
-  wcat(p, ac_path);
+  if (env_variant_uses(2) && parent_env_value(L"APPDATA", parent_value, 2048)) {
+    wcat(p, parent_value);
+  } else {
+    wcat(p, ac_path);
+  }
   p += wlen(p) + 1;
   wcopy(p, L"ProgramData=");
   wcat(p, system_drive);
@@ -1354,32 +1439,46 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, L"\\Program Files (x86)");
   p += wlen(p) + 1;
   wcopy(p, L"PATH=");
-  wcat(p, sysroot);
-  wcat(p, L"\\System32;");
-  wcat(p, sysroot);
-  wcat(p, L"\\System32\\WindowsPowerShell\\v1.0;");
-  WCHAR *program_dir = copy_wide(program);
-  if (program_dir) {
-    int last_slash = -1;
-    for (int i = 0; program_dir[i]; i++) {
-      if (program_dir[i] == '\\' || program_dir[i] == '/') last_slash = i;
+  if (env_variant_uses(4) && parent_env_value(L"PATH", parent_value, 2048)) {
+    wcat(p, parent_value);
+  } else {
+    wcat(p, sysroot);
+    wcat(p, L"\\System32;");
+    wcat(p, sysroot);
+    wcat(p, L"\\System32\\WindowsPowerShell\\v1.0;");
+    WCHAR *program_dir = copy_wide(program);
+    if (program_dir) {
+      int last_slash = -1;
+      for (int i = 0; program_dir[i]; i++) {
+        if (program_dir[i] == '\\' || program_dir[i] == '/') last_slash = i;
+      }
+      if (last_slash > 0) {
+        program_dir[last_slash] = 0;
+        wcat(p, program_dir);
+        wcat(p, L";");
+        wcat(p, program_dir);
+        wcat(p, L"\\..\\usr\\bin;");
+      }
+      free(program_dir);
     }
-    if (last_slash > 0) {
-      program_dir[last_slash] = 0;
-      wcat(p, program_dir);
-      wcat(p, L";");
-      wcat(p, program_dir);
-      wcat(p, L"\\..\\usr\\bin;");
-    }
-    free(program_dir);
+    wcat(p, sysroot);
   }
-  wcat(p, sysroot);
   p += wlen(p) + 1;
-  wcopy(p, L"PATHEXT=.COM;.EXE;.BAT;.CMD");
+  wcopy(p, L"PATHEXT=");
+  if (env_variant_uses(4) && parent_env_value(L"PATHEXT", parent_value, 2048)) {
+    wcat(p, parent_value);
+  } else {
+    wcat(p, L".COM;.EXE;.BAT;.CMD");
+  }
   p += wlen(p) + 1;
   wcopy(p, L"PSModulePath=");
-  wcat(p, sysroot);
-  wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
+  if (env_variant_uses(1) &&
+      parent_env_value(L"PSModulePath", parent_value, 2048)) {
+    wcat(p, parent_value);
+  } else {
+    wcat(p, sysroot);
+    wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
+  }
   p += wlen(p) + 1;
   wcopy(p, L"SystemDrive=");
   wcat(p, system_drive);
@@ -1396,13 +1495,38 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, L"\\Temp");
   p += wlen(p) + 1;
   wcopy(p, L"USERPROFILE=");
-  wcat(p, workspace);
+  if (env_variant_uses(2) &&
+      parent_env_value(L"USERPROFILE", parent_value, 2048)) {
+    wcat(p, parent_value);
+  } else {
+    wcat(p, workspace);
+  }
   p += wlen(p) + 1;
   wcopy(p, L"WINDIR=");
   wcat(p, sysroot);
   p += wlen(p) + 1;
+  if (env_variant_uses(8)) {
+    const WCHAR *extra[] = {L"HOMEDRIVE",
+                            L"HOMEPATH",
+                            L"COMPUTERNAME",
+                            L"USERNAME",
+                            L"NUMBER_OF_PROCESSORS",
+                            L"PROCESSOR_ARCHITECTURE",
+                            L"OS",
+                            L"ALLUSERSPROFILE",
+                            L"PUBLIC",
+                            L"CommonProgramFiles",
+                            L"CommonProgramFiles(x86)",
+                            L"CommonProgramW6432",
+                            L"ProgramW6432",
+                            L"SESSIONNAME",
+                            0};
+    for (int i = 0; extra[i]; i++) append_parent_env_entry(&p, extra[i]);
+  }
   *p = 0;
-  return base;
+  WCHAR *sorted = sort_env_block(base);
+  free(base);
+  return sorted;
 }
 
 static int probe_windows_sandbox(void) {
@@ -2106,6 +2230,12 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_state_file_count(void) {
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
   g_force_env_failure = enabled != 0;
   return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_env_variant(int32_t variant) {
+  int32_t previous = g_test_env_variant;
+  g_test_env_variant = variant;
+  return previous;
 }
 
 #else
