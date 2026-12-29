@@ -1471,15 +1471,25 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
     wcat(p, L".COM;.EXE;.BAT;.CMD");
   }
   p += wlen(p) + 1;
-  wcopy(p, L"PSModulePath=");
-  if (env_variant_uses(1) &&
-      parent_env_value(L"PSModulePath", parent_value, 2048)) {
-    wcat(p, parent_value);
-  } else {
-    wcat(p, sysroot);
-    wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
+  if (!env_variant_uses(16)) {
+    wcopy(p, L"PSModulePath=");
+    if (env_variant_uses(1) &&
+        parent_env_value(L"PSModulePath", parent_value, 2048)) {
+      wcat(p, parent_value);
+    } else if (env_variant_uses(64)) {
+      wcat(p, system_drive);
+      wcat(p, L"\\Program Files\\WindowsPowerShell\\Modules");
+    } else if (env_variant_uses(128)) {
+      wcat(p, sysroot);
+      wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules;");
+      wcat(p, system_drive);
+      wcat(p, L"\\Program Files\\WindowsPowerShell\\Modules");
+    } else {
+      wcat(p, sysroot);
+      wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
+    }
+    p += wlen(p) + 1;
   }
-  p += wlen(p) + 1;
   wcopy(p, L"SystemDrive=");
   wcat(p, system_drive);
   p += wlen(p) + 1;

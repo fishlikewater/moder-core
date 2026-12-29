@@ -715,20 +715,15 @@ async test "windows sandbox diagnostic environment" {
     strip_environment: true,
   }
   let names : Array[String] = [
-    "sorted",
+    "defaultPSModulePath",
+    "omitPSModulePath",
+    "programFilesOnly",
+    "coreFirst",
     "parentPSModulePath",
-    "parentProfileVars",
-    "parentPath",
-    "parentExtras",
-    "allParent",
   ]
-  let variants : Array[Int32] = [0, 1, 2, 4, 8, 15]
+  let variants : Array[Int32] = [0, 16, 64, 128, 1]
   let mut index = 0
-  let mut sorted_fixed = false
   while index < variants.length() {
-    if index > 0 && sorted_fixed {
-      break
-    }
     let variant = variants[index]
     let _ = moder_sandbox_test_env_variant(variant)
     let started = @env.now()
@@ -760,10 +755,6 @@ async test "windows sandbox diagnostic environment" {
       " output=" +
       result.output,
     )
-    if variant == 0 && result.exit_code == 0 &&
-      result.output.contains("CMDLET_WRITE_OUTPUT_OK") {
-      sorted_fixed = true
-    }
     index = index + 1
   }
   let inherited_started = @env.now()
