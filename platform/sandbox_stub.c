@@ -2857,7 +2857,11 @@ static int count_sandbox_processes(pid_t root, int limit) {
     entries[count].pid = pid;
     entries[count].ppid = (pid_t)ppid;
     entries[count].pgrp = (pid_t)pgrp;
-    entries[count].marked = (pid == root || (pid_t)pgrp == root) ? 1 : 0;
+    /* The process at root is the host-side bwrap launcher; it clones the
+     * namespaced child and waits outside the sandbox. Count only the
+     * sandboxed processes it spawns, never the launcher itself. */
+    entries[count].marked =
+        (pid != root && (ppid == root || pgrp == root)) ? 1 : 0;
     count++;
   }
   closedir(dir);
