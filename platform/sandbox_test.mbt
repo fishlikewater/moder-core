@@ -1402,7 +1402,7 @@ async test "macos seatbelt isolates files network and environment" {
       let shell_request = {
         ..request,
         program,
-        command: "[ \"$PWD\" = \"$HOME\" ] && printf ready > shell-ok && printf ready",
+        command: "if [ \"$0\" = /bin/sh ]; then shopt -qo posix || exit 2; fi; [ \"$PWD\" = \"$HOME\" ] && printf ready > shell-ok && printf ready",
         output_path: @platform.path_join(session, "shell.log"),
       }
       let result = @platform.sandbox_run_foreground(shell_request, fn() { false })

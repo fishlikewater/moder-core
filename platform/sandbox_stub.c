@@ -3491,6 +3491,7 @@ static int cleanup_posix_slot(int slot) {
     close(ctx->launch_fd);
     mac_stop_monitor(ctx);
     mac_reap_failed_launch(slot, ctx->pid);
+    drain_pipe_posix(ctx);
     destroy_posix_slot(slot);
     return 0;
   }
@@ -3627,10 +3628,10 @@ static int start_macos_sandbox(
   char *home = (char *)malloc(size);
   char *tmp = (char *)malloc(size);
   struct SandboxContext *ctx = (struct SandboxContext *)calloc(1, sizeof(*ctx));
-  const char *prefix = "cd -- \"$1\" || exit 125; shift; "
-                       "printf R >&3 || exit 125; "
+  const char *prefix = "printf R >&3 || exit 125; "
                        "IFS= read -r moder_ack <&3 || exit 125; "
-                       "[ \"$moder_ack\" = G ] || exit 125; exec 3>&-;\n";
+                       "[ \"$moder_ack\" = G ] || exit 125; exec 3>&-; "
+                       "if [ \"$0\" = /bin/sh ]; then set -o posix || exit 125; fi\n";
   char *confirmed_command = (char *)malloc(strlen(prefix) + strlen(command) + 1);
   if (!parameter || !home || !tmp || !ctx || !confirmed_command) {
     free(root);
@@ -3690,8 +3691,12 @@ static int start_macos_sandbox(
   int error = posix_spawn_file_actions_init(&actions);
   if (error != 0) { g_last_start_error = error; result = -5; goto done; }
   actions_ready = 1;
-  if ((error = posix_spawn_file_actions_addchdir_np(&actions, root)) != 0 ||
-      (error = posix_spawn_file_actions_adddup2(&actions, inputfd, 0)) != 0 ||
+#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+  error = posix_spawn_file_actions_addchdir(&actions, root);
+#else
+  error = posix_spawn_file_actions_addchdir_np(&actions, root);
+#endif
+  if (error != 0 || (error = posix_spawn_file_actions_adddup2(&actions, inputfd, 0)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, outfd, 1)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, outfd, 2)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, ackfd, 3)) != 0) {
@@ -3723,14 +3728,12 @@ static int start_macos_sandbox(
   } else {
     args[argument++] = "--noprofile";
     args[argument++] = "--norc";
-    if (posix_shell) args[argument++] = "--posix";
     args[argument++] = "-p";
   }
   args[argument++] = "-c";
   int early_exit = __atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE) == 2;
   args[argument++] = early_exit ? "IFS= read -r gate <&3; exit 125" : confirmed_command;
   args[argument++] = (char *)shell;
-  args[argument++] = root;
   char *clean_env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", home, tmp, "LANG=C", "TERM=dumb", 0};
   error = posix_spawn(&pid, args[0], &actions, &attr, args,
                       strip_environment ? clean_env : *_NSGetEnviron());
