@@ -92,6 +92,10 @@ async fn wait_media_transition(state : MediaState) -> Unit {
   }
 }
 
+fn schedule_media_poll_after(state : MediaState, delay_ms : Int) -> Unit {
+  state.next_poll_at = Some(@env.now() + delay_ms.to_uint64())
+}
+
 fn media_operations_include(
   operations : Array[@media.MediaOperation],
   operation : @media.MediaOperation,
@@ -1992,11 +1996,17 @@ async fn Server::finish_media_job_durable(
 async fn Server::publish_media_updated(
   self : Server,
   state : MediaState,
+  poll_after_ms? : Int,
 ) -> Unit {
   wait_media_transition(state)
   if state.completed_at is Some(_) ||
     !self.is_generation_current(state.session_id, state.generation) {
     return
+  }
+  if poll_after_ms is Some(_) {
+    state.next_poll_at = Some(
+      @env.now() + @media.max_provider_poll_after_ms.to_uint64(),
+    )
   }
   state.transition_pending = true
   let _ = self.store.record_job_snapshot_best_effort(
@@ -2014,6 +2024,17 @@ async fn Server::publish_media_updated(
     "media/updated",
     state.snapshot(),
   )
+  match poll_after_ms {
+    Some(delay) =>
+      if state.completed_at is None &&
+        self.is_generation_current(state.session_id, state.generation) {
+        schedule_media_poll_after(
+          state,
+          @media.normalize_media_poll_delay(Some(delay)),
+        )
+      }
+    None => ()
+  }
 }
 
 async fn Server::cancel_provider_state(
@@ -2508,8 +2529,7 @@ async fn Server::complete_pending_media_submit(
         None
       }
   }
-  let next_poll_at = @env.now() +
-    @media.normalize_media_poll_delay(handle.poll_after_ms).to_uint64()
+  let poll_delay = @media.normalize_media_poll_delay(handle.poll_after_ms)
   if cancel_requested is Some(_) && !provider_mode {
     let clean_reason = match cancel_requested {
       Some(value) =>
@@ -2519,7 +2539,6 @@ async fn Server::complete_pending_media_submit(
     let candidate : MediaState = {
       ..state,
       provider_handle: Some(handle),
-      next_poll_at: Some(next_poll_at),
       cancel_reason: Some(clean_reason),
     }
     let next = prepare_media_terminal(candidate, JobCancelled, @env.now())
@@ -2548,7 +2567,6 @@ async fn Server::complete_pending_media_submit(
       status: "cancel_requested",
       cancel_reason: Some(clean_reason),
       provider_handle: Some(handle),
-      next_poll_at: Some(next_poll_at),
     }
     state.transition_pending = true
     let recorded = self.store.record_job_snapshot(candidate.snapshot(), None)
@@ -2561,8 +2579,7 @@ async fn Server::complete_pending_media_submit(
         state.status = "cancel_requested"
         state.cancel_reason = Some(clean_reason)
         state.provider_handle = Some(handle)
-        state.next_poll_at = Some(next_poll_at)
-        self.publish_media_updated(state)
+        self.publish_media_updated(state, poll_after_ms=poll_delay)
         let decision = self.cancel_provider_state(state, clean_reason)
         if state.completed_at is None && decision.outcome != "accepted" {
           if decision.outcome == "unsupported" {
@@ -2592,7 +2609,6 @@ async fn Server::complete_pending_media_submit(
       status: "submitted",
       progress: None,
       provider_handle: Some(handle),
-      next_poll_at: Some(next_poll_at),
     }
     state.transition_pending = true
     let recorded = self.store.record_job_snapshot(candidate.snapshot(), None)
@@ -2605,8 +2621,7 @@ async fn Server::complete_pending_media_submit(
         state.status = "submitted"
         state.progress = None
         state.provider_handle = Some(handle)
-        state.next_poll_at = Some(next_poll_at)
-        self.publish_media_updated(state)
+        self.publish_media_updated(state, poll_after_ms=poll_delay)
       }
       _ =>
         self.finish_media_job(
@@ -2832,19 +2847,15 @@ pub async fn Server::poll_media_job(self : Server, job_id : String) -> Unit {
   }
   match polled {
     @media.MediaPollResult::Pending(update) => {
-      state.next_poll_at = Some(
-        @env.now() +
-        @media.normalize_media_poll_delay(update.poll_after_ms).to_uint64(),
-      )
+      let delay = @media.normalize_media_poll_delay(update.poll_after_ms)
       if update_media_progress(state, update.percent) {
-        self.publish_media_updated(state)
+        self.publish_media_updated(state, poll_after_ms=delay)
+      } else {
+        schedule_media_poll_after(state, delay)
       }
     }
     @media.MediaPollResult::Running(update) => {
-      state.next_poll_at = Some(
-        @env.now() +
-        @media.normalize_media_poll_delay(update.poll_after_ms).to_uint64(),
-      )
+      let delay = @media.normalize_media_poll_delay(update.poll_after_ms)
       let mut changed = false
       if state.status == "submitted" {
         state.status = "running"
@@ -2854,7 +2865,9 @@ pub async fn Server::poll_media_job(self : Server, job_id : String) -> Unit {
         changed = true
       }
       if changed {
-        self.publish_media_updated(state)
+        self.publish_media_updated(state, poll_after_ms=delay)
+      } else {
+        schedule_media_poll_after(state, delay)
       }
     }
     @media.MediaPollResult::Completed(payloads) => {

@@ -1716,6 +1716,126 @@ async test "media async adapter persists handles supports cancel idempotency and
   @test.assert_eq(events_text.contains("base64"), false)
 }
 
+async test "media poll reschedules after publishing provider progress" {
+  let root = @fs.tmpdir(prefix="moder-media-resched-")
+  let workspace = @fs.tmpdir(prefix="moder-media-resched-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let frames : Array[Json] = []
+  let delay_update = [true]
+  let sink : @protocol.FrameSink = async fn(frame : String) {
+    let parsed = media_parse(frame)
+    frames.push(parsed)
+    if delay_update[0] && media_test_frame_method(parsed) == "media/updated" {
+      let params = media_test_field(parsed, "params")
+      if media_test_string(params, "status") == "running" {
+        delay_update[0] = false
+        @async.sleep(180)
+      }
+    }
+  }
+  let server = @protocol.Server::with_sink(
+    "0.1.7",
+    "win32",
+    "x64",
+    root,
+    true,
+    sink,
+  )
+  let poll_calls : Array[String] = []
+  let adapter : @media.MediaProviderAdapter = {
+    contract: {
+      family: "fake-async",
+      kinds: [@media.MediaKind::Image],
+      operations: [@media.MediaOperation::ImageGeneration],
+      artifact_types: ["image/png"],
+      supports_provider_cancel: true,
+      option_keys: ["seed"],
+      constraints: [],
+    },
+    submit: async fn(
+      _context : @media.MediaSubmitContext,
+    ) -> @media.MediaSubmitResult {
+      @async.sleep(0)
+      @media.MediaSubmitResult::Pending({
+        provider_job_id: "job_resched",
+        poll_after_ms: Some(50),
+      })
+    },
+    poll: async fn(
+      context : @media.MediaPollContext,
+    ) -> @media.MediaPollResult {
+      @async.sleep(0)
+      poll_calls.push(context.handle.provider_job_id)
+      if poll_calls.length() == 1 {
+        @media.MediaPollResult::Running({
+          percent: Some(40),
+          poll_after_ms: Some(50),
+        })
+      } else {
+        @media.MediaPollResult::Pending({
+          percent: Some(40),
+          poll_after_ms: Some(50),
+        })
+      }
+    },
+    cancel: async fn(
+      _context : @media.MediaCancelContext,
+    ) -> @media.MediaCancelResult {
+      @async.sleep(0)
+      @media.MediaCancelResult::Accepted
+    },
+  }
+  let _ = media_run_line(server, media_init_request(1, workspace_norm))
+  let _ = media_run_line(server, media_async_provider_set_json(2))
+  server.register_media_provider_adapter(adapter)
+  let _ = media_run_line(server, media_session_create_json(3, "sess_resched"))
+  let accepted = media_run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"media/generate\",\"params\":{\"sessionId\":\"sess_resched\",\"prompt\":\"reschedule after update\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"async-img\"},\"providerOptions\":{\"seed\":7}}}",
+  )
+  @test.assert_eq(
+    media_test_has_field(media_test_field(accepted, "result"), "jobId"),
+    true,
+  )
+  let job = match server.take_pending_media() {
+    Some(value) => value
+    None => fail("expected reschedule media job")
+  }
+  server.complete_media_job(job)
+  @test.assert_eq(poll_calls.length(), 0)
+  @async.sleep(70)
+  server.poll_media_jobs()
+  @test.assert_eq(poll_calls.length(), 1)
+  @test.assert_eq(delay_update[0], false)
+  server.poll_media_jobs()
+  @test.assert_eq(poll_calls.length(), 1)
+  @async.sleep(70)
+  server.poll_media_jobs()
+  @test.assert_eq(poll_calls.length(), 2)
+  let mut saw_running = false
+  for frame in frames {
+    if media_test_frame_method(frame) == "media/updated" &&
+      media_test_string(media_test_field(frame, "params"), "status") ==
+      "running" {
+      saw_running = true
+    }
+  }
+  @test.assert_eq(saw_running, true)
+}
+
 async test "media provider cancellation requires durable state and keeps terminal snapshots" {
   let root = @fs.tmpdir(prefix="moder-media-cancel-durable-")
   let workspace = @fs.tmpdir(prefix="moder-media-cancel-durable-ws-")
