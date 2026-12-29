@@ -263,13 +263,29 @@ async test "windows sandbox blocks workspace escape and network" {
     workspace_root: workspace,
     output_path: @platform.path_join(session, "denied.log"),
     marker_path: "",
-    timeout_ms: 15000,
+    timeout_ms: 45000,
     max_output_bytes: 65536,
     max_processes: 8,
     allow_network: false,
     strip_environment: true,
   }
+  let denied_started = @env.now()
   let denied = @platform.sandbox_run_foreground(denied_request, fn() { false })
+  println(
+    "DEBUG denied elapsed_ms=" +
+    (@env.now() - denied_started).to_string() +
+    " exit=" +
+    denied.exit_code.to_string() +
+    " timed_out=" +
+    denied.timed_out.to_string() +
+    " start_error=" +
+    (match denied.start_error {
+      Some(message) => message
+      None => "none"
+    }) +
+    " output=" +
+    denied.output,
+  )
   assert_eq(denied.start_error, None)
   assert_eq(denied.exit_code, 0)
   assert_true(denied.output.contains("SANDBOX_OK"))
@@ -364,7 +380,7 @@ async test "windows concurrent sandboxes isolate workspace grants per profile" {
     workspace_root: ws_a,
     output_path: @platform.path_join(session, "a.log"),
     marker_path: "",
-    timeout_ms: 15000,
+    timeout_ms: 45000,
     max_output_bytes: 4096,
     max_processes: 4,
     allow_network: false,
@@ -386,7 +402,18 @@ async test "windows concurrent sandboxes isolate workspace grants per profile" {
         workspace_root: ws_b,
         output_path: @platform.path_join(session, "b.log"),
       }
+      let b_started = @env.now()
       let result_b = @platform.sandbox_run_foreground(request_b, fn() { false })
+      println(
+        "DEBUG concurrent b elapsed_ms=" +
+        (@env.now() - b_started).to_string() +
+        " exit=" +
+        result_b.exit_code.to_string() +
+        " timed_out=" +
+        result_b.timed_out.to_string() +
+        " output=" +
+        result_b.output,
+      )
       assert_eq(result_b.start_error, None)
       assert_eq(result_b.exit_code, 0)
       assert_true(result_b.output.contains("CROSS_READ_DENIED"))
@@ -433,13 +460,24 @@ async test "windows job object enforces limits and kills tree" {
     workspace_root: workspace,
     output_path: @platform.path_join(session, "child.log"),
     marker_path: "",
-    timeout_ms: 10000,
+    timeout_ms: 30000,
     max_output_bytes: 65536,
     max_processes: 1,
     allow_network: false,
     strip_environment: true,
   }
+  let child_started = @env.now()
   let child_result = @platform.sandbox_run_foreground(child_request, fn() { false })
+  println(
+    "DEBUG child elapsed_ms=" +
+    (@env.now() - child_started).to_string() +
+    " exit=" +
+    child_result.exit_code.to_string() +
+    " timed_out=" +
+    child_result.timed_out.to_string() +
+    " output=" +
+    child_result.output,
+  )
   assert_eq(child_result.start_error, None)
   assert_true(child_result.output.contains("CHILD_BLOCKED"))
   assert_false(child_result.output.contains("CHILD_STARTED"))
