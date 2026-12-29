@@ -274,6 +274,7 @@ pub async fn Server::run_stop_hook(Self, String, UInt64, String, String, String,
 pub async fn Server::run_user_prompt_hook(Self, String, String, String, () -> Bool) -> @hooks.HookOutcome
 pub async fn Server::schedule_goal_continuation(Self, String, UInt64) -> Unit
 pub fn Server::session_directory(Self, String) -> String
+pub fn Server::session_generation(Self, String) -> UInt64
 pub fn Server::session_json(Self, String) -> @json.Json?
 pub fn Server::session_tool_source_enabled(Self, Array[String]?, String) -> Bool
 pub fn Server::session_usage(Self, String) -> @session.Usage

@@ -219,3 +219,153 @@ async test "serve loop drives asynchronous media polling after the provider dela
   @test.assert_eq(completed_frame.contains("\"mimeType\":\"image/png\""), true)
   @test.assert_eq(completed_frame.contains("\"providerJobId\":\"loop_job_1\""), true)
 }
+
+fn app_blocking_media_adapter(events : Array[String]) -> @media.MediaProviderAdapter {
+  {
+    contract: {
+      family: "app-blocking-media",
+      kinds: [@media.MediaKind::Image],
+      operations: [@media.MediaOperation::ImageGeneration],
+      artifact_types: ["image/png"],
+      supports_provider_cancel: false,
+      option_keys: [],
+      constraints: [],
+    },
+    submit: async fn(
+      _context : @media.MediaSubmitContext,
+    ) -> @media.MediaSubmitResult {
+      @async.sleep(0)
+      @media.MediaSubmitResult::Pending({
+        provider_job_id: "blocking_job_1",
+        poll_after_ms: Some(20),
+      })
+    },
+    poll: async fn(
+      _context : @media.MediaPollContext,
+    ) -> @media.MediaPollResult {
+      events.push("started")
+      @async.sleep(2500)
+      events.push("finished")
+      @media.MediaPollResult::Completed([
+        {
+          bytes: Bytes::from_array([
+            b'\x89',
+            b'P',
+            b'N',
+            b'G',
+            b'\x0D',
+            b'\x0A',
+            b'\x1A',
+            b'\x0A',
+          ]),
+          mime_type: Some("image/png"),
+        },
+      ])
+    },
+    cancel: async fn(
+      _context : @media.MediaCancelContext,
+    ) -> @media.MediaCancelResult {
+      @async.sleep(0)
+      @media.MediaCancelResult::Unsupported
+    },
+  }
+}
+
+async test "serve loop enforces background deadlines while media polling is blocked" {
+  if !@platform.sandbox_available() {
+    return
+  }
+  let root = @fs.tmpdir(prefix="moder-serve-bg-root-")
+  let workspace = @fs.tmpdir(prefix="moder-serve-bg-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(
+          @platform.to_os_path(path),
+          recursive=true,
+          allow_missing=true,
+        ) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let frames : Array[String] = []
+  let sink : @protocol.FrameSink = fn(frame : String) {
+    frames.push(frame)
+  }
+  let server = @protocol.Server::with_sink(
+    "0.1.7",
+    "win32",
+    "x64",
+    root,
+    true,
+    sink,
+  )
+  let poll_events : Array[String] = []
+  server.register_media_provider_adapter(app_blocking_media_adapter(poll_events))
+  server.process_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_bg_loop\",\"root\":\"" +
+    workspace_norm +
+    "\"}}}",
+  )
+  server.process_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\"}],\"mediaModels\":[{\"id\":\"blocking-img\",\"protocolFamily\":\"app-blocking-media\",\"kinds\":[\"image\"],\"operations\":[\"image_generation\"],\"cancel\":\"unsupported\",\"artifactTypes\":[\"image/png\"]}]}]}}",
+  )
+  server.process_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg_loop\",\"sessionId\":\"sess_bg_loop\",\"titleGenerationEnabled\":false,\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}",
+  )
+  server.process_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\",\"maxOutputBytes\":4096,\"maxDurationMs\":600,\"maxProcesses\":4}}}",
+  )
+  let spec = @platform.resolve_sandbox_shell()
+  let lower = spec.program.to_lower()
+  let command = if lower.contains("powershell") || lower.contains("pwsh") {
+    "Start-Sleep -Seconds 10"
+  } else {
+    "sleep 10"
+  }
+  let generation = server.session_generation("sess_bg_loop")
+  let (started, start_error) = server.start_background_shell(
+    "sess_bg_loop",
+    generation,
+    "",
+    command,
+  )
+  @test.assert_eq(start_error, None)
+  @test.assert_eq(started is Some(_), true)
+  let mut media_sent = false
+  let mut deadline_started : UInt64 = 0
+  let mut failed_at : UInt64? = None
+  let read_line : async () -> String? = async fn() {
+    if !media_sent {
+      media_sent = true
+      deadline_started = @env.now()
+      Some(
+        "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"media/generate\",\"params\":{\"sessionId\":\"sess_bg_loop\",\"prompt\":\"blocking poll\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"blocking-img\"}}}",
+      )
+    } else {
+      while failed_at is None {
+        for frame in frames {
+          if frame.contains("\"method\":\"background/updated\"") &&
+            frame.contains("\"status\":\"failed\"") {
+            failed_at = Some(@env.now())
+          }
+        }
+        if failed_at is None {
+          @async.sleep(10)
+        }
+      }
+      None
+    }
+  }
+  @core.run_serve_loop(server, read_line)
+  let finished_at = match failed_at {
+    Some(value) => value
+    None => fail("background timeout did not produce a failed event")
+  }
+  @test.assert_eq(poll_events.contains("started"), true)
+  @test.assert_eq(poll_events.contains("finished"), false)
+  @test.assert_eq(finished_at - deadline_started < 1500UL, true)
+}

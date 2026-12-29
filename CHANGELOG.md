@@ -7,9 +7,9 @@
 ### Added
 
 - 新增真实跨平台沙箱执行后端：前台 `shell` 与后台 shell 任务统一经过原生启动器，`workspace/configure.executionPolicy` 的 `sandbox=platform` 生效。
-- Windows 使用独立 AppContainer profile/SID、工作区 DACL 授权与回收、祖先进程遍历权限、`KILL_ON_JOB_CLOSE` 与 `ActiveProcessLimit` Job Object；支持 `network=deny|unrestricted` 和 `environment=inherited|stripped`。启动前写入恢复日志，异常终止后下次探测/启动回收遗留 profile 与 ACL；环境清理构造失败时 fail-closed 拒绝启动。`environment=stripped` 使用按变量名不区分大小写排序的环境块，使子进程的 `LOCALAPPDATA`/`APPDATA` 指向 AppContainer profile 的 `AC` 目录、`TEMP`/`TMP` 指向 `AC\Temp`，并将内置 WindowsPowerShell 核心模块目录排在共享 `Program Files` 模块目录之前，避免第三方模块树阻塞 PowerShell 5.1 的 cmdlet 自动加载。
-- Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录，在 namespace 内通过 `ulimit -u` 封顶 fork 突发（上限之上保留一个检测槽位），并由进程树采样强杀超出上限的进程组，强制输出上限、超时、进程数上限和进程树回收。
-- 新增真实隔离测试：工作区外读写与 Windows junction 逃逸、并发沙箱工作区隔离、网络拒绝/允许、环境清理及构造失败拒绝启动、Windows 剥离环境 profile 路径可写性与环境块排序/`PSModulePath` 核心模块优先顺序、资源上限、Linux fork 突发封顶、取消后的后代进程回收、ACL/profile 清理与异常终止恢复，以及前台/后台工具与协议集成和 CI 门禁。
+- Windows 使用独立 AppContainer profile/SID、工作区 DACL 授权与回收、祖先进程遍历权限、`KILL_ON_JOB_CLOSE` 与 `ActiveProcessLimit` Job Object；支持 `network=deny|unrestricted` 和 `environment=inherited|stripped`。启动前写入 UTF-8 恢复日志，异常终止后下次探测/启动回收遗留 profile 与 ACL；ACL 撤销或 profile 清理失败时保留恢复日志供重试，并通过 `sandbox_cleanup_failed` 返回可读错误；环境清理构造失败时 fail-closed 拒绝启动。`environment=stripped` 使用按变量名不区分大小写排序的环境块，使子进程的 `LOCALAPPDATA`/`APPDATA` 指向 AppContainer profile 的 `AC` 目录、`TEMP`/`TMP` 指向 `AC\Temp`，并将内置 WindowsPowerShell 核心模块目录排在共享 `Program Files` 模块目录之前，避免第三方模块树阻塞 PowerShell 5.1 的 cmdlet 自动加载。
+- Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录，在 namespace 内通过 `ulimit -u` 把包含根 shell 在内的进程总数严格封顶为 `maxProcesses`，并由 `/proc` 进程树采样做二次监督；采样失败或无法可靠计数时按超限 fail-closed 终止。输出上限、超时与后台截止时间监督独立于媒体轮询，进程数上限和进程树回收真实生效。
+- 新增真实隔离测试：工作区外读写与 Windows junction 逃逸、并发沙箱工作区隔离、网络拒绝/允许、环境清理及构造失败拒绝启动、Windows 剥离环境 profile 路径可写性与环境块排序/`PSModulePath` 核心模块优先顺序、资源上限及正反对照、后代就绪后的回收、Linux 严格进程上限与计数失败 fail-closed、中文工作区恢复日志、Windows 清理失败保留日志与重试、媒体轮询阻塞时的后台超时，以及前台/后台工具与协议集成和 CI 测试注册门禁。
 
 ### Changed
 

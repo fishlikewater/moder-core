@@ -14,6 +14,19 @@ extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_env_failure"
 
 #cfg(platform="windows")
+extern "C" fn moder_sandbox_test_force_probe_failure(enabled : Int32) -> Int32 =
+  "moder_sandbox_test_force_probe_failure"
+
+extern "C" fn moder_sandbox_test_force_cleanup_failure(enabled : Int32) -> Int32 =
+  "moder_sandbox_test_force_cleanup_failure"
+
+extern "C" fn moder_sandbox_test_force_proc_failure(enabled : Int32) -> Int32 =
+  "moder_sandbox_test_force_proc_failure"
+
+extern "C" fn moder_sandbox_test_mark_current_pid_stale() -> Int32 =
+  "moder_sandbox_test_mark_current_pid_stale"
+
+#cfg(platform="windows")
 #borrow(workspace, program, ac_path, profile_name)
 extern "C" fn moder_sandbox_test_stripped_env_sorted(
   workspace : String,
@@ -69,6 +82,23 @@ async test "sandbox probe reports a stable capability" {
   } else {
     assert_true(!capability.reason.is_empty())
   }
+}
+
+#cfg(platform="windows")
+async test "windows sandbox probe launch failure reports unavailable" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  let _ = moder_sandbox_test_force_probe_failure(1)
+  defer {
+    let _ = moder_sandbox_test_force_probe_failure(0)
+    @platform.sandbox_reset_probe_cache()
+  }
+  @platform.sandbox_reset_probe_cache()
+  let capability = @platform.platform_sandbox_capability()
+  assert_false(capability.available)
+  assert_eq(capability.kind, "windows-appcontainer")
+  assert_eq(capability.reason, "windows_appcontainer_probe_failed")
+  assert_true(@platform.sandbox_probe_error_code() >= 3000)
 }
 
 async test "sandbox runner fails closed when adapter is forced unavailable" {
@@ -452,6 +482,17 @@ async test "windows job object enforces limits and kills tree" {
   assert_eq(child_result.start_error, None)
   assert_true(child_result.output.contains("CHILD_BLOCKED"))
   assert_false(child_result.output.contains("CHILD_STARTED"))
+  let child_allowed_request : @platform.SandboxRequest = {
+    ..child_request,
+    output_path: @platform.path_join(session, "child-allowed.log"),
+    max_processes: 2,
+  }
+  let child_allowed = @platform.sandbox_run_foreground(
+    child_allowed_request,
+    fn() { false },
+  )
+  assert_eq(child_allowed.start_error, None)
+  assert_true(child_allowed.output.contains("CHILD_STARTED"))
   let timeout_request : @platform.SandboxRequest = {
     ..child_request,
     command: "Start-Sleep -Seconds 30",
@@ -477,11 +518,16 @@ async test "windows job object enforces limits and kills tree" {
   assert_eq(output_result.start_error, None)
   assert_true(output_result.output_truncated)
   assert_eq(output_result.exit_code, 125)
-  assert_true(output_result.output.length() <= 1024 * 4)
+  assert_true(output_result.output.length() <= 1024)
+  let ready_path_os = @platform.to_os_path(
+    @platform.path_join(workspace, "descendant-ready.txt"),
+  )
   let marker_path = @platform.to_os_path(@platform.path_join(workspace, "descendant.txt"))
-  let tree_command = "Start-Job -ScriptBlock { Start-Sleep -Seconds 2; Set-Content -Path " +
+  let tree_command = "$ready = " +
+    sandbox_test_ps_quote(ready_path_os) +
+    "; $marker = " +
     sandbox_test_ps_quote(marker_path) +
-    " -Value 'alive' } | Out-Null; Start-Sleep -Seconds 30"
+    "; Start-Job -ScriptBlock { param($r, $m); Set-Content -Path $r -Value 'ready' -Encoding UTF8; Start-Sleep -Seconds 2; Set-Content -Path $m -Value 'alive' -Encoding UTF8 } -ArgumentList $ready, $marker | Out-Null; Start-Sleep -Seconds 30"
   let tree_request : @platform.SandboxRequest = {
     ..child_request,
     command: tree_command,
@@ -490,10 +536,19 @@ async test "windows job object enforces limits and kills tree" {
   }
   match @platform.sandbox_start(tree_request) {
     (Some(process), None) => {
-      @async.sleep(450)
+      let mut ready = false
+      let mut attempts = 0
+      while !ready && attempts < 200 {
+        ready = @fs.exists(ready_path_os)
+        if !ready {
+          @async.sleep(25)
+          attempts += 1
+        }
+      }
+      assert_true(ready)
       @platform.sandbox_terminate(process)
       let mut status = @platform.sandbox_poll(process)
-      let mut attempts = 0
+      attempts = 0
       while !status.finished && attempts < 300 {
         @async.sleep(10)
         status = @platform.sandbox_poll(process)
@@ -502,6 +557,7 @@ async test "windows job object enforces limits and kills tree" {
       @platform.sandbox_cleanup(process)
       assert_true(status.finished)
       @async.sleep(2200)
+      assert_true(@fs.exists(ready_path_os))
       assert_false(@fs.exists(marker_path))
     }
     _ => fail("failed to start sandbox tree test")
@@ -592,6 +648,119 @@ async test "windows stale sandbox state is recovered after abnormal termination"
   assert_eq(recovered_acl, baseline_acl)
   assert_eq(recovered_base_acl, baseline_base_acl)
   assert_eq(moder_sandbox_test_state_file_count(), baseline_files)
+}
+
+#cfg(platform="windows")
+async test "windows recovery journal preserves non-ascii workspace paths" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  if !@platform.sandbox_available() {
+    return
+  }
+  let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-utf8-"))
+  let workspace = @platform.path_join(base, "工作区-中文")
+  let session = @fs.tmpdir(prefix="moder-sandbox-win-utf8-session-")
+  @fs.mkdir(@platform.to_os_path(workspace), recursive=true, allow_existing=true)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      sandbox_test_remove(base)
+      sandbox_test_remove(session)
+    })
+  }
+  let baseline_files = moder_sandbox_test_state_file_count()
+  let request : @platform.SandboxRequest = {
+    program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+    shell_kind: 1,
+    command: "Write-Output 'utf8-journal'",
+    workspace_root: workspace,
+    output_path: @platform.path_join(session, "utf8.log"),
+    marker_path: "",
+    timeout_ms: 10000,
+    max_output_bytes: 4096,
+    max_processes: 4,
+    allow_network: false,
+    strip_environment: true,
+  }
+  match @platform.sandbox_start(request) {
+    (Some(process), None) => {
+      assert_eq(moder_sandbox_test_state_file_count(), baseline_files + 1)
+      assert_eq(moder_sandbox_test_abandon(process.handle), 0)
+      assert_true(moder_sandbox_test_sweep_stale() >= 1)
+      assert_eq(moder_sandbox_test_state_file_count(), baseline_files)
+      assert_true(@fs.exists(@platform.to_os_path(workspace)))
+    }
+    (None, Some(message)) => fail("failed to start UTF-8 journal sandbox: " + message)
+    _ => fail("failed to start UTF-8 journal sandbox")
+  }
+}
+
+#cfg(platform="windows")
+async test "windows cleanup failure retains recovery journal until retry succeeds" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  if !@platform.sandbox_available() {
+    return
+  }
+  let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-cleanup-"))
+  let workspace = @platform.path_join(base, "ws")
+  let session = @fs.tmpdir(prefix="moder-sandbox-win-cleanup-session-")
+  @fs.mkdir(@platform.to_os_path(workspace), recursive=true, allow_existing=true)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      sandbox_test_remove(base)
+      sandbox_test_remove(session)
+    })
+  }
+  let workspace_os = @platform.to_os_path(workspace)
+  let base_os = @platform.to_os_path(base)
+  let baseline_acl = recovery_test_acl_entries(workspace_os)
+  let baseline_base_acl = recovery_test_acl_entries(base_os)
+  let baseline_files = moder_sandbox_test_state_file_count()
+  let request : @platform.SandboxRequest = {
+    program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+    shell_kind: 1,
+    command: "Write-Output 'cleanup-test'",
+    workspace_root: workspace,
+    output_path: @platform.path_join(session, "cleanup.log"),
+    marker_path: "",
+    timeout_ms: 10000,
+    max_output_bytes: 4096,
+    max_processes: 4,
+    allow_network: false,
+    strip_environment: true,
+  }
+  match @platform.sandbox_start(request) {
+    (Some(process), None) => {
+      let mut status = @platform.sandbox_poll(process)
+      let mut attempts = 0
+      while !status.finished && attempts < 500 {
+        @async.sleep(10)
+        status = @platform.sandbox_poll(process)
+        attempts += 1
+      }
+      assert_true(status.finished)
+      let _ = moder_sandbox_test_force_cleanup_failure(1)
+      let cleanup_error = @platform.sandbox_cleanup_checked(process)
+      let _ = moder_sandbox_test_force_cleanup_failure(0)
+      match cleanup_error {
+        Some(message) =>
+          assert_true(
+            message.has_prefix(
+              "sandbox_cleanup_failed: workspace_acl_cleanup_incomplete",
+            ),
+          )
+        None => fail("forced cleanup failure must be reported")
+      }
+      assert_eq(moder_sandbox_test_state_file_count(), baseline_files + 1)
+      assert_eq(moder_sandbox_test_mark_current_pid_stale(), 0)
+      assert_true(moder_sandbox_test_sweep_stale() >= 1)
+      assert_eq(moder_sandbox_test_state_file_count(), baseline_files)
+      assert_eq(recovery_test_acl_entries(workspace_os), baseline_acl)
+      assert_eq(recovery_test_acl_entries(base_os), baseline_base_acl)
+    }
+    (None, Some(message)) => fail("failed to start cleanup-failure sandbox: " + message)
+    _ => fail("failed to start cleanup-failure sandbox")
+  }
 }
 
 #cfg(platform="windows")
@@ -715,9 +884,10 @@ async test "windows stripped environment puts core PowerShell modules first" {
   assert_true(!appdata.is_empty())
   assert_true(temp.to_lower() == tmp.to_lower())
   assert_eq(local_appdata.to_lower(), appdata.to_lower())
-  assert_true(
-    temp.to_lower().has_prefix(local_appdata.to_lower() + "\\temp"),
-  )
+  assert_eq(temp.to_lower(), local_appdata.to_lower() + "\\temp")
+  let ac_path = local_appdata.to_lower()
+  assert_eq(ac_path.split("\\packages\\").to_array().length(), 2)
+  assert_true(ac_path.has_suffix("\\ac"))
   assert_true(local_appdata.to_lower() != workspace.to_lower())
   assert_eq(windows_stripped_env_value(output, "TEMPFILE"), "profile-temp-ok")
   let probe_profile = "moder.core.sandbox.probe"
@@ -736,11 +906,16 @@ async test "windows stripped environment puts core PowerShell modules first" {
   )
 }
 
-#cfg(platform="linux")
 async test "linux sandbox blocks workspace escape and network" {
+  if !@platform.is_linux_host() {
+    return
+  }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      fail("linux sandbox adapter is unavailable on a CI host that requires it")
+    }
     return
   }
   let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-linux-isolation-"))
@@ -809,11 +984,16 @@ async test "linux sandbox blocks workspace escape and network" {
   assert_true(allowed.output.contains("NET_OK"))
 }
 
-#cfg(platform="linux")
 async test "linux sandbox enforces resource limits and kills descendants" {
+  if !@platform.is_linux_host() {
+    return
+  }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      fail("linux sandbox adapter is unavailable on a CI host that requires it")
+    }
     return
   }
   let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-linux-limits-"))
@@ -857,46 +1037,82 @@ async test "linux sandbox enforces resource limits and kills descendants" {
   assert_eq(output.start_error, None)
   assert_true(output.output_truncated)
   assert_eq(output.exit_code, 125)
-  assert_true(output.output.length() <= 2048)
-  let process_request : @platform.SandboxRequest = {
+  assert_true(output.output.length() <= 1024)
+  let blocked_process_request : @platform.SandboxRequest = {
     ..timeout_request,
-    command: "sleep 30 & sleep 30 & wait",
-    output_path: @platform.path_join(session, "process.log"),
+    command: "sh -c 'echo CHILD_STARTED' & wait",
+    output_path: @platform.path_join(session, "process-blocked.log"),
     timeout_ms: 10000,
+    max_processes: 1,
+  }
+  let blocked_process = @platform.sandbox_run_foreground(
+    blocked_process_request,
+    fn() { false },
+  )
+  assert_eq(blocked_process.start_error, None)
+  assert_false(blocked_process.output.contains("CHILD_STARTED"))
+  let allowed_process_request : @platform.SandboxRequest = {
+    ..blocked_process_request,
+    output_path: @platform.path_join(session, "process-allowed.log"),
     max_processes: 2,
   }
-  let process = @platform.sandbox_run_foreground(process_request, fn() { false })
-  assert_eq(process.start_error, None)
-  assert_true(process.process_limit_exceeded)
-  assert_eq(process.exit_code, 126)
-  let burst_request : @platform.SandboxRequest = {
+  let allowed_process = @platform.sandbox_run_foreground(
+    allowed_process_request,
+    fn() { false },
+  )
+  assert_eq(allowed_process.start_error, None)
+  assert_eq(allowed_process.exit_code, 0)
+  assert_true(allowed_process.output.contains("CHILD_STARTED"))
+  let proc_failure_request : @platform.SandboxRequest = {
     ..timeout_request,
-    command: "i=0; while [ $i -lt 40 ]; do sleep 1 & i=$((i+1)); done; wait",
-    output_path: @platform.path_join(session, "burst.log"),
+    command: "sleep 30",
+    output_path: @platform.path_join(session, "process-monitor-failure.log"),
     timeout_ms: 10000,
     max_processes: 4,
   }
-  let burst_started = @env.now()
-  let burst = @platform.sandbox_run_foreground(burst_request, fn() { false })
-  let burst_elapsed = @env.now() - burst_started
-  assert_eq(burst.start_error, None)
-  assert_true(burst.process_limit_exceeded)
-  assert_eq(burst.exit_code, 126)
-  assert_true(burst_elapsed < 5000UL)
+  match @platform.sandbox_start(proc_failure_request) {
+    (Some(process_handle), None) => {
+      defer { @platform.sandbox_cleanup(process_handle) }
+      let _ = moder_sandbox_test_force_proc_failure(1)
+      defer { let _ = moder_sandbox_test_force_proc_failure(0) }
+      @async.sleep(100)
+      let mut status = @platform.sandbox_poll(process_handle)
+      let mut attempts = 0
+      while !status.finished && attempts < 300 {
+        @async.sleep(10)
+        status = @platform.sandbox_poll(process_handle)
+        attempts += 1
+      }
+      assert_true(status.finished)
+      assert_true(status.process_limit_exceeded)
+      assert_eq(status.exit_code, Some(126))
+    }
+    _ => fail("failed to start process monitor failure test")
+  }
   let host_marker_path = @platform.path_join(workspace, "descendant.txt")
+  let host_ready_path = @platform.path_join(workspace, "descendant-ready.txt")
   let tree_request : @platform.SandboxRequest = {
     ..timeout_request,
-    command: "(sleep 2; printf alive > /workspace/descendant.txt) & sleep 30",
+    command: "(printf ready > /workspace/descendant-ready.txt; sleep 2; printf alive > /workspace/descendant.txt) & sleep 30",
     output_path: @platform.path_join(session, "tree.log"),
     timeout_ms: 15000,
     max_processes: 4,
   }
   match @platform.sandbox_start(tree_request) {
     (Some(process_handle), None) => {
-      @async.sleep(450)
+      let mut ready = false
+      let mut attempts = 0
+      while !ready && attempts < 200 {
+        ready = @fs.exists(@platform.to_os_path(host_ready_path))
+        if !ready {
+          @async.sleep(25)
+          attempts += 1
+        }
+      }
+      assert_true(ready)
       @platform.sandbox_terminate(process_handle)
       let mut status = @platform.sandbox_poll(process_handle)
-      let mut attempts = 0
+      attempts = 0
       while !status.finished && attempts < 300 {
         @async.sleep(10)
         status = @platform.sandbox_poll(process_handle)
@@ -905,17 +1121,23 @@ async test "linux sandbox enforces resource limits and kills descendants" {
       @platform.sandbox_cleanup(process_handle)
       assert_true(status.finished)
       @async.sleep(2000)
+      assert_true(@fs.exists(@platform.to_os_path(host_ready_path)))
       assert_false(@fs.exists(@platform.to_os_path(host_marker_path)))
     }
     _ => fail("failed to start linux tree test")
   }
 }
 
-#cfg(platform="linux")
-async test "linux sandbox kernel process limit caps a fork burst without polling" {
+async test "linux sandbox kernel process limit enforces strict total cap" {
+  if !@platform.is_linux_host() {
+    return
+  }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      fail("linux sandbox adapter is unavailable on a CI host that requires it")
+    }
     return
   }
   let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-linux-fork-cap-"))
@@ -931,7 +1153,7 @@ async test "linux sandbox kernel process limit caps a fork burst without polling
   let request : @platform.SandboxRequest = {
     program: "sh",
     shell_kind: 0,
-    command: "rm -f /workspace/fork-cap.txt; i=0; while [ $i -lt 40 ]; do (printf x >> /workspace/fork-cap.txt; sleep 5) & i=$((i+1)); done; wait",
+    command: "rm -f /workspace/fork-cap.txt; i=0; while [ $i -lt 40 ]; do (printf x >> /workspace/fork-cap.txt; sleep 1) & i=$((i+1)); done; wait",
     workspace_root: workspace,
     output_path: @platform.path_join(session, "fork-cap.log"),
     marker_path: "",
@@ -944,7 +1166,7 @@ async test "linux sandbox kernel process limit caps a fork burst without polling
   match @platform.sandbox_start(request) {
     (Some(process), None) => {
       defer { @platform.sandbox_cleanup(process) }
-      @async.sleep(800)
+      @async.sleep(300)
       let mut status = @platform.sandbox_poll(process)
       if !status.finished {
         @platform.sandbox_terminate(process)
@@ -958,16 +1180,29 @@ async test "linux sandbox kernel process limit caps a fork burst without polling
       assert_true(status.finished)
       let marks = @fs.read_text(@platform.path_join(workspace, "fork-cap.txt"))
       assert_true(marks.length() > 0)
-      assert_true(marks.length() <= 8)
+      assert_true(marks.length() <= 7)
       assert_true(marks.length() < 40)
     }
     (None, Some(message)) => fail("failed to start linux fork cap test: " + message)
     _ => fail("failed to start linux fork cap test")
   }
+  let positive_request : @platform.SandboxRequest = {
+    ..request,
+    output_path: @platform.path_join(session, "fork-cap-positive.log"),
+    timeout_ms: 15000,
+    max_processes: 41,
+  }
+  let positive = @platform.sandbox_run_foreground(positive_request, fn() { false })
+  assert_eq(positive.start_error, None)
+  assert_eq(positive.exit_code, 0)
+  let positive_marks = @fs.read_text(@platform.path_join(workspace, "fork-cap.txt"))
+  assert_eq(positive_marks.length(), 40)
 }
 
-#cfg(platform="linux")
 async test "linux sandbox reports missing bwrap as unavailable" {
+  if !@platform.is_linux_host() {
+    return
+  }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   let original = @env.get_env_var("MODER_BWRAP")
@@ -1011,8 +1246,10 @@ async test "linux sandbox reports missing bwrap as unavailable" {
   assert_false(@fs.exists(@platform.to_os_path(output_path)))
 }
 
-#cfg(platform="macos")
 async test "macos sandbox remains fail closed when limits are not enforceable" {
+  if !@platform.is_macos_host() {
+    return
+  }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   let capability = @platform.platform_sandbox_capability()

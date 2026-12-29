@@ -6,6 +6,7 @@ pub(all) struct SandboxRunResult {
   output_truncated : Bool
   process_limit_exceeded : Bool
   start_error : String?
+  cleanup_error : String?
 }
 
 fn sandbox_run_failure(message : String?) -> SandboxRunResult {
@@ -17,6 +18,7 @@ fn sandbox_run_failure(message : String?) -> SandboxRunResult {
     output_truncated: false,
     process_limit_exceeded: false,
     start_error: message,
+    cleanup_error: None,
   }
 }
 
@@ -37,8 +39,12 @@ pub async fn sandbox_run_foreground(
     (None, Some(message)) => sandbox_run_failure(Some(message))
     (None, None) => sandbox_run_failure(Some("sandbox_start_failed"))
     (Some(process), _) => {
+      let mut cleaned = false
+      let mut cleanup_error : String? = None
       defer {
-        sandbox_cleanup(process)
+        if !cleaned {
+          cleanup_error = sandbox_cleanup_checked(process)
+        }
       }
       let mut status = sandbox_poll(process)
       let mut cancel_sent = false
@@ -56,6 +62,8 @@ pub async fn sandbox_run_foreground(
       } catch {
         _ => ()
       }
+      cleanup_error = sandbox_cleanup_checked(process)
+      cleaned = true
       {
         output,
         exit_code: match status.exit_code {
@@ -67,6 +75,7 @@ pub async fn sandbox_run_foreground(
         output_truncated: status.output_truncated,
         process_limit_exceeded: status.process_limit_exceeded,
         start_error: None,
+        cleanup_error,
       }
     }
   }

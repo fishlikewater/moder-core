@@ -9,6 +9,8 @@ import {
 // Values
 pub fn background_event_data(BackgroundJob, String) -> @json.Json
 
+pub async fn job_exit(BackgroundJob) -> BackgroundExit
+
 pub async fn job_exit_code(BackgroundJob) -> Int32?
 
 pub async fn start_bash_job(String, String, String, String, String, UInt64, String, @permissions.ExecutionPolicy) -> (BackgroundJob?, String?)
@@ -16,6 +18,11 @@ pub async fn start_bash_job(String, String, String, String, String, UInt64, Stri
 // Errors
 
 // Types and methods
+pub(all) struct BackgroundExit {
+  code : Int32?
+  cleanup_error : String?
+}
+
 pub(all) struct BackgroundJob {
   id : String
   session_id : String

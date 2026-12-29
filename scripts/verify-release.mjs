@@ -19,6 +19,10 @@ import { unpackCorePackage } from "./package-format.mjs";
 
 const MBP_VERSION = "mbp/1";
 const DEFAULT_PLATFORMS = ["win32-x64", "linux-x64", "darwin-arm64"];
+const TEST_HELPER_MARKERS = [
+  Buffer.from("moder_sandbox_test_", "ascii"),
+  Buffer.from("moder_sandbox_test_", "utf16le"),
+];
 const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -113,6 +117,9 @@ export function verifyReleaseDirectory({
     const expectedBinary = coreBinaryName(platform.split("-")[0]);
     if (manifest?.binary !== expectedBinary) {
       throw new Error(`binary name mismatch for ${name}: expected ${expectedBinary}`);
+    }
+    if (TEST_HELPER_MARKERS.some((marker) => unpacked.binary.includes(marker))) {
+      throw new Error(`release binary exports test-only sandbox helpers: ${name}`);
     }
     if (
       manifest?.schemaVersion !== 1 ||

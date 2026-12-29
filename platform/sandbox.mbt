@@ -77,14 +77,14 @@ fn sandbox_forced_unavailable() -> Bool {
   }
 }
 
-fn is_macos_host() -> Bool {
+pub fn is_macos_host() -> Bool {
   match @async.platform {
     @types.Platform::MacOS => true
     _ => false
   }
 }
 
-fn is_linux_host() -> Bool {
+pub fn is_linux_host() -> Bool {
   match @async.platform {
     @types.Platform::Linux => true
     _ => false
@@ -261,5 +261,24 @@ pub fn sandbox_terminate(process : SandboxProcess) -> Unit {
 }
 
 pub fn sandbox_cleanup(process : SandboxProcess) -> Unit {
-  let _ = moder_sandbox_cleanup(process.handle)
+  let _ = sandbox_cleanup_checked(process)
+}
+
+pub fn sandbox_cleanup_checked(process : SandboxProcess) -> String? {
+  let code = moder_sandbox_cleanup(process.handle)
+  if code == 0 {
+    None
+  } else if code == -21 {
+    Some(
+      "sandbox_cleanup_failed: workspace_acl_cleanup_incomplete; recovery journal retained for retry",
+    )
+  } else if code == -22 {
+    Some(
+      "sandbox_cleanup_failed: profile_cleanup_incomplete; recovery journal retained for retry",
+    )
+  } else if code == -1 {
+    Some("sandbox_cleanup_failed: process_not_finished_or_invalid_handle")
+  } else {
+    Some("sandbox_cleanup_failed: code_" + code.to_string())
+  }
 }

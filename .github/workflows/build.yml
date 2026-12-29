@@ -73,6 +73,33 @@ jobs:
       - name: Check
         run: moon check --target native --deny-warn
 
+      - name: Verify platform sandbox test registration
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          outline="$(moon test --target native -p moder/core/platform --outline)"
+          printf '%s\n' "$outline"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            names=(
+              "linux sandbox blocks workspace escape and network"
+              "linux sandbox enforces resource limits and kills descendants"
+              "linux sandbox kernel process limit enforces strict total cap"
+              "linux sandbox reports missing bwrap as unavailable"
+            )
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            names=("macos sandbox remains fail closed when limits are not enforceable")
+          else
+            echo "unexpected runner OS: $RUNNER_OS" >&2
+            exit 1
+          fi
+          for name in "${names[@]}"; do
+            if ! grep -Fq "name=\"$name\"" <<<"$outline"; then
+              echo "missing platform sandbox test registration: $name" >&2
+              exit 1
+            fi
+          done
+
       - name: Test platform sandbox
         env:
           MODER_SANDBOX_REQUIRE_AVAILABLE: ${{ runner.os == 'macOS' && '0' || '1' }}

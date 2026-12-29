@@ -666,7 +666,7 @@ fn Server::invalidate_generation(self : Server, session_id : String) -> Unit {
   }
 }
 
-fn Server::session_generation(self : Server, session_id : String) -> UInt64 {
+pub fn Server::session_generation(self : Server, session_id : String) -> UInt64 {
   match self.session_generations.get(session_id) {
     Some(generation) => generation
     None => self.register_new_generation(session_id)

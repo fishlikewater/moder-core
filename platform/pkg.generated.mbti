@@ -18,6 +18,10 @@ pub let build_version : String
 
 pub fn is_absolute_path(String) -> Bool
 
+pub fn is_linux_host() -> Bool
+
+pub fn is_macos_host() -> Bool
+
 pub fn is_windows() -> Bool
 
 pub fn is_windows_namespaced_path(String) -> Bool
@@ -47,6 +51,8 @@ pub fn sandbox_available() -> Bool
 pub fn sandbox_capability_json() -> @json.Json
 
 pub fn sandbox_cleanup(SandboxProcess) -> Unit
+
+pub fn sandbox_cleanup_checked(SandboxProcess) -> String?
 
 pub fn sandbox_policy_violation(String, String, String, String) -> String?
 
@@ -106,6 +112,7 @@ pub(all) struct SandboxRunResult {
   output_truncated : Bool
   process_limit_exceeded : Bool
   start_error : String?
+  cleanup_error : String?
 }
 
 pub(all) struct SandboxStatus {

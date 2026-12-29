@@ -144,6 +144,11 @@ pub async fn run_serve_loop(
     group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
       while !stop && !server.is_shutdown_requested() {
         server.poll_background_jobs()
+        @async.sleep(25)
+      }
+    })
+    group.spawn_bg(no_wait=true, allow_failure=true, async fn() {
+      while !stop && !server.is_shutdown_requested() {
         server.poll_media_jobs()
         @async.sleep(50)
       }

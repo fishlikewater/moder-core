@@ -745,6 +745,16 @@ async fn shell_impl_sandbox(
       return ToolResult::failure(sandbox_tool_error_code(message), message)
     None => ()
   }
+  match result.cleanup_error {
+    Some(message) =>
+      return shell_failure_with_output(
+        "sandbox_cleanup_failed",
+        message,
+        result.output,
+        false,
+      )
+    None => ()
+  }
   if result.cancelled {
     return shell_failure_with_output(
       "cancelled",

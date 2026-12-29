@@ -263,7 +263,8 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
     let map_key = entry.0
     let job = entry.1
     if self.background_jobs.contains(map_key) {
-      match @subagent.job_exit_code(job) {
+      let exit = @subagent.job_exit(job)
+      match exit.code {
         Some(code) => {
           match self.background_jobs.get(map_key) {
             Some(current) =>
@@ -271,10 +272,21 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
                 let record_id = self.background_record_id(map_key, current)
                 let _ = self.background_jobs.remove(map_key)
                 self.background_record_ids.remove(map_key)
-                let status = if code == 0 {
+                let status = if exit.cleanup_error is Some(_) {
+                  "failed"
+                } else if code == 0 {
                   "completed"
                 } else {
                   "failed"
+                }
+                let failure_message : String? = match exit.cleanup_error {
+                  Some(message) => Some(message)
+                  None =>
+                    if status == "completed" {
+                      None
+                    } else {
+                      Some("background job failed")
+                    }
                 }
                 let _ = self.record_job_terminal_best_effort(
                   record_id,
@@ -282,7 +294,7 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
                   job.session_id,
                   "background:" + job.kind,
                   status,
-                  if status == "completed" { None } else { Some("background job failed") },
+                  failure_message,
                 )
                 self.emit_event(
                   job.session_id,
@@ -295,7 +307,7 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
                   job.generation,
                   "BackgroundEnd",
                   Some(job.parent_turn_id),
-                  if status == "completed" { None } else { Some("background job failed") },
+                  failure_message,
                   None,
                   fn() { false },
                 )

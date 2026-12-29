@@ -14,6 +14,11 @@ pub(all) struct BackgroundJob {
   mut status : String
 }
 
+pub(all) struct BackgroundExit {
+  code : Int?
+  cleanup_error : String?
+}
+
 pub fn background_event_data(job : BackgroundJob, status : String) -> Json {
   let entries : Array[(String, Json)] = [
     ("kind", Json::string(job.kind)),
@@ -344,6 +349,10 @@ fn parse_exit_code(text : String) -> Int? {
 }
 
 pub async fn job_exit_code(job : BackgroundJob) -> Int? {
+  job_exit(job).code
+}
+
+pub async fn job_exit(job : BackgroundJob) -> BackgroundExit {
   if job.sandbox_handle > 0 {
     let process : @platform.SandboxProcess = {
       handle: job.sandbox_handle,
@@ -351,20 +360,20 @@ pub async fn job_exit_code(job : BackgroundJob) -> Int? {
     }
     let status = @platform.sandbox_poll(process)
     if !status.finished {
-      return None
+      return { code: None, cleanup_error: None }
     }
     let code = match status.exit_code {
       Some(value) => value
       None => 1
     }
-    @platform.sandbox_cleanup(process)
-    return Some(code)
+    let cleanup_error = @platform.sandbox_cleanup_checked(process)
+    return { code: Some(code), cleanup_error }
   }
   let text_opt : String? = try Some(@fs.read_text(@platform.to_os_path(job.marker_path))) catch {
     _ => None
   }
   match text_opt {
-    Some(text) => parse_exit_code(text)
-    None => None
+    Some(text) => { code: parse_exit_code(text), cleanup_error: None }
+    None => { code: None, cleanup_error: None }
   }
 }

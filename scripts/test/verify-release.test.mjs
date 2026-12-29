@@ -30,13 +30,17 @@ function hash(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function makeRelease(root, platforms = ["win32-x64", "linux-x64", "darwin-arm64"]) {
+function makeRelease(
+  root,
+  platforms = ["win32-x64", "linux-x64", "darwin-arm64"],
+  binaryFor = (platform) => Buffer.from(`binary-${platform}`, "utf8"),
+) {
   const version = "0.1.7";
   const contract = releaseContract(REPOSITORY_ROOT);
   const archives = [];
   for (const platform of platforms) {
     const binaryName = platform.startsWith("win32") ? "moder-core.exe" : "moder-core";
-    const binary = Buffer.from(`binary-${platform}`);
+    const binary = binaryFor(platform);
     const binaryPath = path.join(root, `${platform}-${binaryName}`);
     writeFileSync(binaryPath, binary);
     const archivePath = path.join(root, `moder-core-${version}-${platform}.tar.gz`);
@@ -240,6 +244,25 @@ test("release verifier rejects a renamed platform binary", () => {
     assert.throws(
       () => verifyReleaseDirectory({ directory: root, version: release.version, platforms: ["win32-x64"] }),
       /binary name mismatch/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier rejects test-only sandbox helpers in release binaries", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-test-helpers-"));
+  try {
+    const release = makeRelease(root, ["linux-x64"], () =>
+      Buffer.from("...moder_sandbox_test_abandon...", "utf8"),
+    );
+    assert.throws(
+      () => verifyReleaseDirectory({
+        directory: root,
+        version: release.version,
+        platforms: ["linux-x64"],
+      }),
+      /test-only sandbox helpers/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

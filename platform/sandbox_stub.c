@@ -17,6 +17,12 @@
 
 #include <moonbit.h>
 
+#if defined(__GNUC__) && defined(__OPTIMIZE__)
+#define MODER_TEST_HELPER static __attribute__((unused))
+#else
+#define MODER_TEST_HELPER
+#endif
+
 #ifdef _WIN32
 
 /*
@@ -264,6 +270,8 @@ static int g_probe_state = -2;
 static DWORD g_probe_error = 0;
 static DWORD g_last_start_error = 0;
 static int g_force_env_failure = 0;
+static int g_test_force_probe_failure = 0;
+static int g_test_force_cleanup_failure = 0;
 static DWORD g_test_stale_pid = 0;
 static int g_test_stale_active = 0;
 static uint32_t g_profile_counter = 0;
@@ -321,6 +329,125 @@ static void wcopy(WCHAR *dst, const WCHAR *src) {
 
 static void wcat(WCHAR *dst, const WCHAR *src) {
   wcopy(dst + wlen(dst), src);
+}
+
+static WCHAR *concat_wide(const WCHAR *a, const WCHAR *b) {
+  if (!a || !b) return 0;
+  size_t len_a = (size_t)wlen(a);
+  size_t len_b = (size_t)wlen(b);
+  WCHAR *out = (WCHAR *)calloc(len_a + len_b + 1, sizeof(WCHAR));
+  if (!out) return 0;
+  for (size_t i = 0; i < len_a; i++) out[i] = a[i];
+  for (size_t i = 0; i <= len_b; i++) out[len_a + i] = b[i];
+  return out;
+}
+
+static int utf8_put_codepoint(char *dst, size_t cap, size_t *used, uint32_t cp) {
+  size_t need = cp < 0x80u ? 1u : cp < 0x800u ? 2u : cp < 0x10000u ? 3u : 4u;
+  if (*used + need > cap) return 0;
+  if (need == 1u) {
+    dst[(*used)++] = (char)cp;
+  } else if (need == 2u) {
+    dst[(*used)++] = (char)(0xC0u | (cp >> 6));
+    dst[(*used)++] = (char)(0x80u | (cp & 0x3Fu));
+  } else if (need == 3u) {
+    dst[(*used)++] = (char)(0xE0u | (cp >> 12));
+    dst[(*used)++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    dst[(*used)++] = (char)(0x80u | (cp & 0x3Fu));
+  } else {
+    dst[(*used)++] = (char)(0xF0u | (cp >> 18));
+    dst[(*used)++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+    dst[(*used)++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    dst[(*used)++] = (char)(0x80u | (cp & 0x3Fu));
+  }
+  return 1;
+}
+
+static int utf8_append_wide(const WCHAR *src, char *dst, size_t cap, size_t *used) {
+  for (size_t i = 0; src[i]; i++) {
+    uint32_t cp = (uint32_t)src[i];
+    if (cp >= 0xD800u && cp <= 0xDBFFu && src[i + 1] >= 0xDC00u &&
+        src[i + 1] <= 0xDFFFu) {
+      cp = 0x10000u + ((cp - 0xD800u) << 10) + ((uint32_t)src[i + 1] - 0xDC00u);
+      i++;
+    } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+      cp = 0xFFFDu;
+    }
+    if (!utf8_put_codepoint(dst, cap, used, cp)) return 0;
+  }
+  return 1;
+}
+
+static int ascii_append_char(char *dst, size_t cap, size_t *used, char ch) {
+  if (*used + 1 > cap) return 0;
+  dst[(*used)++] = ch;
+  return 1;
+}
+
+static int ascii_append_u64(char *dst, size_t cap, size_t *used, uint64_t value) {
+  char digits[24];
+  int count = 0;
+  if (value == 0) {
+    digits[count++] = '0';
+  } else {
+    while (value > 0) {
+      digits[count++] = (char)('0' + (value % 10u));
+      value /= 10u;
+    }
+  }
+  for (int i = count - 1; i >= 0; i--) {
+    if (!ascii_append_char(dst, cap, used, digits[i])) return 0;
+  }
+  return 1;
+}
+
+static int utf8_decode_to_wide(const unsigned char *src, size_t len, WCHAR *dst, int cap) {
+  size_t index = 0;
+  int out = 0;
+  while (index < len) {
+    uint32_t b0 = src[index++];
+    uint32_t cp = 0;
+    int extra = 0;
+    if (b0 < 0x80u) {
+      if (b0 == 0) return 0;
+      cp = b0;
+    } else if ((b0 & 0xE0u) == 0xC0u) {
+      cp = b0 & 0x1Fu;
+      extra = 1;
+      if (cp < 2u) return 0;
+    } else if ((b0 & 0xF0u) == 0xE0u) {
+      cp = b0 & 0x0Fu;
+      extra = 2;
+    } else if ((b0 & 0xF8u) == 0xF0u) {
+      cp = b0 & 0x07u;
+      extra = 3;
+      if (cp > 4u) return 0;
+    } else {
+      return 0;
+    }
+    if (index + (size_t)extra > len) return 0;
+    for (int i = 0; i < extra; i++) {
+      uint32_t b = src[index++];
+      if ((b & 0xC0u) != 0x80u) return 0;
+      cp = (cp << 6) | (b & 0x3Fu);
+    }
+    if ((extra == 2 && cp < 0x800u) || (extra == 3 && cp < 0x10000u) ||
+        (cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu) {
+      return 0;
+    }
+    if (cp <= 0xFFFFu) {
+      if (out + 1 >= cap) return 0;
+      dst[out++] = (WCHAR)cp;
+    } else {
+      if (out + 2 >= cap) return 0;
+      cp -= 0x10000u;
+      dst[out++] = (WCHAR)(0xD800u + (cp >> 10));
+      dst[out++] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
+    }
+  }
+  if (out >= cap) return 0;
+  dst[out] = 0;
+  return out > 0;
 }
 
 static WCHAR *quote_wide_arg(const WCHAR *arg) {
@@ -751,42 +878,41 @@ static int write_journal_for_ctx_pid(struct SandboxContext *ctx, DWORD pid) {
   WCHAR *base = join_two(dir, ctx->profile_name);
   free(dir);
   if (!base) return -3;
-  size_t path_cap = (size_t)wlen(base) + 8;
-  WCHAR *path = (WCHAR *)calloc(path_cap, sizeof(WCHAR));
+  WCHAR *path = concat_wide(base, L".txt");
   if (!path) {
     free(base);
     return -3;
   }
-  wcopy(path, base);
-  wcat(path, L".txt");
   free(base);
-  WCHAR *tmp = (WCHAR *)calloc(path_cap, sizeof(WCHAR));
+  WCHAR *tmp = concat_wide(path, L".tmp");
   if (!tmp) {
     free(path);
     return -3;
   }
-  wcopy(tmp, path);
-  wcat(tmp, L".tmp");
-  size_t record_cap = (size_t)(wlen(ctx->profile_name) + wlen(ctx->workspace) + 256);
-  WCHAR *record = (WCHAR *)calloc(record_cap, sizeof(WCHAR));
+  size_t record_cap =
+      ((size_t)wlen(ctx->profile_name) + (size_t)wlen(ctx->workspace)) * 3u + 96u;
+  char *record = (char *)calloc(record_cap, 1);
   if (!record) {
     free(path);
     free(tmp);
     return -3;
   }
-  append_u32(record, (uint32_t)pid);
-  wcat(record, L"\n");
-  append_u64(record, created);
-  wcat(record, L"\n");
-  wcat(record, ctx->profile_name);
-  wcat(record, L"\n");
-  wcat(record, ctx->workspace);
+  size_t used = 0;
+  int encoded = ascii_append_u64(record, record_cap, &used, (uint64_t)pid) &&
+                ascii_append_char(record, record_cap, &used, '\n') &&
+                ascii_append_u64(record, record_cap, &used, created) &&
+                ascii_append_char(record, record_cap, &used, '\n') &&
+                utf8_append_wide(ctx->profile_name, record, record_cap, &used) &&
+                ascii_append_char(record, record_cap, &used, '\n') &&
+                utf8_append_wide(ctx->workspace, record, record_cap, &used);
   HANDLE file = CreateFileW(tmp, 0x40000000u, 0, 0, 2, 0x80u, 0);
   int ok = 0;
-  if (file && file != (HANDLE)-1) {
-    DWORD bytes = (DWORD)(wlen(record) * (int)sizeof(WCHAR));
+  if (encoded && file && file != (HANDLE)-1) {
+    DWORD bytes = (DWORD)used;
     DWORD written = 0;
     if (WriteFile(file, record, bytes, &written, 0) && written == bytes) ok = 1;
+  }
+  if (file && file != (HANDLE)-1) {
     CloseHandle(file);
   }
   if (ok && !MoveFileExW(tmp, path, 1u | 8u)) ok = 0;
@@ -868,7 +994,7 @@ static int create_workspace_junction(const WCHAR *link_path, const WCHAR *target
   return error;
 }
 
-static void release_profile_for_ctx(struct SandboxContext *ctx);
+static int release_profile_for_ctx(struct SandboxContext *ctx, int allow_delete_journal);
 
 static int create_profile_for_ctx(struct SandboxContext *ctx) {
   if (load_win32_apis() != 0) return -1;
@@ -884,7 +1010,7 @@ static int create_profile_for_ctx(struct SandboxContext *ctx) {
   ctx->profile_name = copy_wide(name);
   if (!ctx->profile_name) return -3;
   if (write_journal_for_ctx(ctx) != 0) {
-    release_profile_for_ctx(ctx);
+    release_profile_for_ctx(ctx, 1);
     return -7;
   }
   PSID sid = 0;
@@ -892,26 +1018,26 @@ static int create_profile_for_ctx(struct SandboxContext *ctx) {
                                 L"Moder Core task-scoped sandbox", 0, 0, &sid);
   if (hr < 0) {
     if ((uint32_t)hr != 0x800700B7u || g_derive_sid(name, &sid) < 0) {
-      release_profile_for_ctx(ctx);
+      release_profile_for_ctx(ctx, 1);
       return -2;
     }
   }
   ctx->profile_created = 1;
   if (!sid) {
-    release_profile_for_ctx(ctx);
+    release_profile_for_ctx(ctx, 1);
     return -2;
   }
   WCHAR *sid_string = 0;
   if (!g_sid_to_string(sid, &sid_string)) {
     if (g_free_sid) g_free_sid(sid);
-    release_profile_for_ctx(ctx);
+    release_profile_for_ctx(ctx, 1);
     return -3;
   }
   WCHAR *ac_path = resolve_profile_ac_path(sid_string, name);
   if (!ac_path) {
     LocalFree(sid_string);
     if (g_free_sid) g_free_sid(sid);
-    release_profile_for_ctx(ctx);
+    release_profile_for_ctx(ctx, 1);
     return -4;
   }
   CreateDirectoryW(ac_path, 0);
@@ -928,10 +1054,14 @@ static int create_profile_for_ctx(struct SandboxContext *ctx) {
   return 0;
 }
 
-static void release_profile_for_ctx(struct SandboxContext *ctx) {
-  if (!ctx) return;
+static int release_profile_for_ctx(struct SandboxContext *ctx, int allow_delete_journal) {
+  if (!ctx) return 0;
+  int ok = allow_delete_journal ? 1 : 0;
   if (ctx->profile_name) {
-    if (g_delete_profile && ctx->profile_created) g_delete_profile(ctx->profile_name);
+    if (g_delete_profile && ctx->profile_created) {
+      HRESULT hr = g_delete_profile(ctx->profile_name);
+      if (hr < 0 && (uint32_t)hr != 0x80070002u) ok = 0;
+    }
     ctx->profile_created = 0;
     free(ctx->profile_name);
     ctx->profile_name = 0;
@@ -949,40 +1079,66 @@ static void release_profile_for_ctx(struct SandboxContext *ctx) {
     ctx->profile_sid = 0;
   }
   if (ctx->journal_path) {
-    DeleteFileW(ctx->journal_path);
+    if (ok) {
+      if (!DeleteFileW(ctx->journal_path) && GetLastError() != 2u) ok = 0;
+    }
     free(ctx->journal_path);
     ctx->journal_path = 0;
   }
+  return ok ? 0 : -1;
 }
 
-static void release_workspace_traverse_impl(struct SandboxContext *ctx) {
-  if (!ctx) return;
+static int acl_cleanup_ok(int result) {
+  return result == 0 || result == -2 || result == -3;
+}
+
+static int release_workspace_traverse_impl(struct SandboxContext *ctx) {
+  if (!ctx) return 0;
+  int ok = 1;
   for (int i = ctx->traverse_count - 1; i >= 0; i--) {
     if (ctx->traverse_paths[i] && ctx->profile_sid) {
-      modify_traverse_acl(ctx->traverse_paths[i], ctx->profile_sid, 0);
+      int result = modify_traverse_acl(ctx->traverse_paths[i], ctx->profile_sid, 0);
+      if (!acl_cleanup_ok(result)) ok = 0;
     }
-    free(ctx->traverse_paths[i]);
+  }
+  for (int i = 0; i < ctx->traverse_count; i++) {
+    if (ctx->traverse_paths[i]) {
+      free(ctx->traverse_paths[i]);
+      ctx->traverse_paths[i] = 0;
+    }
   }
   free(ctx->traverse_paths);
   ctx->traverse_paths = 0;
   ctx->traverse_count = 0;
   ctx->traverse_cap = 0;
+  return ok ? 0 : -1;
 }
 
-static void release_workspace_grant_impl(struct SandboxContext *ctx) {
-  if (!ctx) return;
+static int release_workspace_grant_impl(struct SandboxContext *ctx) {
+  if (!ctx) return 0;
+  int ok = g_test_force_cleanup_failure ? 0 : 1;
   if (ctx->workspace_granted && ctx->workspace && ctx->profile_sid) {
-    modify_workspace_acl(ctx->workspace, ctx->profile_sid, 0);
+    if (!g_test_force_cleanup_failure) {
+      int result = modify_workspace_acl(ctx->workspace, ctx->profile_sid, 0);
+      if (!acl_cleanup_ok(result)) {
+        ok = 0;
+      } else {
+        ctx->workspace_granted = 0;
+      }
+    }
+  } else {
+    ctx->workspace_granted = 0;
   }
-  ctx->workspace_granted = 0;
-  release_workspace_traverse_impl(ctx);
+  if (release_workspace_traverse_impl(ctx) != 0) ok = 0;
+  return ok ? 0 : -1;
 }
 
-static void release_workspace_grant_for_ctx(struct SandboxContext *ctx) {
-  if (!ctx) return;
+static int release_workspace_grant_for_ctx(struct SandboxContext *ctx) {
+  if (!ctx) return 0;
   AcquireSRWLockExclusive(&g_acl_lock);
-  release_workspace_grant_impl(ctx);
+  int result = release_workspace_grant_impl(ctx);
   ReleaseSRWLockExclusive(&g_acl_lock);
+  return result;
 }
 
 static int is_drive_absolute(const WCHAR *path) {
@@ -1111,14 +1267,32 @@ static int read_journal_file(const WCHAR *path, WCHAR *buffer, int cap) {
   if (!path || !buffer || cap <= 1) return 0;
   HANDLE file = CreateFileW(path, 0x80000000u, 7u, 0, 3, 0x80u, 0);
   if (!file || file == (HANDLE)-1) return 0;
-  DWORD max_bytes = (DWORD)((cap - 1) * (int)sizeof(WCHAR));
+  unsigned char raw[8192];
   DWORD got = 0;
-  BOOL ok = ReadFile(file, buffer, max_bytes, &got, 0);
+  BOOL ok = ReadFile(file, raw, (DWORD)sizeof(raw), &got, 0);
   CloseHandle(file);
-  if (!ok || got == 0 || (got % sizeof(WCHAR)) != 0) return 0;
-  int chars = (int)(got / sizeof(WCHAR));
-  buffer[chars] = 0;
-  return 1;
+  if (!ok || got == 0 || got >= (DWORD)sizeof(raw)) return 0;
+  int legacy_utf16 = 0;
+  size_t start = 0;
+  if (got >= 2 && raw[0] == 0xFFu && raw[1] == 0xFEu) {
+    legacy_utf16 = 1;
+    start = 2;
+  } else if (got >= 4 && (got % 2u) == 0 && raw[1] == 0 && raw[0] >= '0' &&
+             raw[0] <= '9') {
+    legacy_utf16 = 1;
+  }
+  if (legacy_utf16) {
+    if (((got - start) % 2u) != 0) return 0;
+    int chars = (int)((got - start) / 2u);
+    if (chars <= 0 || chars + 1 > cap) return 0;
+    for (int i = 0; i < chars; i++) {
+      buffer[i] = (WCHAR)((uint32_t)raw[start + (size_t)i * 2u] |
+                          ((uint32_t)raw[start + (size_t)i * 2u + 1u] << 8));
+    }
+    buffer[chars] = 0;
+    return 1;
+  }
+  return utf8_decode_to_wide(raw, (size_t)got, buffer, cap);
 }
 
 static int journal_process_is_live(DWORD pid, uint64_t created) {
@@ -1137,10 +1311,11 @@ static int journal_process_is_live(DWORD pid, uint64_t created) {
   return actual == created;
 }
 
-static void revoke_workspace_acl_for_sid(const WCHAR *workspace, PSID sid) {
-  if (!workspace || !sid || !is_drive_absolute(workspace)) return;
+static int revoke_workspace_acl_for_sid(const WCHAR *workspace, PSID sid) {
+  if (!workspace || !sid || !is_drive_absolute(workspace)) return -4;
   WCHAR *cur = copy_wide(workspace);
-  if (!cur) return;
+  if (!cur) return -8;
+  int ok = 1;
   for (;;) {
     int len = wlen(cur);
     while (len > 3 && (cur[len - 1] == '\\' || cur[len - 1] == '/')) {
@@ -1162,11 +1337,12 @@ static void revoke_workspace_acl_for_sid(const WCHAR *workspace, PSID sid) {
     } else {
       cur[slash] = 0;
     }
-    modify_traverse_acl(cur, sid, 0);
+    if (!acl_cleanup_ok(modify_traverse_acl(cur, sid, 0))) ok = 0;
     if (wlen(cur) == 3 && cur[1] == ':' && cur[2] == '\\') break;
   }
   free(cur);
-  modify_workspace_acl(workspace, sid, 0);
+  if (!acl_cleanup_ok(modify_workspace_acl(workspace, sid, 0))) ok = 0;
+  return ok ? 0 : -1;
 }
 
 static int state_file_count(void);
@@ -1178,13 +1354,11 @@ static int sweep_sandbox_state(int force) {
   if (!g_derive_sid || !g_delete_profile) return 0;
   WCHAR *dir = get_sandbox_state_dir();
   if (!dir) return 0;
-  WCHAR *pattern = (WCHAR *)calloc((size_t)wlen(dir) + 8, sizeof(WCHAR));
+  WCHAR *pattern = concat_wide(dir, L"\\*.txt");
   if (!pattern) {
     free(dir);
     return 0;
   }
-  wcopy(pattern, dir);
-  wcat(pattern, L"\\*.txt");
   WIN32_FIND_DATAW data;
   HANDLE find = FindFirstFileW(pattern, &data);
   free(pattern);
@@ -1214,14 +1388,23 @@ static int sweep_sandbox_state(int force) {
           parse_journal_u32(line_pid, &pid) &&
           parse_journal_u64(line_created, &created) &&
           !journal_process_is_live(pid, created)) {
+        int acl_ok = 1;
         PSID sid = 0;
         if (g_derive_sid(line_profile, &sid) >= 0 && sid) {
-          if (line_workspace[0]) revoke_workspace_acl_for_sid(line_workspace, sid);
+          if (line_workspace[0] &&
+              revoke_workspace_acl_for_sid(line_workspace, sid) != 0) {
+            acl_ok = 0;
+          }
           if (g_free_sid) g_free_sid(sid);
+        } else {
+          acl_ok = 0;
         }
-        HRESULT hr = g_delete_profile(line_profile);
-        if (hr >= 0 || (uint32_t)hr == 0x80070002u) {
-          DeleteFileW(full);
+        int profile_ok = 0;
+        if (acl_ok) {
+          HRESULT hr = g_delete_profile(line_profile);
+          if (hr >= 0 || (uint32_t)hr == 0x80070002u) profile_ok = 1;
+        }
+        if (acl_ok && profile_ok && DeleteFileW(full)) {
           cleaned++;
         }
       }
@@ -1236,13 +1419,11 @@ static int sweep_sandbox_state(int force) {
 static int state_file_count(void) {
   WCHAR *dir = get_sandbox_state_dir();
   if (!dir) return 0;
-  WCHAR *pattern = (WCHAR *)calloc((size_t)wlen(dir) + 8, sizeof(WCHAR));
+  WCHAR *pattern = concat_wide(dir, L"\\*.txt");
   if (!pattern) {
     free(dir);
     return 0;
   }
-  wcopy(pattern, dir);
-  wcat(pattern, L"\\*.txt");
   WIN32_FIND_DATAW data;
   HANDLE find = FindFirstFileW(pattern, &data);
   free(pattern);
@@ -1506,10 +1687,12 @@ static int probe_windows_sandbox(void) {
   InitializeProcThreadAttributeList(0, 1, 0, &attr_size);
   void *attr_buf = malloc(attr_size ? attr_size : 1);
   int ok = 0;
+  int attr_ok = 0;
   int launched = 0;
+  DWORD launch_error = 0;
   if (attr_buf && InitializeProcThreadAttributeList(attr_buf, 1, 0, &attr_size)) {
     attr_initialized = 1;
-    ok = UpdateProcThreadAttribute(attr_buf, 0, (SIZE_T)0x00020009, &sc, sizeof(sc), 0, 0) != 0;
+    attr_ok = UpdateProcThreadAttribute(attr_buf, 0, (SIZE_T)0x00020009, &sc, sizeof(sc), 0, 0) != 0;
     si.StartupInfo.cb = sizeof(STARTUPINFOEXW);
     si.lpAttributeList = attr_buf;
     WCHAR sysroot[1024];
@@ -1521,43 +1704,49 @@ static int probe_windows_sandbox(void) {
       wcat(cmd, sysroot);
       wcat(cmd, L"\\System32\\cmd.exe\" /d /s /c exit 0");
     }
-    if (ok && cmd) {
-      launched = CreateProcessW(0, cmd, 0, 0, 0,
-                                0x00080000u | 0x4u | 0x08000000u, 0, 0, &si, &pi) != 0;
+    if (attr_ok && cmd) {
+      if (g_test_force_probe_failure) {
+        launch_error = 5u;
+      } else if (CreateProcessW(0, cmd, 0, 0, 0,
+                                0x00080000u | 0x4u | 0x08000000u, 0, 0, &si, &pi) != 0) {
+        launched = 1;
+      } else {
+        launch_error = GetLastError();
+      }
     }
     if (cmd) free(cmd);
   }
   if (launched) {
-    ok = 1;
     if (!AssignProcessToJobObject(probe_job, pi.hProcess)) {
       g_probe_error = 3500 + GetLastError();
       TerminateProcess(pi.hProcess, 1);
       WaitForSingleObject(pi.hProcess, 5000);
-      ok = 0;
     } else if (ResumeThread(pi.hThread) == (DWORD)-1) {
       g_probe_error = 3600 + GetLastError();
       TerminateProcess(pi.hProcess, 1);
       WaitForSingleObject(pi.hProcess, 5000);
-      ok = 0;
     } else {
       DWORD wait = WaitForSingleObject(pi.hProcess, 10000);
       DWORD code = 1;
       if (wait != 0) {
         TerminateProcess(pi.hProcess, 1);
         g_probe_error = 4000 + wait;
-        ok = 0;
       } else {
         GetExitCodeProcess(pi.hProcess, &code);
         if (code != 0) {
           g_probe_error = 5000 + code;
-          ok = 0;
+        } else {
+          ok = 1;
         }
       }
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   } else {
-    if (g_probe_error == 0) g_probe_error = 3000 + GetLastError();
+    ok = 0;
+    if (g_probe_error == 0) {
+      g_probe_error = 3000 + (launch_error != 0 ? launch_error : 1u);
+    }
   }
   if (ok) g_probe_state = 0;
   if (g_probe_state != 0) g_probe_state = -3;
@@ -1595,20 +1784,23 @@ static void close_ctx_handles(struct SandboxContext *ctx) {
   }
 }
 
-static void destroy_ctx(int slot) {
-  if (slot < 0 || slot >= 64 || !g_slots[slot]) return;
+static int destroy_ctx(int slot) {
+  if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   struct SandboxContext *ctx = g_slots[slot];
   close_ctx_handles(ctx);
   if (ctx->cwd_link) {
     RemoveDirectoryW(ctx->cwd_link);
   }
-  release_workspace_grant_for_ctx(ctx);
-  release_profile_for_ctx(ctx);
+  int workspace_ok = release_workspace_grant_for_ctx(ctx) == 0;
+  int profile_ok = release_profile_for_ctx(ctx, workspace_ok) == 0;
   if (ctx->workspace) free(ctx->workspace);
   if (ctx->marker_path) free(ctx->marker_path);
   if (ctx->cwd_link) free(ctx->cwd_link);
   free(ctx);
   g_slots[slot] = 0;
+  if (!workspace_ok) return -21;
+  if (!profile_ok) return -22;
+  return 0;
 }
 
 static void drain_pipe(struct SandboxContext *ctx) {
@@ -2015,8 +2207,8 @@ fail:
       RemoveDirectoryW(ctx->cwd_link);
       free(ctx->cwd_link);
     }
-    release_workspace_grant_for_ctx(ctx);
-    release_profile_for_ctx(ctx);
+    int workspace_ok = release_workspace_grant_for_ctx(ctx) == 0;
+    release_profile_for_ctx(ctx, workspace_ok);
     if (ctx->workspace) free(ctx->workspace);
     if (ctx->marker_path) free(ctx->marker_path);
     free(ctx);
@@ -2079,11 +2271,10 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_cleanup(int32_t handle) {
     poll_context(ctx);
   }
   if (!ctx->finished) return -1;
-  destroy_ctx(slot);
-  return 0;
+  return destroy_ctx(slot);
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_abandon(int32_t handle) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_abandon(int32_t handle) {
   int slot = handle - 1;
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   struct SandboxContext *ctx = g_slots[slot];
@@ -2144,19 +2335,40 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_abandon(int32_t handle) {
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_sweep_stale(void) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_sweep_stale(void) {
   int cleaned = sweep_sandbox_state(1);
   g_test_stale_active = 0;
   g_test_stale_pid = 0;
   return cleaned;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_state_file_count(void) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_state_file_count(void) {
   return state_file_count();
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
   g_force_env_failure = enabled != 0;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_probe_failure(int32_t enabled) {
+  g_test_force_probe_failure = enabled != 0;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_cleanup_failure(int32_t enabled) {
+  g_test_force_cleanup_failure = enabled != 0;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_proc_failure(int32_t enabled) {
+  (void)enabled;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_mark_current_pid_stale(void) {
+  g_test_stale_pid = GetCurrentProcessId();
+  g_test_stale_active = 1;
   return 0;
 }
 
@@ -2177,7 +2389,7 @@ static int stripped_env_test_compare(const WCHAR *a, const WCHAR *b) {
   return end_a ? -1 : 1;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_stripped_env_sorted(
+MODER_TEST_HELPER int32_t moder_sandbox_test_stripped_env_sorted(
     moonbit_string_t workspace_mb, moonbit_string_t program_mb, moonbit_string_t ac_mb,
     moonbit_string_t profile_mb) {
   WCHAR *workspace = wide_path_from_mb(workspace_mb);
@@ -2240,6 +2452,7 @@ extern int32_t moonbit_utf8_encode_from_utf16(moonbit_string_t src, int32_t src_
 
 static int g_probe_state = -2;
 static int g_last_start_error = 0;
+static int g_test_proc_failure = 0;
 
 static char *dup_str(const char *s) {
   size_t n = strlen(s);
@@ -2448,7 +2661,7 @@ static int build_linux_bwrap_argv(struct Argv *a, const char *bwrap, const char 
   if (argv_push(a, "--") != 0) return -1;
   char ulimit_command[96];
   snprintf(ulimit_command, sizeof(ulimit_command),
-           "ulimit -u %d || exit 126; exec \"$@\"", (int)max_processes + 1);
+           "ulimit -u %d || exit 126; exec \"$@\"", (int)max_processes);
   if (argv_push(a, "/bin/bash") != 0) return -1;
   if (argv_push(a, "-c") != 0) return -1;
   if (argv_push(a, ulimit_command) != 0) return -1;
@@ -2561,34 +2774,79 @@ struct ProcEntry {
 };
 
 static int count_sandbox_processes(pid_t root, int limit) {
+  if (g_test_proc_failure) return -1;
   DIR *dir = opendir("/proc");
-  if (!dir) return 0;
-  struct ProcEntry entries[2048];
+  if (!dir) return -1;
+  struct ProcEntry *entries = 0;
   int count = 0;
-  struct dirent *entry;
-  while ((entry = readdir(dir)) != 0) {
+  int capacity = 0;
+  int failed = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (!entry) {
+      if (errno != 0) failed = 1;
+      break;
+    }
     if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
-    if (count >= 2048) break;
     char path[64];
     snprintf(path, sizeof(path), "/proc/%s/stat", entry->d_name);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) continue;
+    if (fd < 0) {
+      if (errno == ENOENT || errno == ESRCH) continue;
+      failed = 1;
+      break;
+    }
     char buf[512];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    ssize_t n = -1;
+    do {
+      n = read(fd, buf, sizeof(buf) - 1);
+    } while (n < 0 && errno == EINTR);
+    int read_errno = errno;
     close(fd);
-    if (n <= 0) continue;
+    if (n == 0) continue;
+    if (n < 0) {
+      if (read_errno == ENOENT || read_errno == ESRCH) continue;
+      failed = 1;
+      break;
+    }
     buf[n] = 0;
     char *close_paren = 0;
     for (ssize_t i = 0; i < n; i++) {
       if (buf[i] == ')') close_paren = buf + i;
     }
-    if (!close_paren) continue;
+    if (!close_paren) {
+      failed = 1;
+      break;
+    }
     char state = 0;
     int ppid = 0;
     int pgrp = 0;
-    if (sscanf(close_paren + 1, " %c %d %d", &state, &ppid, &pgrp) != 3) continue;
+    if (sscanf(close_paren + 1, " %c %d %d", &state, &ppid, &pgrp) != 3) {
+      failed = 1;
+      break;
+    }
     if (state == 'Z' || state == 'X' || state == 'x') continue;
+    if (count == capacity) {
+      int next = capacity ? capacity * 2 : 256;
+      if (next > 1048576) {
+        failed = 1;
+        break;
+      }
+      struct ProcEntry *grown =
+          (struct ProcEntry *)realloc(entries, (size_t)next * sizeof(struct ProcEntry));
+      if (!grown) {
+        failed = 1;
+        break;
+      }
+      entries = grown;
+      capacity = next;
+    }
     pid_t pid = (pid_t)atoi(entry->d_name);
+    if (pid <= 0) {
+      failed = 1;
+      break;
+    }
     entries[count].pid = pid;
     entries[count].ppid = (pid_t)ppid;
     entries[count].pgrp = (pid_t)pgrp;
@@ -2596,6 +2854,10 @@ static int count_sandbox_processes(pid_t root, int limit) {
     count++;
   }
   closedir(dir);
+  if (failed) {
+    free(entries);
+    return -1;
+  }
   int changed = 1;
   while (changed) {
     changed = 0;
@@ -2614,6 +2876,7 @@ static int count_sandbox_processes(pid_t root, int limit) {
   for (int i = 0; i < count; i++) {
     if (entries[i].marked) total++;
   }
+  free(entries);
   (void)limit;
   return total;
 }
@@ -2688,7 +2951,11 @@ static int poll_posix(struct SandboxContext *ctx) {
   }
   if (!ctx->process_limit_exceeded && ctx->max_processes > 0) {
     int running = count_sandbox_processes(ctx->pid, ctx->max_processes);
-    if (running > ctx->max_processes) {
+    if (running < 0) {
+      ctx->process_limit_exceeded = 1;
+      ctx->last_error = EIO;
+      kill_group(ctx->pid);
+    } else if (running > ctx->max_processes) {
       ctx->process_limit_exceeded = 1;
       ctx->last_error = 126;
       kill_group(ctx->pid);
@@ -2985,25 +3252,44 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_cleanup(int32_t handle) {
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_abandon(int32_t handle) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_abandon(int32_t handle) {
   (void)handle;
   return -1;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_sweep_stale(void) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_sweep_stale(void) {
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_state_file_count(void) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_state_file_count(void) {
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
   (void)enabled;
   return 0;
 }
 
-MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_stripped_env_sorted(
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_probe_failure(int32_t enabled) {
+  (void)enabled;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_cleanup_failure(int32_t enabled) {
+  (void)enabled;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_force_proc_failure(int32_t enabled) {
+  g_test_proc_failure = enabled != 0;
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_mark_current_pid_stale(void) {
+  return 0;
+}
+
+MODER_TEST_HELPER int32_t moder_sandbox_test_stripped_env_sorted(
     moonbit_string_t workspace_mb, moonbit_string_t program_mb, moonbit_string_t ac_mb,
     moonbit_string_t profile_mb) {
   (void)workspace_mb;
