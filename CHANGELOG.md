@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v0.1.9] - 2026-12-29
+
+前台和后台 shell 可按执行策略启用操作系统沙箱。Host 应以运行时探测和 `sandboxInfo.processLimitMode` 为准，不应仅根据平台或版本推断隔离能力。
+
 ### Added
 
 - macOS 使用 Seatbelt 强制工作区文件与网络边界，保留系统运行时只读例外（`dyld` 需要读取 `/` 本身，根目录一级名称可能可见，不递归授权）。通过 `libproc` 监督可追踪进程；`sandboxInfo.processLimitMode` 区分硬限制和监督限制。监督不能阻止瞬时超限或保证发现已重归属的后代。三平台 CI 均要求真实沙箱测试通过。
@@ -17,6 +21,10 @@
 - `capabilities.sandbox` / `sandboxInfo` 使用真实平台探测；macOS 探测或初始化失败时保持 fail-closed，不降级为普通进程。
 - `sandbox=platform` 不可用、策略组合不受支持或启动失败时分别返回明确的 `sandbox_unavailable`、`sandbox_policy_unsupported` 和 `sandbox_start_failed` 错误，不降级为普通进程。
 - 当前原生沙箱边界仅覆盖 shell 与后台 shell 执行路径，不覆盖 MCP stdio、hooks 或 Host 侧工具进程；`sandbox=none` 保持既有行为。
+
+### Fixed
+
+- 前台任务在启动前取消时不再打开输出文件或执行命令。POSIX 系统替换、禁用或关闭 MCP stdio 服务时，在释放句柄前有界等待子进程退出，避免旧 PID 残留。
 
 ## [v0.1.8] - 2026-12-28
 
@@ -205,3 +213,4 @@
 [v0.1.6]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.6
 [v0.1.7]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.7
 [v0.1.8]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.8
+[v0.1.9]: https://github.com/fishlikewater/moder-core/releases/tag/v0.1.9
