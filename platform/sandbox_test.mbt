@@ -666,6 +666,68 @@ async test "windows stripped environment build failure rejects launch" {
   assert_eq(moder_sandbox_test_state_file_count(), baseline_files)
 }
 
+#cfg(platform="windows")
+async test "windows sandbox diagnostic environment" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  if !@platform.sandbox_available() {
+    return
+  }
+  let workspace = @platform.normalize_path(
+    @fs.tmpdir(prefix="moder-sandbox-diag-"),
+  )
+  let session = @fs.tmpdir(prefix="moder-sandbox-diag-session-")
+  @fs.mkdir(@platform.to_os_path(workspace), recursive=true, allow_existing=true)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      sandbox_test_remove(workspace)
+      sandbox_test_remove(session)
+    })
+  }
+  let command = "[Console]::WriteLine('CWD=' + [Environment]::CurrentDirectory); " +
+    "foreach ($name in @('PSHOME','PSModulePath','SystemRoot','WINDIR','LOCALAPPDATA','APPDATA','ProgramFiles','ProgramFiles(x86)','ProgramData','SystemDrive','ComSpec','USERPROFILE','TEMP','TMP')) { [Console]::WriteLine('ENV ' + $name + '=' + [Environment]::GetEnvironmentVariable($name)) }; " +
+    "try { [Console]::WriteLine('MODULE_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries('C:/Windows/System32/WindowsPowerShell/v1.0/Modules')).Length) } catch { [Console]::WriteLine('MODULE_DIR_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
+    "try { [Console]::WriteLine('PSD1=' + [IO.File]::Exists('C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1')) } catch { [Console]::WriteLine('PSD1_ERR=' + $_.Exception.Message) }; " +
+    "try { [Console]::WriteLine('PSHOME_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries($PSHOME)).Length) } catch { [Console]::WriteLine('PSHOME_ERR=' + $_.Exception.Message) }"
+  let request : @platform.SandboxRequest = {
+    program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+    shell_kind: 1,
+    command,
+    workspace_root: workspace,
+    output_path: @platform.path_join(session, "diag.log"),
+    marker_path: "",
+    timeout_ms: 45000,
+    max_output_bytes: 65536,
+    max_processes: 8,
+    allow_network: false,
+    strip_environment: true,
+  }
+  let started = @env.now()
+  let stripped = @platform.sandbox_run_foreground(request, fn() { false })
+  println(
+    "DEBUG diag stripped elapsed_ms=" +
+    (@env.now() - started).to_string() +
+    " exit=" +
+    stripped.exit_code.to_string() +
+    " timed_out=" +
+    stripped.timed_out.to_string() +
+    " output=" +
+    stripped.output,
+  )
+  let inherited = @platform.sandbox_run_foreground(
+    { ..request, strip_environment: false, output_path: @platform.path_join(session, "diag-inherited.log") },
+    fn() { false },
+  )
+  println(
+    "DEBUG diag inherited exit=" +
+    inherited.exit_code.to_string() +
+    " timed_out=" +
+    inherited.timed_out.to_string() +
+    " output=" +
+    inherited.output,
+  )
+}
+
 #cfg(platform="linux")
 async test "linux sandbox blocks workspace escape and network" {
   sandbox_test_lock.acquire()
