@@ -1322,8 +1322,30 @@ static WCHAR *sort_env_block(WCHAR *block) {
   return sorted;
 }
 
+static WCHAR *local_base_for_profile(const WCHAR *ac_path, const WCHAR *profile_name) {
+  if (!ac_path || !profile_name || !profile_name[0]) return 0;
+  WCHAR suffix[320];
+  suffix[0] = 0;
+  wcopy(suffix, L"\\Packages\\");
+  wcat(suffix, profile_name);
+  wcat(suffix, L"\\AC");
+  int ac_len = wlen(ac_path);
+  int suffix_len = wlen(suffix);
+  if (ac_len <= suffix_len) return 0;
+  const WCHAR *tail = ac_path + (ac_len - suffix_len);
+  for (int i = 0; i < suffix_len; i++) {
+    if (ascii_lower_wide(tail[i]) != ascii_lower_wide(suffix[i])) return 0;
+  }
+  int base_len = ac_len - suffix_len;
+  WCHAR *base = (WCHAR *)calloc((size_t)base_len + 1, sizeof(WCHAR));
+  if (!base) return 0;
+  for (int i = 0; i < base_len; i++) base[i] = ac_path[i];
+  base[base_len] = 0;
+  return base;
+}
+
 static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *program,
-                                         const WCHAR *ac_path) {
+                                         const WCHAR *ac_path, const WCHAR *profile_name) {
   WCHAR name[32];
   name[0] = 0;
   wcopy(name, L"SystemRoot");
@@ -1333,14 +1355,18 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
     wcopy(sysroot, L"C:\\Windows");
   }
   if (!ac_path) return 0;
+  WCHAR *local_base = local_base_for_profile(ac_path, profile_name);
+  if (!local_base) return 0;
   WCHAR system_drive[16];
   system_drive[0] = sysroot[0] ? sysroot[0] : 'C';
   system_drive[1] = ':';
   system_drive[2] = 0;
   size_t cap = (size_t)(wlen(sysroot) * 16 + wlen(workspace) * 8 +
-                        wlen(program) * 2 + wlen(ac_path) * 10 + 4096);
+                        wlen(program) * 2 + wlen(ac_path) * 10 +
+                        wlen(local_base) * 4 + 4096);
   WCHAR *base = (WCHAR *)calloc(cap, sizeof(WCHAR));
   if (!base) {
+    free(local_base);
     return 0;
   }
   WCHAR *p = base;
@@ -1349,7 +1375,7 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, L"\\System32\\cmd.exe");
   p += wlen(p) + 1;
   wcopy(p, L"LOCALAPPDATA=");
-  wcat(p, ac_path);
+  wcat(p, local_base);
   p += wlen(p) + 1;
   wcopy(p, L"APPDATA=");
   wcat(p, ac_path);
@@ -1426,6 +1452,7 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   *p = 0;
   WCHAR *sorted = sort_env_block(base);
   free(base);
+  free(local_base);
   return sorted;
 }
 
@@ -1898,7 +1925,8 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_start(
   if (strip_environment) {
     env_block = g_force_env_failure
                     ? 0
-                    : build_stripped_env_impl(workspace, program, ctx->profile_ac_path);
+                    : build_stripped_env_impl(workspace, program, ctx->profile_ac_path,
+                                              ctx->profile_name);
     if (!env_block) {
       g_last_start_error = 8;
       ctx->last_error = 8;
@@ -2130,6 +2158,58 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_state_file_count(void) {
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
   g_force_env_failure = enabled != 0;
   return 0;
+}
+
+static int stripped_env_test_compare(const WCHAR *a, const WCHAR *b) {
+  size_t i = 0;
+  for (;;) {
+    WCHAR ca = a[i];
+    WCHAR cb = b[i];
+    if (ca == '=' || ca == 0 || cb == '=' || cb == 0) break;
+    if (ca >= 'A' && ca <= 'Z') ca = (WCHAR)(ca + ('a' - 'A'));
+    if (cb >= 'A' && cb <= 'Z') cb = (WCHAR)(cb + ('a' - 'A'));
+    if (ca != cb) return ca < cb ? -1 : 1;
+    i++;
+  }
+  int end_a = a[i] == '=' || a[i] == 0;
+  int end_b = b[i] == '=' || b[i] == 0;
+  if (end_a && end_b) return 0;
+  return end_a ? -1 : 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_stripped_env_sorted(
+    moonbit_string_t workspace_mb, moonbit_string_t program_mb, moonbit_string_t ac_mb,
+    moonbit_string_t profile_mb) {
+  WCHAR *workspace = wide_path_from_mb(workspace_mb);
+  WCHAR *program = wide_path_from_mb(program_mb);
+  WCHAR *ac_path = wide_path_from_mb(ac_mb);
+  WCHAR *profile_name = wide_from_mb(profile_mb);
+  if (!workspace || !program || !ac_path || !profile_name) {
+    free(workspace);
+    free(program);
+    free(ac_path);
+    free(profile_name);
+    return 0;
+  }
+  uint16_t *env = build_stripped_env_impl(workspace, program, ac_path, profile_name);
+  free(workspace);
+  free(program);
+  free(ac_path);
+  free(profile_name);
+  if (!env) return 0;
+  int sorted = 1;
+  int count = 0;
+  size_t pos = 0;
+  const WCHAR *previous = 0;
+  while (env[pos] != 0) {
+    const WCHAR *current = (const WCHAR *)env + pos;
+    if (previous && stripped_env_test_compare(previous, current) >= 0) sorted = 0;
+    previous = current;
+    count++;
+    pos += (size_t)wlen(current) + 1;
+  }
+  free(env);
+  return sorted && count >= 15 ? 1 : 0;
 }
 
 #else
@@ -2920,6 +3000,16 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_state_file_count(void) {
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
   (void)enabled;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_stripped_env_sorted(
+    moonbit_string_t workspace_mb, moonbit_string_t program_mb, moonbit_string_t ac_mb,
+    moonbit_string_t profile_mb) {
+  (void)workspace_mb;
+  (void)program_mb;
+  (void)ac_mb;
+  (void)profile_mb;
   return 0;
 }
 

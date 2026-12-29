@@ -143,13 +143,19 @@ async test "background bash job runs and cancels through the platform sandbox" {
   let is_ps = subagent_background_is_powershell(spec)
   let marker = @platform.path_join(workspace, "sandbox-bg.txt")
   let marker_os = @platform.to_os_path(marker)
+  let marker_target = if @platform.platform_sandbox_capability().kind ==
+    "linux-bubblewrap" {
+    "/workspace/sandbox-bg.txt"
+  } else {
+    marker_os
+  }
   let command = if is_ps {
     "Set-Content -Path " +
-    subagent_background_quote(marker_os) +
+    subagent_background_quote(marker_target) +
     " -Value 'sandbox-ok' -Encoding UTF8; Write-Output 'sandbox-stdout'"
   } else {
     "printf 'sandbox-ok' > " +
-    subagent_background_quote(marker_os) +
+    subagent_background_quote(marker_target) +
     "; printf 'sandbox-stdout\\n'"
   }
   let (job_opt, error_opt) = @subagent.start_bash_job(
@@ -177,12 +183,18 @@ async test "background bash job runs and cancels through the platform sandbox" {
   )
   let cancel_marker = @platform.path_join(workspace, "sandbox-cancel.txt")
   let cancel_marker_os = @platform.to_os_path(cancel_marker)
+  let cancel_target = if @platform.platform_sandbox_capability().kind ==
+    "linux-bubblewrap" {
+    "/workspace/sandbox-cancel.txt"
+  } else {
+    cancel_marker_os
+  }
   let cancel_command = if is_ps {
     "Start-Sleep -Milliseconds 1800; Set-Content -Path " +
-    subagent_background_quote(cancel_marker_os) +
+    subagent_background_quote(cancel_target) +
     " -Value 'alive' -Encoding UTF8"
   } else {
-    "sleep 1.8; printf alive > " + subagent_background_quote(cancel_marker_os)
+    "sleep 1.8; printf alive > " + subagent_background_quote(cancel_target)
   }
   let (cancel_opt, cancel_error) = @subagent.start_bash_job(
     workspace,

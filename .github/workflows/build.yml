@@ -83,6 +83,7 @@ jobs:
           moon test --target native -p moder/core/permissions
           moon test --target native -p moder/core/tools
           moon test --target native -p moder/core/protocol
+          moon test --target native -p moder/core/subagent
           moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
 
       - name: Prepare clean dist

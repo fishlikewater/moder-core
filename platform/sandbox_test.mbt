@@ -13,6 +13,15 @@ extern "C" fn moder_sandbox_test_state_file_count() -> Int32 =
 extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_env_failure"
 
+#cfg(platform="windows")
+#borrow(workspace, program, ac_path, profile_name)
+extern "C" fn moder_sandbox_test_stripped_env_sorted(
+  workspace : String,
+  program : String,
+  ac_path : String,
+  profile_name : String,
+) -> Int32 = "moder_sandbox_test_stripped_env_sorted"
+
 let sandbox_test_lock : @async.Mutex = @async.Mutex()
 
 fn sandbox_test_restore_env(name : String, value : String?) -> Unit {
@@ -586,6 +595,19 @@ async test "windows stale sandbox state is recovered after abnormal termination"
 }
 
 #cfg(platform="windows")
+fn windows_stripped_env_value(output : String, key : String) -> String {
+  let prefix = key.to_lower() + "="
+  let mut value = ""
+  for raw in output.split("\n") {
+    let line = raw.trim().to_owned()
+    if line.to_lower().has_prefix(prefix) {
+      value = line[prefix.length():].to_owned().trim().to_owned()
+    }
+  }
+  value
+}
+
+#cfg(platform="windows")
 async test "windows stripped environment build failure rejects launch" {
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
@@ -603,11 +625,14 @@ async test "windows stripped environment build failure rejects launch" {
     })
   }
   let marker = @platform.path_join(workspace, "must-not-exist.txt")
+  let marker_os = @platform.to_os_path(marker)
   let baseline_files = moder_sandbox_test_state_file_count()
   let request : @platform.SandboxRequest = {
     program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
     shell_kind: 1,
-    command: "Set-Content -Path $env:TEMP\\must-not-exist.txt -Value 'ran'",
+    command: "Set-Content -Path " +
+    sandbox_test_ps_quote(marker_os) +
+    " -Value 'ran'",
     workspace_root: workspace,
     output_path: @platform.path_join(session, "env-fail.log"),
     marker_path: "",
@@ -648,7 +673,15 @@ async test "windows stripped environment puts core PowerShell modules first" {
   let request : @platform.SandboxRequest = {
     program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
     shell_kind: 1,
-    command: "Write-Output ('PSMODULEPATH=' + $env:PSModulePath)",
+    command: "$ErrorActionPreference = 'Stop'; " +
+    "Write-Output ('PSMODULEPATH=' + $env:PSModulePath); " +
+    "Write-Output ('TEMP=' + $env:TEMP); " +
+    "Write-Output ('TMP=' + $env:TMP); " +
+    "Write-Output ('LOCALAPPDATA=' + $env:LOCALAPPDATA); " +
+    "Write-Output ('APPDATA=' + $env:APPDATA); " +
+    "$__moderTempProbe = Join-Path $env:TEMP 'moder-temp-probe.txt'; " +
+    "Set-Content -Path $__moderTempProbe -Value 'profile-temp-ok' -Encoding UTF8; " +
+    "Write-Output ('TEMPFILE=' + (Get-Content -Raw -Path $__moderTempProbe).Trim())",
     workspace_root: workspace,
     output_path: @platform.path_join(session, "psmp.log"),
     marker_path: "",
@@ -667,10 +700,39 @@ async test "windows stripped environment puts core PowerShell modules first" {
     "\\System32\\WindowsPowerShell\\v1.0\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules"
   assert_eq(result.start_error, None)
   assert_eq(result.exit_code, 0)
+  let output = result.output
+  assert_eq(
+    windows_stripped_env_value(output, "PSModulePath").to_lower(),
+    expected.to_lower(),
+  )
+  let temp = windows_stripped_env_value(output, "TEMP")
+  let tmp = windows_stripped_env_value(output, "TMP")
+  let local_appdata = windows_stripped_env_value(output, "LOCALAPPDATA")
+  let appdata = windows_stripped_env_value(output, "APPDATA")
+  assert_true(!temp.is_empty())
+  assert_true(!tmp.is_empty())
+  assert_true(!local_appdata.is_empty())
+  assert_true(!appdata.is_empty())
+  assert_true(temp.to_lower() == tmp.to_lower())
+  assert_eq(local_appdata.to_lower(), appdata.to_lower())
   assert_true(
-    result.output
-    .to_lower()
-    .contains(("PSMODULEPATH=" + expected).to_lower()),
+    temp.to_lower().has_prefix(local_appdata.to_lower() + "\\temp"),
+  )
+  assert_true(local_appdata.to_lower() != workspace.to_lower())
+  assert_eq(windows_stripped_env_value(output, "TEMPFILE"), "profile-temp-ok")
+  let probe_profile = "moder.core.sandbox.probe"
+  let probe_ac = @platform.path_join(
+    @platform.path_join(@platform.path_join(session, "Packages"), probe_profile),
+    "AC",
+  )
+  assert_eq(
+    moder_sandbox_test_stripped_env_sorted(
+      workspace,
+      "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+      probe_ac,
+      probe_profile,
+    ),
+    1,
   )
 }
 
