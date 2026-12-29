@@ -6,7 +6,7 @@
 
 ### Added
 
-- macOS 使用 Seatbelt 强制工作区文件与网络边界，并通过 `libproc` 监督可追踪进程；`sandboxInfo.processLimitMode` 区分硬限制和监督限制。监督不能阻止瞬时超限或保证发现已重归属的后代。三平台 CI 均要求真实沙箱测试通过。
+- macOS 使用 Seatbelt 强制工作区文件与网络边界，保留系统运行时只读例外（`dyld` 需要读取 `/` 本身，根目录一级名称可能可见，不递归授权）。通过 `libproc` 监督可追踪进程；`sandboxInfo.processLimitMode` 区分硬限制和监督限制。监督不能阻止瞬时超限或保证发现已重归属的后代。三平台 CI 均要求真实沙箱测试通过。
 - 新增真实跨平台沙箱执行后端：前台 `shell` 与后台 shell 任务统一经过原生启动器，`workspace/configure.executionPolicy` 的 `sandbox=platform` 生效。
 - Windows 使用独立 AppContainer profile/SID、工作区 DACL 授权与回收、祖先进程遍历权限、`KILL_ON_JOB_CLOSE` 与 `ActiveProcessLimit` Job Object；支持 `network=deny|unrestricted` 和 `environment=inherited|stripped`。启动前写入 UTF-8 恢复日志，异常终止后下次探测/启动回收遗留 profile 与 ACL；ACL 撤销或 profile 清理失败时保留恢复日志供重试，并通过 `sandbox_cleanup_failed` 返回可读错误；环境清理构造失败时 fail-closed 拒绝启动。`environment=stripped` 使用按变量名不区分大小写排序的环境块，使子进程的 `LOCALAPPDATA`/`APPDATA` 指向 AppContainer profile 的 `AC` 目录、`TEMP`/`TMP` 指向 `AC\Temp`，并将内置 WindowsPowerShell 核心模块目录排在共享 `Program Files` 模块目录之前，避免第三方模块树阻塞 PowerShell 5.1 的 cmdlet 自动加载。
 - Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录；结合按 UID 计数的 `ulimit -u` 和 `/proc` 进程树采样监督。采样失败或无法可靠计数时按超限 fail-closed 终止；该限制不等同于独立沙箱的内核进程配额。输出上限、超时与后台截止时间监督独立于媒体轮询。

@@ -1389,6 +1389,20 @@ async test "macos seatbelt isolates files network and environment" {
     }
     assert_false(denied.output.contains("LEAK"))
     assert_false(denied.output.contains("NET_OK"))
+    let listing = @platform.sandbox_run_foreground(
+      { ..request, output_path: @platform.path_join(session, "listing.log"),
+        command: "shopt -s nullglob; own=(./*); [ ${#own[@]} -gt 0 ] || exit 10; " +
+          "root=(/*); if [ ${#root[@]} -gt 0 ]; then printf 'root entries visible\\n'; else printf 'root entries hidden\\n'; fi; " +
+          "parent=(../*); sibling=(../outside/*); users=(/Users/*); temp=(/private/tmp/*); " +
+          "[ ${#parent[@]} -eq 0 ] || exit 11; [ ${#sibling[@]} -eq 0 ] || exit 12; " +
+          "[ ${#users[@]} -eq 0 ] || exit 13; [ ${#temp[@]} -eq 0 ] || exit 14; printf 'private entries hidden\\n'" },
+      fn() { false },
+    )
+    assert_eq(listing.exit_code, 0)
+    assert_true(listing.output.contains("private entries hidden"))
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      println("Seatbelt directory checks: " + listing.output)
+    }
     assert_eq(@fs.read_text(@platform.to_os_path(secret)), "secret")
     assert_eq(@fs.read_text(@platform.to_os_path(@platform.path_join(workspace, "own.txt"))), "inside\n")
     let allowed = @platform.sandbox_run_foreground(
