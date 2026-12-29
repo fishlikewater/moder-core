@@ -686,9 +686,11 @@ async test "windows sandbox diagnostic environment" {
   }
   let command = "[Console]::WriteLine('CWD=' + [Environment]::CurrentDirectory); " +
     "foreach ($name in @('PSHOME','PSModulePath','SystemRoot','WINDIR','LOCALAPPDATA','APPDATA','ProgramFiles','ProgramFiles(x86)','ProgramData','SystemDrive','ComSpec','USERPROFILE','TEMP','TMP')) { [Console]::WriteLine('ENV ' + $name + '=' + [Environment]::GetEnvironmentVariable($name)) }; " +
+    "try { [Console]::WriteLine('LOCALAPPDATA_EXISTS=' + [IO.Directory]::Exists($env:LOCALAPPDATA)); $probe = [IO.Path]::Combine($env:LOCALAPPDATA, 'probe.txt'); [IO.File]::WriteAllText($probe, 'ok'); [Console]::WriteLine('LOCALAPPDATA_WRITE=True') } catch { [Console]::WriteLine('LOCALAPPDATA_ERR=' + $_.Exception.Message) }; " +
     "try { [Console]::WriteLine('MODULE_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries('C:/Windows/System32/WindowsPowerShell/v1.0/Modules')).Length) } catch { [Console]::WriteLine('MODULE_DIR_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
     "try { [Console]::WriteLine('PSD1=' + [IO.File]::Exists('C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1')) } catch { [Console]::WriteLine('PSD1_ERR=' + $_.Exception.Message) }; " +
-    "try { [Console]::WriteLine('PSHOME_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries($PSHOME)).Length) } catch { [Console]::WriteLine('PSHOME_ERR=' + $_.Exception.Message) }"
+    "try { [Console]::WriteLine('PSHOME_ENTRIES=' + ([IO.Directory]::GetFileSystemEntries($PSHOME)).Length) } catch { [Console]::WriteLine('PSHOME_ERR=' + $_.Exception.Message) }; " +
+    "Write-Output 'CMDLET_WRITE_OUTPUT_OK'"
   let request : @platform.SandboxRequest = {
     program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
     shell_kind: 1,
@@ -714,12 +716,15 @@ async test "windows sandbox diagnostic environment" {
     " output=" +
     stripped.output,
   )
+  let inherited_started = @env.now()
   let inherited = @platform.sandbox_run_foreground(
     { ..request, strip_environment: false, output_path: @platform.path_join(session, "diag-inherited.log") },
     fn() { false },
   )
   println(
-    "DEBUG diag inherited exit=" +
+    "DEBUG diag inherited elapsed_ms=" +
+    (@env.now() - inherited_started).to_string() +
+    " exit=" +
     inherited.exit_code.to_string() +
     " timed_out=" +
     inherited.timed_out.to_string() +

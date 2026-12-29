@@ -915,6 +915,13 @@ static int create_profile_for_ctx(struct SandboxContext *ctx) {
     return -4;
   }
   CreateDirectoryW(ac_path, 0);
+  {
+    WCHAR temp_path[1024];
+    temp_path[0] = 0;
+    wcopy(temp_path, ac_path);
+    wcat(temp_path, L"\\Temp");
+    CreateDirectoryW(temp_path, 0);
+  }
   ctx->profile_sid = sid;
   ctx->profile_sid_string = sid_string;
   ctx->profile_ac_path = ac_path;
@@ -1251,6 +1258,52 @@ static int state_file_count(void) {
 
 static struct SandboxContext *g_slots[64];
 
+static WCHAR ascii_lower_wide(WCHAR c) {
+  if (c >= 'A' && c <= 'Z') return (WCHAR)(c + ('a' - 'A'));
+  return c;
+}
+
+static int wide_region_equals_ci(const WCHAR *left, const WCHAR *right, size_t length) {
+  for (size_t i = 0; i < length; i++) {
+    if (ascii_lower_wide(left[i]) != ascii_lower_wide(right[i])) return 0;
+  }
+  return 1;
+}
+
+static int wide_is_separator(WCHAR c) {
+  return c == '\\' || c == '/';
+}
+
+/* Derive the LocalAppData base from <base>\Packages\<profile>\AC. */
+static int derive_local_appdata_base(const WCHAR *ac_path, WCHAR *out, size_t out_cap) {
+  if (!ac_path || !out || out_cap < 4) return 0;
+  size_t length = wlen(ac_path);
+  if (length < 4) return 0;
+  size_t ac_start = length - 2;
+  if (!wide_region_equals_ci(ac_path + ac_start, L"AC", 2)) return 0;
+  if (ac_start == 0 || !wide_is_separator(ac_path[ac_start - 1])) return 0;
+  size_t name_end = ac_start - 1;
+  size_t name_start = name_end;
+  while (name_start > 0 && !wide_is_separator(ac_path[name_start - 1])) name_start--;
+  if (name_start == 0 || name_start == name_end) return 0;
+  if (!wide_is_separator(ac_path[name_start - 1])) return 0;
+  size_t packages_end = name_start - 1;
+  size_t packages_start = packages_end;
+  while (packages_start > 0 && !wide_is_separator(ac_path[packages_start - 1])) {
+    packages_start--;
+  }
+  size_t packages_len = packages_end - packages_start;
+  if (packages_len != 8 || !wide_region_equals_ci(ac_path + packages_start, L"Packages", 8)) {
+    return 0;
+  }
+  if (packages_start < 2) return 0;
+  size_t base_len = packages_start - 1;
+  if (base_len == 0 || base_len >= out_cap) return 0;
+  for (size_t i = 0; i < base_len; i++) out[i] = ac_path[i];
+  out[base_len] = 0;
+  return 1;
+}
+
 static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *program,
                                          const WCHAR *ac_path) {
   WCHAR name[32];
@@ -1262,12 +1315,17 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
     wcopy(sysroot, L"C:\\Windows");
   }
   if (!ac_path) return 0;
+  WCHAR local_appdata[1024];
+  local_appdata[0] = 0;
+  if (!derive_local_appdata_base(ac_path, local_appdata, 1024)) {
+    wcopy(local_appdata, ac_path);
+  }
   WCHAR system_drive[16];
   system_drive[0] = sysroot[0] ? sysroot[0] : 'C';
   system_drive[1] = ':';
   system_drive[2] = 0;
   size_t cap = (size_t)(wlen(sysroot) * 16 + wlen(workspace) * 8 +
-                        wlen(program) * 2 + 2048);
+                        wlen(program) * 2 + wlen(ac_path) * 10 + 4096);
   WCHAR *base = (WCHAR *)calloc(cap, sizeof(WCHAR));
   if (!base) {
     return 0;
@@ -1278,7 +1336,22 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, L"\\System32\\cmd.exe");
   p += wlen(p) + 1;
   wcopy(p, L"LOCALAPPDATA=");
-  wcat(p, workspace);
+  wcat(p, local_appdata);
+  p += wlen(p) + 1;
+  wcopy(p, L"APPDATA=");
+  wcat(p, ac_path);
+  p += wlen(p) + 1;
+  wcopy(p, L"ProgramData=");
+  wcat(p, system_drive);
+  wcat(p, L"\\ProgramData");
+  p += wlen(p) + 1;
+  wcopy(p, L"ProgramFiles=");
+  wcat(p, system_drive);
+  wcat(p, L"\\Program Files");
+  p += wlen(p) + 1;
+  wcopy(p, L"ProgramFiles(x86)=");
+  wcat(p, system_drive);
+  wcat(p, L"\\Program Files (x86)");
   p += wlen(p) + 1;
   wcopy(p, L"PATH=");
   wcat(p, sysroot);
@@ -1304,10 +1377,6 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   p += wlen(p) + 1;
   wcopy(p, L"PATHEXT=.COM;.EXE;.BAT;.CMD");
   p += wlen(p) + 1;
-  wcopy(p, L"PSHOME=");
-  wcat(p, sysroot);
-  wcat(p, L"\\System32\\WindowsPowerShell\\v1.0");
-  p += wlen(p) + 1;
   wcopy(p, L"PSModulePath=");
   wcat(p, sysroot);
   wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
@@ -1319,10 +1388,12 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, sysroot);
   p += wlen(p) + 1;
   wcopy(p, L"TEMP=");
-  wcat(p, workspace);
+  wcat(p, ac_path);
+  wcat(p, L"\\Temp");
   p += wlen(p) + 1;
   wcopy(p, L"TMP=");
-  wcat(p, workspace);
+  wcat(p, ac_path);
+  wcat(p, L"\\Temp");
   p += wlen(p) + 1;
   wcopy(p, L"USERPROFILE=");
   wcat(p, workspace);
