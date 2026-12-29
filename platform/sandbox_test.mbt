@@ -13,10 +13,6 @@ extern "C" fn moder_sandbox_test_state_file_count() -> Int32 =
 extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_env_failure"
 
-#cfg(platform="windows")
-extern "C" fn moder_sandbox_test_env_variant(variant : Int32) -> Int32 =
-  "moder_sandbox_test_env_variant"
-
 let sandbox_test_lock : @async.Mutex = @async.Mutex()
 
 fn sandbox_test_restore_env(name : String, value : String?) -> Unit {
@@ -267,29 +263,13 @@ async test "windows sandbox blocks workspace escape and network" {
     workspace_root: workspace,
     output_path: @platform.path_join(session, "denied.log"),
     marker_path: "",
-    timeout_ms: 45000,
+    timeout_ms: 15000,
     max_output_bytes: 65536,
     max_processes: 8,
     allow_network: false,
     strip_environment: true,
   }
-  let denied_started = @env.now()
   let denied = @platform.sandbox_run_foreground(denied_request, fn() { false })
-  println(
-    "DEBUG denied elapsed_ms=" +
-    (@env.now() - denied_started).to_string() +
-    " exit=" +
-    denied.exit_code.to_string() +
-    " timed_out=" +
-    denied.timed_out.to_string() +
-    " start_error=" +
-    (match denied.start_error {
-      Some(message) => message
-      None => "none"
-    }) +
-    " output=" +
-    denied.output,
-  )
   assert_eq(denied.start_error, None)
   assert_eq(denied.exit_code, 0)
   assert_true(denied.output.contains("SANDBOX_OK"))
@@ -384,7 +364,7 @@ async test "windows concurrent sandboxes isolate workspace grants per profile" {
     workspace_root: ws_a,
     output_path: @platform.path_join(session, "a.log"),
     marker_path: "",
-    timeout_ms: 45000,
+    timeout_ms: 15000,
     max_output_bytes: 4096,
     max_processes: 4,
     allow_network: false,
@@ -406,18 +386,7 @@ async test "windows concurrent sandboxes isolate workspace grants per profile" {
         workspace_root: ws_b,
         output_path: @platform.path_join(session, "b.log"),
       }
-      let b_started = @env.now()
       let result_b = @platform.sandbox_run_foreground(request_b, fn() { false })
-      println(
-        "DEBUG concurrent b elapsed_ms=" +
-        (@env.now() - b_started).to_string() +
-        " exit=" +
-        result_b.exit_code.to_string() +
-        " timed_out=" +
-        result_b.timed_out.to_string() +
-        " output=" +
-        result_b.output,
-      )
       assert_eq(result_b.start_error, None)
       assert_eq(result_b.exit_code, 0)
       assert_true(result_b.output.contains("CROSS_READ_DENIED"))
@@ -464,24 +433,13 @@ async test "windows job object enforces limits and kills tree" {
     workspace_root: workspace,
     output_path: @platform.path_join(session, "child.log"),
     marker_path: "",
-    timeout_ms: 30000,
+    timeout_ms: 10000,
     max_output_bytes: 65536,
     max_processes: 1,
     allow_network: false,
     strip_environment: true,
   }
-  let child_started = @env.now()
   let child_result = @platform.sandbox_run_foreground(child_request, fn() { false })
-  println(
-    "DEBUG child elapsed_ms=" +
-    (@env.now() - child_started).to_string() +
-    " exit=" +
-    child_result.exit_code.to_string() +
-    " timed_out=" +
-    child_result.timed_out.to_string() +
-    " output=" +
-    child_result.output,
-  )
   assert_eq(child_result.start_error, None)
   assert_true(child_result.output.contains("CHILD_BLOCKED"))
   assert_false(child_result.output.contains("CHILD_STARTED"))
@@ -671,110 +629,48 @@ async test "windows stripped environment build failure rejects launch" {
 }
 
 #cfg(platform="windows")
-async test "windows sandbox diagnostic environment" {
+async test "windows stripped environment puts core PowerShell modules first" {
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
-  let workspace = @platform.normalize_path(
-    @fs.tmpdir(prefix="moder-sandbox-diag-"),
-  )
-  let session = @fs.tmpdir(prefix="moder-sandbox-diag-session-")
+  let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-psmp-"))
+  let workspace = @platform.path_join(base, "ws")
+  let session = @fs.tmpdir(prefix="moder-sandbox-win-psmp-session-")
   @fs.mkdir(@platform.to_os_path(workspace), recursive=true, allow_existing=true)
   defer {
     @async.protect_from_cancel(async fn() {
-      sandbox_test_remove(workspace)
+      sandbox_test_remove(base)
       sandbox_test_remove(session)
     })
   }
-  let detail_command = "$ErrorActionPreference='Continue'; " +
-    "[Console]::WriteLine('PS=' + $PSVersionTable.PSVersion.ToString() + ' EDITION=' + $PSVersionTable.PSEdition + ' LANG=' + $ExecutionContext.SessionState.LanguageMode); " +
-    "[Console]::WriteLine('ENV PSModulePath=' + [Environment]::GetEnvironmentVariable('PSModulePath')); " +
-    "[Console]::WriteLine('ENV PATH=' + [Environment]::GetEnvironmentVariable('PATH')); " +
-    "[Console]::WriteLine('ENV PATHEXT=' + [Environment]::GetEnvironmentVariable('PATHEXT')); " +
-    "[Console]::WriteLine('ENV APPDATA=' + [Environment]::GetEnvironmentVariable('APPDATA')); " +
-    "[Console]::WriteLine('ENV USERPROFILE=' + [Environment]::GetEnvironmentVariable('USERPROFILE')); " +
-    "[Console]::WriteLine('ENV HOMEDRIVE=' + [Environment]::GetEnvironmentVariable('HOMEDRIVE') + ' HOMEPATH=' + [Environment]::GetEnvironmentVariable('HOMEPATH')); " +
-    "[Console]::WriteLine('ENV COMPUTERNAME=' + [Environment]::GetEnvironmentVariable('COMPUTERNAME') + ' USERNAME=' + [Environment]::GetEnvironmentVariable('USERNAME')); " +
-    "[Console]::WriteLine('ENV PROCESSOR_ARCHITECTURE=' + [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE') + ' NUMBER_OF_PROCESSORS=' + [Environment]::GetEnvironmentVariable('NUMBER_OF_PROCESSORS')); " +
-    "try { Import-Module Microsoft.PowerShell.Management -ErrorAction Stop; [Console]::WriteLine('IMPORT_MGMT=OK') } catch { [Console]::WriteLine('IMPORT_MGMT_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "try { Import-Module 'C:/Windows/System32/WindowsPowerShell/v1.0/Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1' -ErrorAction Stop; [Console]::WriteLine('LOAD_MGMT=OK') } catch { [Console]::WriteLine('LOAD_MGMT_ERR=' + $_.Exception.GetType().FullName + ':' + $_.Exception.Message) }; " +
-    "Write-Output 'CMDLET_WRITE_OUTPUT_OK'"
   let request : @platform.SandboxRequest = {
     program: "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
     shell_kind: 1,
-    command: detail_command,
+    command: "Write-Output ('PSMODULEPATH=' + $env:PSModulePath)",
     workspace_root: workspace,
-    output_path: @platform.path_join(session, "diag.log"),
+    output_path: @platform.path_join(session, "psmp.log"),
     marker_path: "",
-    timeout_ms: 45000,
-    max_output_bytes: 65536,
-    max_processes: 8,
+    timeout_ms: 10000,
+    max_output_bytes: 4096,
+    max_processes: 4,
     allow_network: false,
     strip_environment: true,
   }
-  let names : Array[String] = [
-    "defaultPSModulePath",
-    "omitPSModulePath",
-    "programFilesOnly",
-    "coreFirst",
-    "parentPSModulePath",
-  ]
-  let variants : Array[Int32] = [0, 16, 64, 128, 1]
-  let mut index = 0
-  while index < variants.length() {
-    let variant = variants[index]
-    let _ = moder_sandbox_test_env_variant(variant)
-    let started = @env.now()
-    let result = @platform.sandbox_run_foreground(
-      {
-        ..request,
-        command: if variant == 0 {
-          detail_command
-        } else {
-          "Write-Output 'OUT_OK'"
-        },
-        output_path: @platform.path_join(
-          session,
-          "variant-" + index.to_string() + ".log",
-        ),
-      },
-      fn() { false },
-    )
-    let _ = moder_sandbox_test_env_variant(0)
-    println(
-      "DEBUG variant " +
-      names[index] +
-      " elapsed_ms=" +
-      (@env.now() - started).to_string() +
-      " exit=" +
-      result.exit_code.to_string() +
-      " timed_out=" +
-      result.timed_out.to_string() +
-      " output=" +
-      result.output,
-    )
-    index = index + 1
+  let result = @platform.sandbox_run_foreground(request, fn() { false })
+  let system_root = match @env.get_env_var("SystemRoot") {
+    Some(value) => value.trim().to_owned()
+    None => "C:\\Windows"
   }
-  let inherited_started = @env.now()
-  let inherited = @platform.sandbox_run_foreground(
-    {
-      ..request,
-      strip_environment: false,
-      output_path: @platform.path_join(session, "diag-inherited.log"),
-    },
-    fn() { false },
-  )
-  println(
-    "DEBUG diag inherited elapsed_ms=" +
-    (@env.now() - inherited_started).to_string() +
-    " exit=" +
-    inherited.exit_code.to_string() +
-    " timed_out=" +
-    inherited.timed_out.to_string() +
-    " output=" +
-    inherited.output,
+  let expected = system_root +
+    "\\System32\\WindowsPowerShell\\v1.0\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules"
+  assert_eq(result.start_error, None)
+  assert_eq(result.exit_code, 0)
+  assert_true(
+    result.output
+    .to_lower()
+    .contains(("PSMODULEPATH=" + expected).to_lower()),
   )
 }
 
