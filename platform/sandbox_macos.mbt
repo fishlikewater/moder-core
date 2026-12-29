@@ -1,10 +1,6 @@
 fn macos_sandbox_capability(probe : Int) -> SandboxCapability {
   if probe == 2 {
-    {
-      available: false,
-      kind: "macos-seatbelt",
-      reason: "macos_process_limit_not_enforced",
-    }
+    { available: true, kind: "macos-seatbelt", reason: "" }
   } else if probe == -1 {
     {
       available: false,

@@ -196,7 +196,7 @@
                   Host 反向工具、workspace 路径约束、权限模式、交互审批与高风险命令检测统一接入。
                   <code>workspace/configure.executionPolicy</code> 可把策略传入统一原生沙箱启动器：
                   Linux 使用 <code>bubblewrap</code> / namespace，Windows 使用 AppContainer、工作区 ACL 与 Job Object；
-                  macOS 保持 fail-closed。前台与后台 shell 共享工作区、网络、环境和资源上限，不可用时不回退普通进程。
+                  macOS 使用 Seatbelt 隔离文件与网络，进程数由采样监督而非内核硬限制。前后台 shell 共用策略，不可用时不回退普通进程。
                 </p>
               </article>
               <article class="ledger-row">
@@ -758,7 +758,7 @@ Release 资产：
                 <li>统一媒体请求支持 <code>kind</code>、<code>operation</code>、<code>inputs</code>、<code>constraints</code>、<code>idempotencyKey</code> 和受控 <code>providerOptions</code>；<code>mediaModels</code> 与 <code>media/capabilities</code> 暴露 Adapter 实际支持的选项与约束。</li>
                 <li>Adapter Registry 与统一任务状态机支持异步 <code>providerHandle</code> 持久化、自动轮询、幂等重放、取消竞态保护、会话隔离和重启后 <code>expired</code> 终态；未支持的图片编辑、变体和视频能力稳定返回 <code>-32008</code>。</li>
                 <li>Harness Runtime 补全 MCP resources/prompts、上下文图片与缓存 token 统计、持久化任务终态及取消原因；发布流程在打包前后和发布后校验三平台归档、manifest 与 <code>SHA256SUMS</code>。</li>
-                <li>v0.1.8 中平台级 OS 沙箱保持 fail-closed：三平台 <code>available=false</code>，<code>sandbox=platform</code> 返回 <code>sandbox_unavailable</code>。后续开发构建接入真实探测与执行适配器：Linux/Windows 仅在真实隔离测试通过时报告可用，macOS 保留明确的不可用原因；资源上限与普通进程启动不会被宣称为隔离。</li>
+                <li>v0.1.8 中平台级 OS 沙箱保持 fail-closed。后续开发构建接入 Linux、Windows 和 macOS 的真实隔离适配器；macOS 使用 Seatbelt 文件与网络隔离及监督式进程限制。不可用时不降级为普通进程。</li>
               </ul>
               <div class="release-actions">
                 <a
@@ -828,7 +828,7 @@ Release 资产：
               </div>
               <div class="info-row">
                 <dt>平台沙箱</dt>
-                <dd>仅 <code>sandbox=platform</code> 且当前平台探测可用时启用真实 OS 隔离；Linux 依赖 <code>bubblewrap</code> 和 user/network namespace，在 namespace 内通过 <code>ulimit -u</code> 把包含根 shell 在内的总进程数严格封顶为 <code>maxProcesses</code>，并以 <code>/proc</code> 采样做失败即终止的二次监督；Windows 为每个并发沙箱创建独立 AppContainer profile/SID，配合工作区 ACL、Job Object 与 UTF-8 恢复日志，清理失败会保留日志供重试并返回可读错误，剥离环境按变量名排序、将 <code>LOCALAPPDATA</code>/<code>APPDATA</code> 指向 AC 目录与 <code>TEMP</code>/<code>TMP</code> 指向 <code>AC\Temp</code>，并让内置 WindowsPowerShell 核心模块优先于共享模块目录；macOS 当前 fail-closed。仅约束 shell 与后台 shell，不覆盖 MCP stdio 或 hooks 进程。</dd>
+                <dd>仅 <code>sandbox=platform</code> 且探测可用时启用 OS 隔离。Linux 使用 <code>bubblewrap</code>、namespace 和进程采样；Windows 使用独立 AppContainer、工作区 ACL 与 Job Object 硬限制。macOS 使用 Seatbelt 强制文件与网络边界，通过 <code>libproc</code> 监督进程；采样不能阻止瞬时超限，也可能遗漏已重归属的后代。<code>processLimitMode</code> 标明 <code>hard</code> 或 <code>supervised</code>。仅约束前后台 shell，不覆盖 MCP stdio 或 hooks。</dd>
               </div>
             </dl>
           </div>

@@ -505,6 +505,28 @@ async test "schema accepts legacy image models and validates actual media frames
     schema_test_valid(root, sandbox_info_schema, available_sandbox, "sandboxInfo"),
     true,
   )
+  for mode in ["hard", "supervised", "invalid"] {
+    let info = @json.parse(
+      "{\"available\":true,\"kind\":\"macos-seatbelt\",\"reason\":\"\",\"processLimitMode\":\"" +
+      mode + "\"}",
+    )
+    @test.assert_eq(
+      schema_test_valid(root, sandbox_info_schema, info, "sandboxInfo"),
+      mode != "invalid",
+    )
+  }
+  let actual = @platform.sandbox_capability_json()
+  @test.assert_eq(schema_test_valid(root, sandbox_info_schema, actual, "sandboxInfo"), true)
+  guard actual is Object(fields) else { fail("sandbox capability must be an object") }
+  let capability = @platform.platform_sandbox_capability()
+  let expected_mode = if !capability.available {
+    None
+  } else if capability.kind == "windows-appcontainer" {
+    Some(Json::string("hard"))
+  } else {
+    Some(Json::string("supervised"))
+  }
+  @test.assert_eq(fields.get("processLimitMode"), expected_mode)
   let overlong_reason = @json.parse(
     "{\"available\":false,\"kind\":\"linux-bubblewrap\",\"reason\":\"" +
     String::make(129, 'r') +

@@ -7,6 +7,11 @@ import {
   "moonbitlang/core/async/process",
 }
 
+import {
+  "moonbitlang/core/async/http",
+  "moonbitlang/core/async/socket",
+} for "test"
+
 options(
   "allow-experimental-packages": true,
   "native-stub": ["sandbox_stub.c", "sandbox_test_hooks.c"],

@@ -2443,6 +2443,17 @@ MODER_TEST_HELPER int32_t moder_sandbox_test_stripped_env_sorted(
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <crt_externs.h>
+#include <libproc.h>
+#include <limits.h>
+#include <poll.h>
+#include <pthread.h>
+#include <spawn.h>
+#include <sys/proc_info.h>
+#include <sys/socket.h>
+#endif
 
 extern int32_t moonbit_utf8_len_from_utf16(moonbit_string_t src, int32_t src_offset,
                                             int32_t src_length);
@@ -2699,15 +2710,93 @@ static int run_probe_exec(const char *prog, char *const argv[]) {
   return -2;
 }
 
+#ifdef __APPLE__
+static int mac_proc_probe(void);
+static const char macos_profile[] =
+    "(version 1)"
+    "(deny default)"
+    "(allow process-exec process-fork)"
+    "(allow signal (target same-sandbox))"
+    "(allow process-info* (target same-sandbox))"
+    "(allow sysctl-read)"
+    "(allow file-read-metadata (literal \"/\") (literal \"/tmp\") "
+    " (literal \"/var\") (literal \"/etc\") (literal \"/private\"))"
+    "(allow file-read* file-map-executable "
+    " (subpath \"/System/Library\") (subpath \"/Library/Apple\") "
+    " (subpath \"/usr/lib\") (subpath \"/usr/bin\") (subpath \"/bin\") "
+    " (subpath \"/sbin\") (subpath \"/usr/sbin\") "
+    " (literal \"/dev/null\") (literal \"/dev/zero\") "
+    " (literal \"/dev/random\") (literal \"/dev/urandom\"))"
+    "(allow file-write-data (literal \"/dev/null\"))"
+    "(allow file-read* file-write* file-map-executable (subpath (param \"WORKSPACE\")))";
+
+static int macos_profile_for_network(int allow_network, char *out, size_t size) {
+  int n = snprintf(out, size, "%s%s", macos_profile,
+                   allow_network ? "(allow network*)"
+                                   "(allow mach-lookup (global-name \"com.apple.mDNSResponder\"))"
+                                 : "");
+  return n >= 0 && (size_t)n < size ? 0 : -1;
+}
+
+static int macos_probe_access(const char *profile, const char *path, const char *expected) {
+  int output[2];
+  if (pipe(output) != 0) return 0;
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(output[0]);
+    if (dup2(output[1], 1) < 0) _exit(127);
+    close(output[1]);
+    int nullfd = open("/dev/null", O_WRONLY);
+    if (nullfd >= 0) { dup2(nullfd, 2); close(nullfd); }
+    alarm(8);
+    char *args[] = {"/usr/bin/sandbox-exec", "-D", "WORKSPACE=/private/var/empty",
+                    "-p", (char *)profile, "/usr/bin/perl", "-e",
+                    "if (open(my $f, '<', $ARGV[0])) { print 'ALLOWED'; exit 0 } "
+                    "if ($! == 1 || $! == 13) { print 'DENIED'; exit 0 } exit 1",
+                    (char *)path, 0};
+    char *env[] = {"PATH=/usr/bin:/bin", "LANG=C", 0};
+    execve(args[0], args, env);
+    _exit(127);
+  }
+  close(output[1]);
+  if (pid < 0) { close(output[0]); return 0; }
+  char text[32] = {0};
+  size_t used = 0;
+  while (used < sizeof(text) - 1) {
+    ssize_t got = read(output[0], text + used, sizeof(text) - 1 - used);
+    if (got > 0) used += (size_t)got;
+    else if (got < 0 && errno == EINTR) continue;
+    else break;
+  }
+  close(output[0]);
+  int status = 0;
+  pid_t waited;
+  do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+  return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+         strcmp(text, expected) == 0;
+}
+
+static int macos_probe(void) {
+  if (!path_executable("/usr/bin/sandbox-exec")) return -1;
+  if (!path_executable("/usr/bin/perl")) return -4;
+  if (mac_proc_probe() != 0) return -2;
+  char profile[4096];
+  if (macos_profile_for_network(0, profile, sizeof(profile)) != 0) return -2;
+  char private_file[] = "/private/tmp/moder-seatbelt-probe-XXXXXX";
+  int fd = mkstemp(private_file);
+  if (fd < 0) return -2;
+  close(fd);
+  int positive = macos_probe_access(profile, "/dev/null", "ALLOWED");
+  int negative = positive && macos_probe_access(profile, private_file, "DENIED");
+  unlink(private_file);
+  return positive && negative ? 2 : -4;
+}
+#endif
+
 static int probe_unix_sandbox(void) {
   if (g_probe_state != -2) return g_probe_state;
 #ifdef __APPLE__
-  if (!path_executable("/usr/bin/sandbox-exec")) {
-    g_probe_state = -1;
-    return g_probe_state;
-  }
-  char *args[] = {"/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true", 0};
-  g_probe_state = run_probe_exec("/usr/bin/sandbox-exec", args) == 0 ? 2 : -2;
+  g_probe_state = macos_probe();
   return g_probe_state;
 #else
   char bwrap[1024];
@@ -2757,9 +2846,47 @@ struct SandboxContext {
   int exit_code;
   int last_error;
   char *marker_path;
+#ifdef __APPLE__
+  pthread_t monitor;
+  int monitor_started;
+  int monitor_stop;
+  int monitor_failure;
+  pthread_mutex_t root_lock;
+  int root_reaped;
+  struct MacProcess *tracked;
+  int tracked_count;
+#endif
 };
 
+#ifdef __APPLE__
+int moder_sandbox_mac_fail_handshake = 0;
+int moder_sandbox_mac_force_deferred_reap = 0;
+int moder_sandbox_mac_deferred_pid = 0;
+#endif
+
 static struct SandboxContext *g_slots[64];
+
+#ifdef __APPLE__
+static unsigned int mac_slot_generation[64];
+
+static int mac_slot_handle(int slot) {
+  if (mac_slot_generation[slot] >= (unsigned int)(INT_MAX / 64 - 1)) return -1;
+  mac_slot_generation[slot]++;
+  return (int)(mac_slot_generation[slot] * 64u + (unsigned int)slot + 1u);
+}
+#endif
+
+static int posix_handle_slot(int32_t handle) {
+  if (handle <= 0) return -1;
+#ifdef __APPLE__
+  unsigned int value = (unsigned int)(handle - 1);
+  int slot = (int)(value % 64u);
+  if (value / 64u != mac_slot_generation[slot]) return -1;
+  return slot;
+#else
+  return handle - 1;
+#endif
+}
 
 static int context_flags(struct SandboxContext *ctx) {
   return (ctx->finished ? 1 : 0) | (ctx->timed_out ? 2 : 0) | (ctx->truncated ? 4 : 0) |
@@ -2773,6 +2900,244 @@ struct ProcEntry {
   int marked;
 };
 
+#ifdef __APPLE__
+struct MacProcess {
+  pid_t pid;
+  uint64_t seconds;
+  uint64_t micros;
+};
+
+struct MacSnapshot {
+  struct MacProcess identity;
+  pid_t ppid;
+  pid_t pgid;
+  int marked;
+};
+
+typedef int (*MacListPids)(uint32_t, uint32_t, void *, int);
+typedef int (*MacPidInfo)(int, int, uint64_t, void *, int);
+static MacListPids mac_list_pids;
+static MacPidInfo mac_pid_info;
+
+static int mac_init_proc(void) {
+  if (mac_list_pids && mac_pid_info) return 0;
+  void *library = dlopen("/usr/lib/libproc.dylib", RTLD_NOW | RTLD_LOCAL);
+  if (!library) return -1;
+  mac_list_pids = (MacListPids)dlsym(library, "proc_listpids");
+  mac_pid_info = (MacPidInfo)dlsym(library, "proc_pidinfo");
+  if (!mac_list_pids || !mac_pid_info) {
+    mac_list_pids = 0;
+    mac_pid_info = 0;
+    dlclose(library);
+    return -1;
+  }
+  return 0;
+}
+
+static int mac_process_info(pid_t pid, struct MacSnapshot *out) {
+  struct proc_bsdinfo info;
+  errno = 0;
+  int size = mac_pid_info(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info));
+  if (size != sizeof(info)) return errno == ESRCH || errno == ENOENT ? 1 : -1;
+  if (info.pbi_status == 5) return 1;
+  out->identity.pid = pid;
+  out->identity.seconds = info.pbi_start_tvsec;
+  out->identity.micros = info.pbi_start_tvusec;
+  out->ppid = (pid_t)info.pbi_ppid;
+  out->pgid = (pid_t)info.pbi_pgid;
+  return 0;
+}
+
+static int mac_proc_probe(void) {
+  struct MacSnapshot self;
+  return mac_init_proc() == 0 && mac_process_info(getpid(), &self) == 0 ? 0 : -1;
+}
+
+static int mac_same_process(struct MacProcess a, struct MacProcess b) {
+  return a.pid == b.pid && a.seconds == b.seconds && a.micros == b.micros;
+}
+
+static int mac_snapshot(struct SandboxContext *ctx) {
+  if (__atomic_load_n(&moder_sandbox_proc_count_failure, __ATOMIC_ACQUIRE)) return -1;
+  int bytes = mac_list_pids(PROC_UID_ONLY, getuid(), 0, 0);
+  if (bytes <= 0 || bytes > 16384 * (int)sizeof(pid_t)) return -1;
+  int capacity = bytes / (int)sizeof(pid_t) + 256;
+  pid_t *pids = (pid_t *)calloc((size_t)capacity, sizeof(pid_t));
+  struct MacSnapshot *entries = (struct MacSnapshot *)calloc((size_t)capacity, sizeof(*entries));
+  if (!pids || !entries) {
+    free(pids);
+    free(entries);
+    return -1;
+  }
+  int used = mac_list_pids(PROC_UID_ONLY, getuid(), pids, capacity * (int)sizeof(pid_t));
+  int count = 0;
+  int failed = used <= 0 || used >= capacity * (int)sizeof(pid_t);
+  for (int i = 0; !failed && i < used / (int)sizeof(pid_t); i++) {
+    if (__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) { failed = 1; break; }
+    if (pids[i] <= 0) continue;
+    int result = mac_process_info(pids[i], &entries[count]);
+    if (result < 0) failed = 1;
+    else if (result == 0) count++;
+  }
+  free(pids);
+  if (failed) {
+    free(entries);
+    return -1;
+  }
+  int root_alive = 0;
+  for (int i = 0; i < count; i++) {
+    if (mac_same_process(entries[i].identity, ctx->tracked[0])) {
+      root_alive = 1;
+      entries[i].marked = 1;
+      continue;
+    }
+    for (int j = 1; j < ctx->tracked_count; j++) {
+      if ((j & 255) == 0 && __atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) {
+        free(entries);
+        return -1;
+      }
+      if (!mac_same_process(entries[i].identity, ctx->tracked[j])) continue;
+      entries[i].marked = 1;
+      break;
+    }
+  }
+  ctx->tracked_count = 1;
+  for (int i = 0; i < count; i++)
+    if (entries[i].marked && !mac_same_process(entries[i].identity, ctx->tracked[0]))
+      ctx->tracked[ctx->tracked_count++] = entries[i].identity;
+  int changed = 1;
+  while (changed) {
+    if (__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) {
+      free(entries);
+      return -1;
+    }
+    changed = 0;
+    for (int i = 0; i < count; i++) {
+      if (entries[i].marked) continue;
+      int belongs = root_alive && entries[i].pgid == ctx->pid;
+      for (int j = 0; !belongs && j < count; j++) {
+        if ((j & 255) == 0 && __atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) {
+          free(entries);
+          return -1;
+        }
+        if (entries[j].marked && entries[i].ppid == entries[j].identity.pid) belongs = 1;
+      }
+      if (!belongs) continue;
+      if (ctx->tracked_count >= 8192) {
+        free(entries);
+        return -1;
+      }
+      entries[i].marked = 1;
+      ctx->tracked[ctx->tracked_count++] = entries[i].identity;
+      changed = 1;
+    }
+  }
+  int running = 0;
+  for (int i = 0; i < count; i++)
+    if (entries[i].marked) running++;
+  free(entries);
+  return running;
+}
+
+static void mac_kill_tracked(struct SandboxContext *ctx) {
+  pthread_mutex_lock(&ctx->root_lock);
+  if (!ctx->root_reaped && ctx->pid > 0) {
+    kill(-ctx->pid, SIGKILL);
+    kill(ctx->pid, SIGKILL);
+  }
+  pthread_mutex_unlock(&ctx->root_lock);
+  for (int i = ctx->tracked_count - 1; i >= 0; i--) {
+    struct MacSnapshot current;
+    if (mac_process_info(ctx->tracked[i].pid, &current) == 0 &&
+        mac_same_process(current.identity, ctx->tracked[i]))
+      kill(current.identity.pid, SIGKILL);
+  }
+}
+
+static void *mac_monitor(void *data) {
+  struct SandboxContext *ctx = (struct SandboxContext *)data;
+  while (!__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) {
+    int count = mac_snapshot(ctx);
+    if (__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) break;
+    if (count < 0 || count > ctx->max_processes) {
+      __atomic_store_n(&ctx->monitor_failure, count < 0 ? 1 : 2, __ATOMIC_RELEASE);
+      break;
+    }
+    usleep(20000);
+  }
+  mac_kill_tracked(ctx);
+  return 0;
+}
+
+static void mac_stop_monitor(struct SandboxContext *ctx) {
+  if (!ctx->monitor_started) return;
+  __atomic_store_n(&ctx->monitor_stop, 1, __ATOMIC_RELEASE);
+  pthread_join(ctx->monitor, 0);
+  ctx->monitor_started = 0;
+}
+
+static pthread_mutex_t mac_reap_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mac_reap_ready = PTHREAD_COND_INITIALIZER;
+static pid_t mac_reap_queue[64];
+
+static void *mac_reap_children(void *unused) {
+  (void)unused;
+  pthread_mutex_lock(&mac_reap_lock);
+  for (;;) {
+    int pending = 0;
+    for (int slot = 0; slot < 64; slot++) {
+      pid_t pid = mac_reap_queue[slot];
+      if (!pid) continue;
+      pid_t result = waitpid(pid, 0, WNOHANG);
+      if (result == pid || (result < 0 && errno == ECHILD)) mac_reap_queue[slot] = 0;
+      else pending = 1;
+    }
+    if (!pending) {
+      pthread_cond_wait(&mac_reap_ready, &mac_reap_lock);
+    } else {
+      pthread_mutex_unlock(&mac_reap_lock);
+      usleep(20000);
+      pthread_mutex_lock(&mac_reap_lock);
+    }
+  }
+}
+
+static int mac_prepare_reaper(void) {
+  static int started = 0;
+  if (__atomic_load_n(&moder_sandbox_mac_force_deferred_reap, __ATOMIC_ACQUIRE) == 2) return -1;
+  if (started) return 0;
+  pthread_attr_t attr;
+  pthread_t thread;
+  if (pthread_attr_init(&attr) != 0) return -1;
+  int result = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  if (result == 0) result = pthread_create(&thread, &attr, mac_reap_children, 0);
+  pthread_attr_destroy(&attr);
+  if (result == 0) started = 1;
+  return result;
+}
+
+static int mac_reserve_slot(void) {
+  int slot = -1;
+  pthread_mutex_lock(&mac_reap_lock);
+  for (int index = 0; index < 64; index++) {
+    if (!g_slots[index] && !mac_reap_queue[index] &&
+        mac_slot_generation[index] < (unsigned int)(INT_MAX / 64 - 1)) {
+      slot = index;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&mac_reap_lock);
+  return slot;
+}
+
+static void mac_defer_reap(int slot, pid_t pid) {
+  pthread_mutex_lock(&mac_reap_lock);
+  mac_reap_queue[slot] = pid;
+  __atomic_store_n(&moder_sandbox_mac_deferred_pid, pid, __ATOMIC_RELEASE);
+  pthread_cond_signal(&mac_reap_ready);
+  pthread_mutex_unlock(&mac_reap_lock);
+}
+#else
 static int count_sandbox_processes(pid_t root, int limit) {
   if (moder_sandbox_proc_count_failure) return -1;
   DIR *dir = opendir("/proc");
@@ -2891,6 +3256,15 @@ static int count_sandbox_processes(pid_t root, int limit) {
   (void)limit;
   return total;
 }
+#endif
+
+static void stop_posix_tree(struct SandboxContext *ctx) {
+#ifdef __APPLE__
+  mac_stop_monitor(ctx);
+#else
+  kill_group(ctx->pid);
+#endif
+}
 
 static void write_marker_posix(struct SandboxContext *ctx, int code) {
   if (!ctx->marker_path || !ctx->marker_path[0] || ctx->marker_written) return;
@@ -2935,7 +3309,7 @@ static void drain_pipe_posix(struct SandboxContext *ctx) {
       }
       if ((int)got > to_write) {
         ctx->truncated = 1;
-        kill_group(ctx->pid);
+        stop_posix_tree(ctx);
         break;
       }
     } else if (got == 0) {
@@ -2958,8 +3332,18 @@ static int poll_posix(struct SandboxContext *ctx) {
   if (!ctx->timed_out && ctx->timeout_ms > 0 && elapsed >= (uint64_t)ctx->timeout_ms) {
     ctx->timed_out = 1;
     ctx->last_error = 124;
-    kill_group(ctx->pid);
+    stop_posix_tree(ctx);
   }
+#ifdef __APPLE__
+  if (ctx->cancelled && __atomic_load_n(&moder_sandbox_mac_force_deferred_reap, __ATOMIC_ACQUIRE) == 1)
+    return context_flags(ctx);
+  int monitor_failure = __atomic_load_n(&ctx->monitor_failure, __ATOMIC_ACQUIRE);
+  if (monitor_failure) {
+    ctx->process_limit_exceeded = 1;
+    ctx->last_error = monitor_failure == 1 ? EIO : 126;
+    stop_posix_tree(ctx);
+  }
+#else
   if (!ctx->process_limit_exceeded && ctx->max_processes > 0) {
     int running = count_sandbox_processes(ctx->pid, ctx->max_processes);
     if (running < 0) {
@@ -2972,10 +3356,42 @@ static int poll_posix(struct SandboxContext *ctx) {
       kill_group(ctx->pid);
     }
   }
-  if (ctx->truncated) kill_group(ctx->pid);
+#endif
+  if (ctx->truncated) stop_posix_tree(ctx);
   int status = 0;
+#ifdef __APPLE__
+  pthread_mutex_lock(&ctx->root_lock);
+  siginfo_t child_info;
+  memset(&child_info, 0, sizeof(child_info));
+  int observed = waitid(P_PID, (id_t)ctx->pid, &child_info, WEXITED | WNOHANG | WNOWAIT);
+  int observe_error = errno;
+  pthread_mutex_unlock(&ctx->root_lock);
+  pid_t waited = 0;
+  if (observed == 0 && child_info.si_pid == ctx->pid) {
+    stop_posix_tree(ctx);
+    pthread_mutex_lock(&ctx->root_lock);
+    waited = waitpid(ctx->pid, &status, WNOHANG);
+    if (waited == ctx->pid || (waited < 0 && errno == ECHILD)) ctx->root_reaped = 1;
+    pthread_mutex_unlock(&ctx->root_lock);
+  } else if (observed < 0 && observe_error == ECHILD) {
+    pthread_mutex_lock(&ctx->root_lock);
+    ctx->root_reaped = 1;
+    pthread_mutex_unlock(&ctx->root_lock);
+    waited = -1;
+    errno = ECHILD;
+  }
+#else
   pid_t waited = waitpid(ctx->pid, &status, WNOHANG);
+#endif
   if (waited == ctx->pid || (waited < 0 && errno == ECHILD)) {
+#ifdef __APPLE__
+    stop_posix_tree(ctx);
+    monitor_failure = __atomic_load_n(&ctx->monitor_failure, __ATOMIC_ACQUIRE);
+    if (monitor_failure) {
+      ctx->process_limit_exceeded = 1;
+      ctx->last_error = monitor_failure == 1 ? EIO : 126;
+    }
+#endif
     drain_pipe_posix(ctx);
     if (ctx->pipe_read >= 0) {
       close(ctx->pipe_read);
@@ -3012,23 +3428,38 @@ static void destroy_posix_slot(int slot) {
   if (ctx->pipe_read >= 0) close(ctx->pipe_read);
   if (ctx->output_fd >= 0) close(ctx->output_fd);
   if (ctx->marker_path) free(ctx->marker_path);
+#ifdef __APPLE__
+  mac_stop_monitor(ctx);
+  pthread_mutex_destroy(&ctx->root_lock);
+  free(ctx->tracked);
+#endif
   free(ctx);
   g_slots[slot] = 0;
 }
 
-static void cleanup_posix_slot(int slot) {
-  if (slot < 0 || slot >= 64 || !g_slots[slot]) return;
+static int cleanup_posix_slot(int slot) {
+  if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   struct SandboxContext *ctx = g_slots[slot];
   if (!ctx->finished) {
     ctx->cancelled = 1;
-    kill_group(ctx->pid);
-    for (int i = 0; i < 500; i++) {
+    stop_posix_tree(ctx);
+#ifdef __APPLE__
+    const int cleanup_polls = 50;
+#else
+    const int cleanup_polls = 500;
+#endif
+    for (int i = 0; i < cleanup_polls; i++) {
       int flags = poll_posix(ctx);
       if (flags & 1) break;
       usleep(10000);
     }
     if (!ctx->finished) {
-      kill_group(ctx->pid);
+      stop_posix_tree(ctx);
+#ifdef __APPLE__
+      mac_defer_reap(slot, ctx->pid);
+      destroy_posix_slot(slot);
+      return -23;
+#else
       int status = 0;
       pid_t waited = -1;
       do {
@@ -3037,9 +3468,11 @@ static void cleanup_posix_slot(int slot) {
       ctx->finished = 1;
       ctx->exit_code = 1;
       write_marker_posix(ctx, ctx->exit_code);
+#endif
     }
   }
   destroy_posix_slot(slot);
+  return 0;
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_probe(void) {
@@ -3059,24 +3492,253 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_start_error(void) {
   return g_last_start_error;
 }
 
+#ifdef __APPLE__
+static const char *mac_shell_path(const char *program) {
+  if (strcmp(program, "sh") == 0) return "/bin/sh";
+  if (strcmp(program, "bash") == 0) return "/bin/bash";
+  if (strcmp(program, "zsh") == 0) return "/bin/zsh";
+  if (strcmp(program, "/bin/sh") == 0 || strcmp(program, "/bin/bash") == 0 ||
+      strcmp(program, "/bin/zsh") == 0) return program;
+  return 0;
+}
+
+static void mac_reap_failed_launch(int slot, pid_t pid) {
+  kill(pid, SIGKILL);
+  uint64_t deadline = now_ms() + 500;
+  do {
+    if (__atomic_load_n(&moder_sandbox_mac_force_deferred_reap, __ATOMIC_ACQUIRE) == 1) break;
+    pid_t waited = waitpid(pid, 0, WNOHANG);
+    if (waited == pid || (waited < 0 && errno == ECHILD)) return;
+    usleep(10000);
+  } while (now_ms() < deadline);
+  mac_defer_reap(slot, pid);
+}
+
+static int start_macos_sandbox(
+    const char *program, int shell_kind, const char *command, const char *workspace,
+    const char *output_path, const char *marker_path, int timeout_ms, int max_output_bytes,
+    int max_processes, int allow_network, int strip_environment) {
+  if (mac_prepare_reaper() != 0) return -12;
+  const char *shell = mac_shell_path(program);
+  char profile[4096];
+  char *root = realpath(workspace, 0);
+  struct stat st;
+  if (!shell || shell_kind != 0 || !root || strcmp(root, "/") == 0 || stat(root, &st) != 0 ||
+      !S_ISDIR(st.st_mode) || macos_profile_for_network(allow_network, profile, sizeof(profile)) != 0) {
+    free(root);
+    return -3;
+  }
+  size_t size = strlen(root) + 32;
+  char *parameter = (char *)malloc(size);
+  char *home = (char *)malloc(size);
+  char *tmp = (char *)malloc(size);
+  struct SandboxContext *ctx = (struct SandboxContext *)calloc(1, sizeof(*ctx));
+  const char *prefix = "cd -- \"$1\" || exit 125; shift; "
+                       "printf R >&3 || exit 125; "
+                       "IFS= read -r moder_ack <&3 || exit 125; "
+                       "[ \"$moder_ack\" = G ] || exit 125; exec 3>&-;\n";
+  char *confirmed_command = (char *)malloc(strlen(prefix) + strlen(command) + 1);
+  if (!parameter || !home || !tmp || !ctx || !confirmed_command) {
+    free(root);
+    free(parameter);
+    free(home);
+    free(tmp);
+    free(ctx);
+    free(confirmed_command);
+    return -9;
+  }
+  if (pthread_mutex_init(&ctx->root_lock, 0) != 0) {
+    free(root); free(parameter); free(home); free(tmp); free(ctx); free(confirmed_command);
+    return -9;
+  }
+  snprintf(confirmed_command, strlen(prefix) + strlen(command) + 1, "%s%s", prefix, command);
+  snprintf(parameter, size, "WORKSPACE=%s", root);
+  snprintf(home, size, "HOME=%s", root);
+  snprintf(tmp, size, "TMPDIR=%s", root);
+  ctx->pipe_read = -1;
+  ctx->output_fd = -1;
+  ctx->tracked = (struct MacProcess *)calloc(8192, sizeof(*ctx->tracked));
+  if (marker_path[0]) ctx->marker_path = dup_str(marker_path);
+  int slot = mac_reserve_slot();
+  int handle = slot >= 0 ? mac_slot_handle(slot) : -1;
+  int result = -1;
+  int pipefd[2] = {-1, -1};
+  int readyfd[2] = {-1, -1};
+  int nullfd = -1, outfd = -1, ackfd = -1, inputfd = -1;
+  int actions_ready = 0, attr_ready = 0;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  pid_t pid = -1;
+  if (!ctx->tracked || (marker_path[0] && !ctx->marker_path)) { result = -9; goto done; }
+  if (handle <= 0) goto done;
+  ctx->output_fd = open(output_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (ctx->output_fd < 0) { g_last_start_error = errno; result = -6; goto done; }
+  if (pipe(pipefd) != 0) { g_last_start_error = errno; result = -7; goto done; }
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, readyfd) != 0) { g_last_start_error = errno; result = -7; goto done; }
+  if (fcntl(pipefd[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(pipefd[1], F_SETFD, FD_CLOEXEC) < 0 ||
+      fcntl(readyfd[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(readyfd[1], F_SETFD, FD_CLOEXEC) < 0) {
+    g_last_start_error = errno; result = -7; goto done;
+  }
+  int no_sigpipe = 1;
+  if (setsockopt(readyfd[0], SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0) {
+    g_last_start_error = errno; result = -7; goto done;
+  }
+  if (fcntl(pipefd[0], F_SETFL, O_NONBLOCK) < 0) {
+    g_last_start_error = errno;
+    result = -7;
+    goto done;
+  }
+  nullfd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+  if (nullfd >= 0) inputfd = fcntl(nullfd, F_DUPFD_CLOEXEC, 10);
+  outfd = fcntl(pipefd[1], F_DUPFD_CLOEXEC, 10);
+  ackfd = fcntl(readyfd[1], F_DUPFD_CLOEXEC, 10);
+  if (inputfd < 0 || outfd < 0 || ackfd < 0) { g_last_start_error = errno; result = -7; goto done; }
+  int error = posix_spawn_file_actions_init(&actions);
+  if (error != 0) { g_last_start_error = error; result = -5; goto done; }
+  actions_ready = 1;
+  if ((error = posix_spawn_file_actions_adddup2(&actions, inputfd, 0)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, outfd, 1)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, outfd, 2)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, ackfd, 3)) != 0) {
+    g_last_start_error = error; result = -5; goto done;
+  }
+  error = posix_spawnattr_init(&attr);
+  if (error != 0) { g_last_start_error = error; result = -5; goto done; }
+  attr_ready = 1;
+  sigset_t empty, defaults;
+  sigemptyset(&empty);
+  sigemptyset(&defaults);
+  sigaddset(&defaults, SIGPIPE);
+  sigaddset(&defaults, SIGINT);
+  sigaddset(&defaults, SIGTERM);
+  short flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP |
+                POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK;
+  if ((error = posix_spawnattr_setflags(&attr, flags)) != 0 ||
+      (error = posix_spawnattr_setpgroup(&attr, 0)) != 0 ||
+      (error = posix_spawnattr_setsigdefault(&attr, &defaults)) != 0 ||
+      (error = posix_spawnattr_setsigmask(&attr, &empty)) != 0) {
+    g_last_start_error = error; result = -5; goto done;
+  }
+  char *args[16] = {"/usr/bin/sandbox-exec", "-D", parameter, "-p", profile, (char *)shell};
+  int argument = 6;
+  if (strcmp(shell, "/bin/zsh") == 0) {
+    args[argument++] = "-f";
+  } else {
+    if (strcmp(shell, "/bin/bash") == 0) {
+      args[argument++] = "--noprofile";
+      args[argument++] = "--norc";
+    }
+    args[argument++] = "-p";
+  }
+  args[argument++] = "-c";
+  int early_exit = __atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE) == 2;
+  args[argument++] = early_exit ? "IFS= read -r gate <&3; exit 125" : confirmed_command;
+  args[argument++] = (char *)shell;
+  args[argument++] = root;
+  char *clean_env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", home, tmp, "LANG=C", "TERM=dumb", 0};
+  error = posix_spawn(&pid, args[0], &actions, &attr, args,
+                      strip_environment ? clean_env : *_NSGetEnviron());
+  if (error != 0) { pid = -1; g_last_start_error = error; result = -8; goto done; }
+  close(ackfd);
+  ackfd = -1;
+  close(pipefd[1]);
+  pipefd[1] = -1;
+  close(readyfd[1]);
+  readyfd[1] = -1;
+  struct MacSnapshot root_info;
+  if (mac_process_info(pid, &root_info) != 0) {
+    result = -10;
+    goto done;
+  }
+  ctx->pid = pid;
+  ctx->tracked[0] = root_info.identity;
+  ctx->tracked_count = 1;
+  ctx->max_processes = max_processes;
+  if (mac_snapshot(ctx) != 1) {
+    result = -10;
+    goto done;
+  }
+  if (pthread_create(&ctx->monitor, 0, mac_monitor, ctx) != 0) {
+    result = -10;
+    goto done;
+  }
+  ctx->monitor_started = 1;
+  if (early_exit) shutdown(readyfd[0], SHUT_WR);
+  struct pollfd ready = {readyfd[0], POLLIN, 0};
+  int ready_result;
+  do { ready_result = poll(&ready, 1, 5000); } while (ready_result < 0 && errno == EINTR);
+  char acknowledgement = 0;
+  if (ready_result <= 0 || read(readyfd[0], &acknowledgement, 1) != 1 ||
+      acknowledgement != 'R' || __atomic_load_n(&ctx->monitor_failure, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE)) {
+    result = -11;
+    goto done;
+  }
+  if (send(readyfd[0], "G\n", 2, 0) != 2) { result = -11; goto done; }
+  close(readyfd[0]);
+  readyfd[0] = -1;
+  ctx->active = 1;
+  ctx->pipe_read = pipefd[0];
+  ctx->started_ms = now_ms();
+  ctx->timeout_ms = timeout_ms > 0 ? timeout_ms : 120000;
+  ctx->max_output_bytes = max_output_bytes > 0 ? max_output_bytes : 1048576;
+  result = handle;
+  g_slots[slot] = ctx;
+done:
+  if (result <= 0) {
+    if (ctx->monitor_started) mac_stop_monitor(ctx);
+    if (pid > 0) mac_reap_failed_launch(slot, pid);
+    if (pipefd[0] >= 0) close(pipefd[0]);
+    if (pipefd[1] >= 0) close(pipefd[1]);
+    if (readyfd[0] >= 0) close(readyfd[0]);
+    if (readyfd[1] >= 0) close(readyfd[1]);
+    if (ctx->output_fd >= 0) close(ctx->output_fd);
+    free(ctx->marker_path);
+    pthread_mutex_destroy(&ctx->root_lock);
+    free(ctx->tracked);
+    free(ctx);
+  }
+  if (actions_ready) posix_spawn_file_actions_destroy(&actions);
+  if (attr_ready) posix_spawnattr_destroy(&attr);
+  if (nullfd >= 0) close(nullfd);
+  if (inputfd >= 0) close(inputfd);
+  if (outfd >= 0) close(outfd);
+  if (ackfd >= 0) close(ackfd);
+  free(parameter);
+  free(home);
+  free(tmp);
+  free(confirmed_command);
+  free(root);
+  return result;
+}
+#endif
+
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_start(
     moonbit_string_t program_mb, int32_t shell_kind, moonbit_string_t command_mb,
     moonbit_string_t workspace_mb, moonbit_string_t output_mb, moonbit_string_t marker_mb,
     int32_t timeout_ms, int32_t max_output_bytes, int32_t max_processes, int32_t allow_network,
     int32_t strip_environment) {
 #ifdef __APPLE__
-  (void)program_mb;
-  (void)shell_kind;
-  (void)command_mb;
-  (void)workspace_mb;
-  (void)output_mb;
-  (void)marker_mb;
-  (void)timeout_ms;
-  (void)max_output_bytes;
-  (void)max_processes;
-  (void)allow_network;
-  (void)strip_environment;
-  return -4;
+  g_last_start_error = 0;
+  if (probe_unix_sandbox() != 2) return -4;
+  if (max_processes < 1) return -2;
+  char *program = utf8_from_mb(program_mb);
+  char *command = utf8_from_mb(command_mb);
+  char *workspace = utf8_from_mb(workspace_mb);
+  char *output = utf8_from_mb(output_mb);
+  char *marker = utf8_from_mb(marker_mb);
+  int result = -3;
+  if (program && command && workspace && output && marker &&
+      program[0] && command[0] && workspace[0] && output[0])
+    result = start_macos_sandbox(program, shell_kind, command, workspace, output, marker,
+                                 timeout_ms, max_output_bytes, max_processes,
+                                 allow_network, strip_environment);
+  free(program);
+  free(command);
+  free(workspace);
+  free(output);
+  free(marker);
+  return result;
 #else
   g_last_start_error = 0;
   if (probe_unix_sandbox() != 0) return -4;
@@ -3224,43 +3886,42 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_start(
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_pid(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return 0;
   return (int32_t)g_slots[slot]->pid;
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_poll(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return 0;
   return poll_posix(g_slots[slot]);
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_exit_code(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot] || !g_slots[slot]->finished) return -1;
   return (int32_t)g_slots[slot]->exit_code;
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_last_error(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return 0;
   return (int32_t)g_slots[slot]->last_error;
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_terminate(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   struct SandboxContext *ctx = g_slots[slot];
   ctx->cancelled = 1;
-  kill_group(ctx->pid);
+  stop_posix_tree(ctx);
   return 0;
 }
 
 MOONBIT_FFI_EXPORT int32_t moder_sandbox_cleanup(int32_t handle) {
-  int slot = handle - 1;
+  int slot = posix_handle_slot(handle);
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
-  cleanup_posix_slot(slot);
-  return 0;
+  return cleanup_posix_slot(slot);
 }
 
 #endif

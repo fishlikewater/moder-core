@@ -88,7 +88,10 @@ jobs:
               "linux sandbox reports missing bwrap as unavailable"
             )
           elif [ "$RUNNER_OS" = "macOS" ]; then
-            names=("macos sandbox remains fail closed when limits are not enforceable")
+            names=(
+              "macos seatbelt isolates files network and environment"
+              "macos seatbelt supervises processes and cleans up"
+            )
           else
             echo "unexpected runner OS: $RUNNER_OS" >&2
             exit 1
@@ -102,7 +105,7 @@ jobs:
 
       - name: Test platform sandbox
         env:
-          MODER_SANDBOX_REQUIRE_AVAILABLE: ${{ runner.os == 'macOS' && '0' || '1' }}
+          MODER_SANDBOX_REQUIRE_AVAILABLE: "1"
         run: moon test --target native -p moder/core/platform
 
       - name: Test sandbox tool and protocol integration
@@ -112,6 +115,11 @@ jobs:
           moon test --target native -p moder/core/protocol
           moon test --target native -p moder/core/subagent
           moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
+
+      - name: Run full native regression suite
+        env:
+          MODER_SANDBOX_REQUIRE_AVAILABLE: "1"
+        run: moon test --target native --no-parallelize
 
       - name: Prepare clean dist
         run: |

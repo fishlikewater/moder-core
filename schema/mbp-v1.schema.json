@@ -361,7 +361,11 @@
       "properties": {
         "available": { "type": "boolean" },
         "kind": { "$ref": "#/$defs/text", "maxLength": 64 },
-        "reason": { "type": "string", "maxLength": 128, "description": "available=true 时为空字符串；available=false 时为稳定的 fail-closed 原因。" }
+        "reason": { "type": "string", "maxLength": 128, "description": "available=true 时为空字符串；available=false 时为稳定的 fail-closed 原因。" },
+        "processLimitMode": {
+          "enum": ["hard", "supervised"],
+          "description": "可选：hard 为沙箱级内核限制；supervised 为采样监督，不保证阻止瞬时超限。不可用时省略。"
+        }
       }
     },
     "model": {

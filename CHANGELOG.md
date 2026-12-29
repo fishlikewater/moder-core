@@ -6,14 +6,15 @@
 
 ### Added
 
+- macOS 使用 Seatbelt 强制工作区文件与网络边界，并通过 `libproc` 监督可追踪进程；`sandboxInfo.processLimitMode` 区分硬限制和监督限制。监督不能阻止瞬时超限或保证发现已重归属的后代。三平台 CI 均要求真实沙箱测试通过。
 - 新增真实跨平台沙箱执行后端：前台 `shell` 与后台 shell 任务统一经过原生启动器，`workspace/configure.executionPolicy` 的 `sandbox=platform` 生效。
 - Windows 使用独立 AppContainer profile/SID、工作区 DACL 授权与回收、祖先进程遍历权限、`KILL_ON_JOB_CLOSE` 与 `ActiveProcessLimit` Job Object；支持 `network=deny|unrestricted` 和 `environment=inherited|stripped`。启动前写入 UTF-8 恢复日志，异常终止后下次探测/启动回收遗留 profile 与 ACL；ACL 撤销或 profile 清理失败时保留恢复日志供重试，并通过 `sandbox_cleanup_failed` 返回可读错误；环境清理构造失败时 fail-closed 拒绝启动。`environment=stripped` 使用按变量名不区分大小写排序的环境块，使子进程的 `LOCALAPPDATA`/`APPDATA` 指向 AppContainer profile 的 `AC` 目录、`TEMP`/`TMP` 指向 `AC\Temp`，并将内置 WindowsPowerShell 核心模块目录排在共享 `Program Files` 模块目录之前，避免第三方模块树阻塞 PowerShell 5.1 的 cmdlet 自动加载。
-- Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录，在 namespace 内通过 `ulimit -u` 把包含根 shell 在内的进程总数严格封顶为 `maxProcesses`，并由 `/proc` 进程树采样做二次监督；采样失败或无法可靠计数时按超限 fail-closed 终止。输出上限、超时与后台截止时间监督独立于媒体轮询，进程数上限和进程树回收真实生效。
+- Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录；结合按 UID 计数的 `ulimit -u` 和 `/proc` 进程树采样监督。采样失败或无法可靠计数时按超限 fail-closed 终止；该限制不等同于独立沙箱的内核进程配额。输出上限、超时与后台截止时间监督独立于媒体轮询。
 - 新增真实隔离测试：工作区外读写与 Windows junction 逃逸、并发沙箱工作区隔离、网络拒绝/允许、环境清理及构造失败拒绝启动、Windows 剥离环境 profile 路径可写性与环境块排序/`PSModulePath` 核心模块优先顺序、资源上限及正反对照、后代就绪后的回收、Linux 严格进程上限与计数失败 fail-closed、中文工作区恢复日志、Windows 清理失败保留日志与重试、媒体轮询阻塞时的后台超时，以及前台/后台工具与协议集成和 CI 测试注册门禁。
 
 ### Changed
 
-- `capabilities.sandbox` / `sandboxInfo` 改为真实平台探测结果；Linux 或 Windows 仅在真实隔离验证通过时报告 `available=true`，macOS 评估后因无法强制进程数上限继续保持 fail-closed。
+- `capabilities.sandbox` / `sandboxInfo` 使用真实平台探测；macOS 探测或初始化失败时保持 fail-closed，不降级为普通进程。
 - `sandbox=platform` 不可用、策略组合不受支持或启动失败时分别返回明确的 `sandbox_unavailable`、`sandbox_policy_unsupported` 和 `sandbox_start_failed` 错误，不降级为普通进程。
 - 当前原生沙箱边界仅覆盖 shell 与后台 shell 执行路径，不覆盖 MCP stdio、hooks 或 Host 侧工具进程；`sandbox=none` 保持既有行为。
 

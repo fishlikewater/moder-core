@@ -133,11 +133,19 @@ pub fn sandbox_unavailable_reason() -> String {
 
 pub fn sandbox_capability_json() -> Json {
   let capability = platform_sandbox_capability()
-  Json::object(Map([
+  let fields = Map([
     ("available", Json::boolean(capability.available)),
     ("kind", Json::string(capability.kind)),
     ("reason", Json::string(capability.reason)),
-  ]))
+  ])
+  if capability.available {
+    if is_windows() {
+      fields.set("processLimitMode", Json::string("hard"))
+    } else if is_macos_host() || is_linux_host() {
+      fields.set("processLimitMode", Json::string("supervised"))
+    }
+  }
+  Json::object(fields)
 }
 
 pub async fn resolve_sandbox_shell() -> ShellSpec {
@@ -192,6 +200,8 @@ fn sandbox_start_error(code : Int32) -> String {
     -8 => "sandbox_start_failed: fork_failed"
     -9 => "sandbox_start_failed: context_allocation_failed"
     -10 => "sandbox_start_failed: process_limit_probe_failed"
+    -11 => "sandbox_start_failed: sandbox_launch_confirmation_failed"
+    -12 => "sandbox_start_failed: process_reaper_unavailable"
     _ => "sandbox_start_failed: code_" + code.to_int().to_string()
   }
 }
@@ -276,6 +286,8 @@ pub fn sandbox_cleanup_checked(process : SandboxProcess) -> String? {
     Some(
       "sandbox_cleanup_failed: profile_cleanup_incomplete; recovery journal retained for retry",
     )
+  } else if code == -23 {
+    Some("sandbox_cleanup_failed: process_reap_deferred")
   } else if code == -1 {
     Some("sandbox_cleanup_failed: process_not_finished_or_invalid_handle")
   } else {

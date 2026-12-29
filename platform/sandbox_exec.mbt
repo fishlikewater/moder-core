@@ -48,29 +48,37 @@ pub async fn sandbox_run_foreground(
       }
       let mut status = sandbox_poll(process)
       let mut cancel_sent = false
+      let mut stopping_polls = 0
       while !status.finished {
         if is_cancelled() && !cancel_sent {
           sandbox_terminate(process)
           cancel_sent = true
         }
+        let stopping = cancel_sent || status.timed_out || status.output_truncated || status.process_limit_exceeded
+        if stopping && stopping_polls >= 500 {
+          break
+        }
         @async.sleep(10)
         status = sandbox_poll(process)
+        if stopping {
+          stopping_polls += 1
+        }
       }
+      cleanup_error = sandbox_cleanup_checked(process)
+      cleaned = true
       let output = read_sandbox_output(request.output_path)
       let _ = try {
         @fs.remove(to_os_path(request.output_path), allow_missing=true)
       } catch {
         _ => ()
       }
-      cleanup_error = sandbox_cleanup_checked(process)
-      cleaned = true
       {
         output,
         exit_code: match status.exit_code {
           Some(code) => code
-          None => 1
+          None => if status.timed_out { 124 } else if status.output_truncated { 125 } else if status.process_limit_exceeded { 126 } else { 1 }
         },
-        cancelled: status.cancelled,
+        cancelled: status.cancelled || cancel_sent,
         timed_out: status.timed_out,
         output_truncated: status.output_truncated,
         process_limit_exceeded: status.process_limit_exceeded,

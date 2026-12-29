@@ -24,6 +24,24 @@ extern "C" fn moder_sandbox_test_force_cleanup_failure(enabled : Int32) -> Int32
 extern "C" fn moder_sandbox_test_force_proc_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_proc_failure"
 
+extern "C" fn moder_sandbox_test_force_handshake_failure(enabled : Int32) -> Int32 =
+  "moder_sandbox_test_force_handshake_failure"
+
+extern "C" fn moder_sandbox_test_force_deferred_reap(enabled : Int32) -> Int32 =
+  "moder_sandbox_test_force_deferred_reap"
+
+extern "C" fn moder_sandbox_test_deferred_pid() -> Int32 =
+  "moder_sandbox_test_deferred_pid"
+
+extern "C" fn moder_sandbox_test_open_inherited_fd() -> Int32 =
+  "moder_sandbox_test_open_inherited_fd"
+
+extern "C" fn moder_sandbox_test_close_inherited_fd(fd : Int32) -> Int32 =
+  "moder_sandbox_test_close_inherited_fd"
+
+extern "C" fn moder_sandbox_test_pid_alive(pid : Int32) -> Int32 =
+  "moder_sandbox_test_pid_alive"
+
 #cfg(platform="windows")
 extern "C" fn moder_sandbox_test_mark_current_pid_stale() -> Int32 =
   "moder_sandbox_test_mark_current_pid_stale"
@@ -1259,31 +1277,371 @@ async test "linux sandbox reports missing bwrap as unavailable" {
   assert_false(@fs.exists(@platform.to_os_path(output_path)))
 }
 
-async test "macos sandbox remains fail closed when limits are not enforceable" {
+async test "macos seatbelt isolates files network and environment" {
   if !@platform.is_macos_host() {
     return
   }
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
-  let capability = @platform.platform_sandbox_capability()
-  assert_false(capability.available)
-  assert_true(capability.reason.has_prefix("macos_"))
+  if !@platform.sandbox_available() {
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      fail("macos seatbelt is unavailable on a required CI host")
+    }
+    return
+  }
+  let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-seatbelt-isolation-"))
+  let workspace = @platform.path_join(base, "workspace")
+  let outside = @platform.path_join(base, "outside")
+  let session = @fs.tmpdir(prefix="moder-seatbelt-session-")
+  @fs.mkdir(@platform.to_os_path(workspace), recursive=true, allow_existing=true)
+  @fs.mkdir(@platform.to_os_path(outside), recursive=true, allow_existing=true)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      sandbox_test_remove(base)
+      sandbox_test_remove(session)
+    })
+  }
+  let secret = @platform.path_join(outside, "secret.txt")
+  @fs.write_text(@platform.to_os_path(secret), "secret")
+  @fs.write_text(@platform.to_os_path(@platform.path_join(base, "ancestor.txt")), "ancestor")
+  @fs.symlink(
+    target=@platform.to_os_path(secret),
+    @platform.to_os_path(@platform.path_join(workspace, "escape-link")),
+    force_symlink=true,
+  )
+  let original = @env.get_env_var("MODER_SANDBOX_TEST_SECRET")
+  @env.set_env_var("MODER_SANDBOX_TEST_SECRET", "secret-value")
+  defer { sandbox_test_restore_env("MODER_SANDBOX_TEST_SECRET", original) }
+  @async.with_task_group(group => {
+    let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    group.spawn_bg(no_wait=true, async fn() {
+      server.run_forever(async fn(_request, conn) {
+        let _ = conn.text.read_all()
+        conn.send_response(200, "OK")
+        conn.text.write("ok")
+        conn.end_response()
+      })
+    })
+    let network = "if printf 'GET / HTTP/1.0\\r\\n\\r\\n' > /dev/tcp/127.0.0.1/" +
+      server.local_addr().port.to_string() +
+      " 2>/dev/null; then printf 'NET_OK\\n'; else printf 'NET_DENIED\\n'; fi"
+    let command = "printf 'inside\\n' > own.txt; if { read -r value < own.txt; }; then printf 'OWN_READ_OK\\n'; fi; " +
+      "if { : < ../outside/secret.txt; } 2>/dev/null; then printf 'READ_LEAK\\n'; else printf 'READ_DENIED\\n'; fi; " +
+      "if { : < ../ancestor.txt; } 2>/dev/null; then printf 'ANCESTOR_LEAK\\n'; else printf 'ANCESTOR_DENIED\\n'; fi; " +
+      "if { : < escape-link; } 2>/dev/null; then printf 'LINK_LEAK\\n'; else printf 'LINK_DENIED\\n'; fi; " +
+      "if { printf changed > ../outside/secret.txt; } 2>/dev/null; then printf 'WRITE_LEAK\\n'; else printf 'WRITE_DENIED\\n'; fi; " +
+      "if { printf changed > ../ancestor.txt; } 2>/dev/null; then printf 'ANCESTOR_WRITE_LEAK\\n'; else printf 'ANCESTOR_WRITE_DENIED\\n'; fi; " +
+      "if { printf changed > escape-link; } 2>/dev/null; then printf 'LINK_WRITE_LEAK\\n'; else printf 'LINK_WRITE_DENIED\\n'; fi; " +
+      "if { : < /usr/bin/true; } 2>/dev/null; then printf 'SYSTEM_READ_OK\\n'; fi; " +
+      "if { : > /usr/bin/moder-seatbelt-write-probe; } 2>/dev/null; then printf 'SYSTEM_LEAK\\n'; else printf 'SYSTEM_WRITE_DENIED\\n'; fi; " +
+      "if [ -z \"$MODER_SANDBOX_TEST_SECRET\" ] && [ \"$HOME\" = \"$PWD\" ] && [ \"$TMPDIR\" = \"$PWD\" ]; then printf 'ENV_OK\\n'; else printf 'ENV_BAD\\n'; fi; " +
+      network
+    let request : @platform.SandboxRequest = {
+      program: "/bin/bash",
+      shell_kind: 0,
+      command,
+      workspace_root: workspace,
+      output_path: @platform.path_join(session, "denied.log"),
+      marker_path: "",
+      timeout_ms: 15000,
+      max_output_bytes: 65536,
+      max_processes: 32,
+      allow_network: false,
+      strip_environment: true,
+    }
+    let denied = @platform.sandbox_run_foreground(request, fn() { false })
+    assert_eq(denied.start_error, None)
+    assert_eq(denied.exit_code, 0)
+    for expected in ["OWN_READ_OK", "READ_DENIED", "ANCESTOR_DENIED", "LINK_DENIED", "WRITE_DENIED", "ANCESTOR_WRITE_DENIED", "LINK_WRITE_DENIED", "SYSTEM_READ_OK", "SYSTEM_WRITE_DENIED", "ENV_OK", "NET_DENIED"] {
+      assert_true(denied.output.contains(expected.to_string_view()))
+    }
+    assert_false(denied.output.contains("LEAK"))
+    assert_false(denied.output.contains("NET_OK"))
+    assert_eq(@fs.read_text(@platform.to_os_path(secret)), "secret")
+    assert_eq(@fs.read_text(@platform.to_os_path(@platform.path_join(workspace, "own.txt"))), "inside\n")
+    let allowed = @platform.sandbox_run_foreground(
+      { ..request, command: network, allow_network: true, output_path: @platform.path_join(session, "allowed.log") },
+      fn() { false },
+    )
+    assert_eq(allowed.start_error, None)
+    assert_eq(allowed.exit_code, 0)
+    assert_true(allowed.output.contains("NET_OK"))
+  })
+}
+
+async fn macos_check_launch_and_reap(request : @platform.SandboxRequest, session : String) -> Unit raise {
+  let workspace = request.workspace_root
+  let _ = moder_sandbox_test_force_deferred_reap(2)
+  defer { let _ = moder_sandbox_test_force_deferred_reap(0) }
+  let rejected = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", output_path: @platform.path_join(session, "unavailable.log") },
+    fn() { false },
+  )
+  assert_eq(rejected.start_error, Some("sandbox_start_failed: process_reaper_unavailable"))
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let _ = moder_sandbox_test_force_deferred_reap(1)
+  let _ = moder_sandbox_test_force_handshake_failure(1)
+  defer { let _ = moder_sandbox_test_force_handshake_failure(0) }
+  let failed = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", output_path: @platform.path_join(session, "failed.log") },
+    fn() { false },
+  )
+  assert_eq(failed.start_error, Some("sandbox_start_failed: sandbox_launch_confirmation_failed"))
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let pid = moder_sandbox_test_deferred_pid()
+  assert_true(pid > 0)
+  @async.with_timeout(3000, async fn() {
+    while moder_sandbox_test_pid_alive(pid) != 0 {
+      @async.sleep(10)
+    }
+  })
+  let _ = moder_sandbox_test_force_handshake_failure(0)
+  let cancelled = @async.with_timeout(15000, async fn() {
+    @platform.sandbox_run_foreground(
+      { ..request, timeout_ms: 30000, output_path: @platform.path_join(session, "cancel.log") },
+      fn() { true },
+    )
+  })
+  assert_true(cancelled.cancelled)
+  assert_eq(cancelled.cleanup_error, Some("sandbox_cleanup_failed: process_reap_deferred"))
+}
+
+async test "macos seatbelt supervises processes and cleans up" {
+  if !@platform.is_macos_host() {
+    return
+  }
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  if !@platform.sandbox_available() {
+    if @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") == Some("1") {
+      fail("macos seatbelt is unavailable on a required CI host")
+    }
+    return
+  }
+  let workspace = @platform.normalize_path(@fs.tmpdir(prefix="moder-seatbelt-limits-"))
+  let session = @fs.tmpdir(prefix="moder-seatbelt-limits-session-")
+  defer {
+    @async.protect_from_cancel(async fn() {
+      sandbox_test_remove(workspace)
+      sandbox_test_remove(session)
+    })
+  }
   let request : @platform.SandboxRequest = {
-    program: "/bin/sh",
+    program: "/bin/bash",
     shell_kind: 0,
-    command: "printf SHOULD_NOT_RUN",
-    workspace_root: "/tmp",
-    output_path: "/tmp/moder-sandbox-macos-unavailable.log",
+    command: "while :; do :; done",
+    workspace_root: workspace,
+    output_path: @platform.path_join(session, "timeout.log"),
     marker_path: "",
-    timeout_ms: 5000,
+    timeout_ms: 900,
     max_output_bytes: 1024,
     max_processes: 4,
     allow_network: false,
     strip_environment: true,
   }
-  match @platform.sandbox_start(request) {
-    (None, Some(message)) =>
-      assert_true(message.has_prefix("sandbox_unavailable: macos_"))
-    _ => fail("macos sandbox must stay fail closed")
+  let rejected = @platform.sandbox_run_foreground(
+    { ..request, program: "/bin/moder-missing-shell", command: "printf leaked > rejected",
+      output_path: @platform.path_join(session, "rejected.log") },
+    fn() { false },
+  )
+  assert_true(rejected.start_error is Some(_))
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "rejected"))))
+  let fd = moder_sandbox_test_open_inherited_fd()
+  assert_true(fd >= 100)
+  defer { let _ = moder_sandbox_test_close_inherited_fd(fd) }
+  let descriptor_check = @platform.sandbox_run_foreground(
+    { ..request, command: "if { : <&" + fd.to_int().to_string() +
+      "; } 2>/dev/null; then printf FD_LEAK; else printf FD_DENIED; fi",
+      output_path: @platform.path_join(session, "fd.log") },
+    fn() { false },
+  )
+  assert_eq(descriptor_check.exit_code, 0)
+  assert_true(descriptor_check.output.contains("FD_DENIED"))
+  assert_false(descriptor_check.output.contains("FD_LEAK"))
+  macos_check_launch_and_reap(request, session)
+  let startup = @platform.path_join(workspace, "bash-env")
+  let startup_marker = @platform.path_join(workspace, "startup-leak")
+  @fs.write_text(@platform.to_os_path(startup), "printf injected > \"$MODER_SEATBELT_TEST_MARKER\"\n")
+  let original_bash_env = @env.get_env_var("BASH_ENV")
+  let original_marker = @env.get_env_var("MODER_SEATBELT_TEST_MARKER")
+  let original_home = @env.get_env_var("HOME")
+  let original_ssh = @env.get_env_var("SSH_CLIENT")
+  let original_level = @env.get_env_var("SHLVL")
+  let bashrc = @platform.path_join(workspace, ".bashrc")
+  @fs.write_text(@platform.to_os_path(bashrc), "printf injected > \"$MODER_SEATBELT_TEST_MARKER\"\n")
+  @env.set_env_var("BASH_ENV", @platform.to_os_path(startup))
+  @env.set_env_var("HOME", @platform.to_os_path(workspace))
+  @env.set_env_var("SHLVL", "0")
+  @env.unset_env_var("SSH_CLIENT")
+  @env.set_env_var("MODER_SEATBELT_TEST_MARKER", @platform.to_os_path(startup_marker))
+  defer {
+    sandbox_test_restore_env("BASH_ENV", original_bash_env)
+    sandbox_test_restore_env("HOME", original_home)
+    sandbox_test_restore_env("SSH_CLIENT", original_ssh)
+    sandbox_test_restore_env("SHLVL", original_level)
+    sandbox_test_restore_env("MODER_SEATBELT_TEST_MARKER", original_marker)
+  }
+  let _ = moder_sandbox_test_force_handshake_failure(1)
+  defer { let _ = moder_sandbox_test_force_handshake_failure(0) }
+  let failed_launch = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", strip_environment: false,
+      output_path: @platform.path_join(session, "handshake.log") },
+    fn() { false },
+  )
+  assert_eq(failed_launch.start_error, Some("sandbox_start_failed: sandbox_launch_confirmation_failed"))
+  assert_false(@fs.exists(@platform.to_os_path(startup_marker)))
+  @env.unset_env_var("BASH_ENV")
+  @env.set_env_var("SSH_CLIENT", "127.0.0.1 12345 22")
+  let remote_launch = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", strip_environment: false,
+      output_path: @platform.path_join(session, "remote-handshake.log") },
+    fn() { false },
+  )
+  assert_eq(remote_launch.start_error, Some("sandbox_start_failed: sandbox_launch_confirmation_failed"))
+  assert_false(@fs.exists(@platform.to_os_path(startup_marker)))
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let _ = moder_sandbox_test_force_handshake_failure(2)
+  let started = @env.now()
+  let early_exit = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", output_path: @platform.path_join(session, "early.log") },
+    fn() { false },
+  )
+  assert_eq(early_exit.start_error, Some("sandbox_start_failed: sandbox_launch_confirmation_failed"))
+  assert_true(@env.now() - started < 4500UL)
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let _ = moder_sandbox_test_force_handshake_failure(0)
+  match @platform.sandbox_start({ ..request, output_path: @platform.path_join(session, "deferred.log") }) {
+    (Some(process), None) => {
+      let _ = moder_sandbox_test_force_deferred_reap(1)
+      defer { let _ = moder_sandbox_test_force_deferred_reap(0) }
+      let started = @env.now()
+      assert_eq(@platform.sandbox_cleanup_checked(process), Some("sandbox_cleanup_failed: process_reap_deferred"))
+      assert_true(@env.now() - started < 5000UL)
+      let mut attempts = 0
+      while moder_sandbox_test_pid_alive(process.pid) != 0 && attempts < 300 {
+        @async.sleep(10)
+        attempts += 1
+      }
+      assert_eq(moder_sandbox_test_pid_alive(process.pid), 0)
+      let _ = moder_sandbox_test_force_deferred_reap(0)
+      match @platform.sandbox_start({ ..request, output_path: @platform.path_join(session, "reuse.log") }) {
+        (Some(next), None) => {
+          defer { @platform.sandbox_cleanup(next) }
+          assert_true(next.handle != process.handle)
+          assert_eq(@platform.sandbox_cleanup_checked(process), Some("sandbox_cleanup_failed: process_not_finished_or_invalid_handle"))
+          assert_false(@platform.sandbox_poll(next).finished)
+        }
+        _ => fail("failed to start macos slot reuse test")
+      }
+    }
+    _ => fail("failed to start macos deferred cleanup test")
+  }
+  let timeout = @platform.sandbox_run_foreground(request, fn() { false })
+  assert_true(timeout.timed_out)
+  assert_eq(timeout.exit_code, 124)
+  let output = @platform.sandbox_run_foreground(
+    { ..request, command: "while :; do printf '01234567890123456789'; done", timeout_ms: 10000,
+      output_path: @platform.path_join(session, "output.log") },
+    fn() { false },
+  )
+  assert_true(output.output_truncated)
+  assert_eq(output.exit_code, 125)
+  assert_true(output.output.length() <= 1024)
+  let limit = @platform.sandbox_run_foreground(
+    { ..request, command: "(sleep 2; printf alive > limit-survived) & wait", max_processes: 1,
+      timeout_ms: 10000, output_path: @platform.path_join(session, "limit.log") },
+    fn() { false },
+  )
+  assert_true(limit.process_limit_exceeded)
+  assert_eq(limit.exit_code, 126)
+  @async.sleep(2200)
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "limit-survived"))))
+  let child_ready = @platform.path_join(workspace, "child-ready")
+  let release = @platform.path_join(workspace, "release")
+  let control = {
+    ..request,
+    command: "(printf ready > child-ready; while [ ! -f release ]; do :; done) & wait",
+    timeout_ms: 10000,
+    max_processes: 2,
+    output_path: @platform.path_join(session, "control.log"),
+  }
+  match @platform.sandbox_start(control) {
+    (Some(process), None) => {
+      defer { @platform.sandbox_cleanup(process) }
+      let mut attempts = 0
+      while !@fs.exists(@platform.to_os_path(child_ready)) && attempts < 300 {
+        @async.sleep(10)
+        attempts += 1
+      }
+      assert_true(@fs.exists(@platform.to_os_path(child_ready)))
+      @fs.write_text(@platform.to_os_path(release), "go")
+      let mut status = @platform.sandbox_poll(process)
+      attempts = 0
+      while !status.finished && attempts < 300 {
+        @async.sleep(10)
+        status = @platform.sandbox_poll(process)
+        attempts += 1
+      }
+      assert_true(status.finished)
+      assert_eq(status.exit_code, Some(0))
+      assert_false(status.process_limit_exceeded)
+    }
+    _ => fail("failed to start macos process limit control")
+  }
+  let failure_ready = @platform.path_join(workspace, "failure-ready")
+  let failure_marker = @platform.path_join(workspace, "failure-survived")
+  match @platform.sandbox_start({ ..request, command: "(printf ready > failure-ready; sleep 2; printf alive > failure-survived) & wait",
+    timeout_ms: 10000, output_path: @platform.path_join(session, "failure.log") }) {
+    (Some(process), None) => {
+      defer { @platform.sandbox_cleanup(process) }
+      let mut ready_attempts = 0
+      while !@fs.exists(@platform.to_os_path(failure_ready)) && ready_attempts < 300 {
+        @async.sleep(10)
+        ready_attempts += 1
+      }
+      assert_true(@fs.exists(@platform.to_os_path(failure_ready)))
+      let _ = moder_sandbox_test_force_proc_failure(1)
+      defer { let _ = moder_sandbox_test_force_proc_failure(0) }
+      let mut status = @platform.sandbox_poll(process)
+      let mut attempts = 0
+      while !status.finished && attempts < 300 {
+        @async.sleep(10)
+        status = @platform.sandbox_poll(process)
+        attempts += 1
+      }
+      assert_true(status.finished)
+      assert_true(status.process_limit_exceeded)
+      assert_eq(status.exit_code, Some(126))
+      @async.sleep(2200)
+      assert_false(@fs.exists(@platform.to_os_path(failure_marker)))
+    }
+    _ => fail("failed to start macos monitor failure test")
+  }
+  let ready = @platform.path_join(workspace, "ready")
+  let marker = @platform.path_join(workspace, "survived")
+  let tree = { ..request, command: "(printf ready > ready; sleep 2; printf alive > survived) & wait",
+    timeout_ms: 10000, output_path: @platform.path_join(session, "tree.log") }
+  match @platform.sandbox_start(tree) {
+    (Some(process), None) => {
+      let mut attempts = 0
+      while !@fs.exists(@platform.to_os_path(ready)) && attempts < 200 {
+        @async.sleep(25)
+        attempts += 1
+      }
+      assert_true(@fs.exists(@platform.to_os_path(ready)))
+      @platform.sandbox_terminate(process)
+      let mut status = @platform.sandbox_poll(process)
+      attempts = 0
+      while !status.finished && attempts < 300 {
+        @async.sleep(10)
+        status = @platform.sandbox_poll(process)
+        attempts += 1
+      }
+      @platform.sandbox_cleanup(process)
+      assert_true(status.finished)
+      @async.sleep(2200)
+      assert_false(@fs.exists(@platform.to_os_path(marker)))
+    }
+    _ => fail("failed to start macos descendant test")
   }
 }
