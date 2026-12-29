@@ -1153,9 +1153,9 @@ async test "linux sandbox kernel process limit enforces strict total cap" {
     })
   }
   let request : @platform.SandboxRequest = {
-    program: "sh",
+    program: "bash",
     shell_kind: 0,
-    command: "rm -f /workspace/fork-cap.txt; i=0; while [ $i -lt 40 ]; do (printf x >> /workspace/fork-cap.txt; sleep 1) & i=$((i+1)); done; wait",
+    command: "rm -f /workspace/fork-cap.txt /workspace/fork-cap-wake; mkfifo /workspace/fork-cap-wake; exec 3<>/workspace/fork-cap-wake; i=0; while [ $i -lt 40 ]; do (printf x >> /workspace/fork-cap.txt; read -t 1 _ < /workspace/fork-cap-wake) & i=$((i+1)); done; wait || true; exit 0",
     workspace_root: workspace,
     output_path: @platform.path_join(session, "fork-cap.log"),
     marker_path: "",
