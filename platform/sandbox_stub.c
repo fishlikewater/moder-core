@@ -2751,10 +2751,10 @@ static int macos_profile_for_network(int allow_network, char *out, size_t size) 
   return n >= 0 && (size_t)n < size ? 0 : -1;
 }
 
-static int macos_probe_access(const char *profile, const char *path, const char *expected) {
+static int macos_probe_access(const char *profile, char *workspace, char *path, int allowed) {
   int diagnostics = getenv("MODER_SANDBOX_REQUIRE_AVAILABLE") != 0;
   int output[2];
-  if (pipe(output) != 0) return 0;
+  if (pipe(output) != 0) return -7;
   pid_t pid = fork();
   if (pid == 0) {
     close(output[0]);
@@ -2765,17 +2765,17 @@ static int macos_probe_access(const char *profile, const char *path, const char 
       if (nullfd >= 0) { dup2(nullfd, 2); close(nullfd); }
     }
     alarm(8);
-    char *args[] = {"/usr/bin/sandbox-exec", "-D", "WORKSPACE=/private/var/empty",
-                    "-p", (char *)profile, "/usr/bin/perl", "-e",
-                    "if (open(my $f, '<', $ARGV[0])) { print 'ALLOWED'; exit 0 } "
-                    "if ($! == 1 || $! == 13) { print 'DENIED'; exit 0 } exit 1",
-                    (char *)path, 0};
+    char *args[] = {"/usr/bin/sandbox-exec", "-D", workspace,
+                    "-p", (char *)profile, "/bin/bash", "--noprofile", "--norc", "-p", "-c",
+                    "if { read -r value < \"$1\"; } 2>/dev/null; then "
+                    "[ \"$value\" = probe ] && printf ALLOWED; else printf DENIED; fi",
+                    "probe", path, 0};
     char *env[] = {"PATH=/usr/bin:/bin", "LANG=C", 0};
     execve(args[0], args, env);
     _exit(127);
   }
   close(output[1]);
-  if (pid < 0) { close(output[0]); return 0; }
+  if (pid < 0) { close(output[0]); return -7; }
   char text[32] = {0};
   size_t used = 0;
   while (used < sizeof(text) - 1) {
@@ -2788,24 +2788,37 @@ static int macos_probe_access(const char *profile, const char *path, const char 
   int status = 0;
   pid_t waited;
   do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
-  return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
-         strcmp(text, expected) == 0;
+  if (waited != pid) return -10;
+  if (WIFSIGNALED(status)) return -100 - WTERMSIG(status);
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return -200 - WEXITSTATUS(status);
+  if (strcmp(text, allowed ? "ALLOWED" : "DENIED") != 0) return allowed ? -8 : -9;
+  return 2;
 }
 
 static int macos_probe(void) {
   if (!path_executable("/usr/bin/sandbox-exec")) return -1;
-  if (!path_executable("/usr/bin/perl")) return -4;
+  if (!path_executable("/bin/bash")) return -4;
   if (mac_proc_probe() != 0) return -5;
   char profile[4096];
   if (macos_profile_for_network(0, profile, sizeof(profile)) != 0) return -6;
-  char private_file[] = "/private/tmp/moder-seatbelt-probe-XXXXXX";
-  int fd = mkstemp(private_file);
-  if (fd < 0) return -7;
-  close(fd);
-  int positive = macos_probe_access(profile, "/dev/null", "ALLOWED");
-  int negative = positive && macos_probe_access(profile, private_file, "DENIED");
-  unlink(private_file);
-  return !positive ? -8 : negative ? 2 : -9;
+  char workspace[] = "WORKSPACE=/private/tmp/moder-seatbelt-probe-XXXXXX";
+  char *directory = workspace + strlen("WORKSPACE=");
+  if (!mkdtemp(directory)) return -7;
+  char path[sizeof(workspace) + 8];
+  snprintf(path, sizeof(path), "%s/probe", directory);
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  int result = -7;
+  if (fd >= 0) {
+    int written = write(fd, "probe\n", 6) == 6;
+    close(fd);
+    if (written) {
+      result = macos_probe_access(profile, workspace, path, 1);
+      if (result == 2) result = macos_probe_access(profile, "WORKSPACE=/private/var/empty", path, 0);
+    }
+    unlink(path);
+  }
+  rmdir(directory);
+  return result;
 }
 #endif
 

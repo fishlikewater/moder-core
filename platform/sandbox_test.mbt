@@ -1376,10 +1376,16 @@ async test "macos seatbelt isolates files network and environment" {
       strip_environment: true,
     }
     let denied = @platform.sandbox_run_foreground(request, fn() { false })
+    if denied.start_error is Some(message) {
+      let detail = try @fs.read_text(request.output_path) catch { _ => "" }
+      fail(message + ": " + detail)
+    }
     assert_eq(denied.start_error, None)
     assert_eq(denied.exit_code, 0)
     for expected in ["OWN_READ_OK", "READ_DENIED", "ANCESTOR_DENIED", "LINK_DENIED", "WRITE_DENIED", "ANCESTOR_WRITE_DENIED", "LINK_WRITE_DENIED", "SYSTEM_READ_OK", "SYSTEM_WRITE_DENIED", "ENV_OK", "NET_DENIED"] {
-      assert_true(denied.output.contains(expected.to_string_view()))
+      if !denied.output.split("\n").any(line => line == expected.to_string_view()) {
+        fail("missing " + expected + ": " + denied.output)
+      }
     }
     assert_false(denied.output.contains("LEAK"))
     assert_false(denied.output.contains("NET_OK"))
