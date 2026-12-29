@@ -828,7 +828,7 @@ Release 资产：
               </div>
               <div class="info-row">
                 <dt>平台沙箱</dt>
-                <dd>仅 <code>sandbox=platform</code> 且当前平台探测可用时启用真实 OS 隔离；Linux 依赖 <code>bubblewrap</code> 和 user/network namespace，以 <code>RLIMIT_NPROC</code> 封顶 fork 突发并以进程树采样强制进程上限；Windows 为每个并发沙箱创建独立 AppContainer profile/SID，配合工作区 ACL、Job Object 与异常终止后的恢复日志清理；macOS 当前 fail-closed。仅约束 shell 与后台 shell，不覆盖 MCP stdio 或 hooks 进程。</dd>
+                <dd>仅 <code>sandbox=platform</code> 且当前平台探测可用时启用真实 OS 隔离；Linux 依赖 <code>bubblewrap</code> 和 user/network namespace，在 namespace 内通过 <code>ulimit -u</code> 封顶 fork 突发并以进程树采样强制进程上限；Windows 为每个并发沙箱创建独立 AppContainer profile/SID，配合工作区 ACL、Job Object 与异常终止后的恢复日志清理，剥离环境按变量名排序并让内置 WindowsPowerShell 核心模块优先于共享模块目录；macOS 当前 fail-closed。仅约束 shell 与后台 shell，不覆盖 MCP stdio 或 hooks 进程。</dd>
               </div>
             </dl>
           </div>
