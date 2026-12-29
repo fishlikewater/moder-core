@@ -51,6 +51,10 @@ extern "C" fn moder_sandbox_terminate(handle : Int32) -> Int32 =
 
 extern "C" fn moder_sandbox_cleanup(handle : Int32) -> Int32 = "moder_sandbox_cleanup"
 
+extern "C" fn moder_sandbox_ready(handle : Int32, wait_ms : Int32) -> Int32 = "moder_sandbox_ready"
+
+extern "C" fn moder_sandbox_confirm(handle : Int32) -> Int32 = "moder_sandbox_confirm"
+
 #borrow(program, command, workspace_root, output_path, marker_path)
 extern "C" fn moder_sandbox_start_ffi(
   program : String,
@@ -206,7 +210,7 @@ fn sandbox_start_error(code : Int32) -> String {
   }
 }
 
-pub fn sandbox_start(request : SandboxRequest) -> (SandboxProcess?, String?) {
+fn sandbox_prepare(request : SandboxRequest) -> (SandboxProcess?, String?) {
   if !sandbox_available() {
     return (None, Some("sandbox_unavailable: " + sandbox_unavailable_reason()))
   }
@@ -239,6 +243,18 @@ pub fn sandbox_start(request : SandboxRequest) -> (SandboxProcess?, String?) {
     return (None, Some("sandbox_start_failed: missing_process_id"))
   }
   (Some({ handle, pid }), None)
+}
+
+pub fn sandbox_start(request : SandboxRequest) -> (SandboxProcess?, String?) {
+  let prepared = sandbox_prepare(request)
+  guard prepared is (Some(process), None) && is_macos_host() else { return prepared }
+  let ready = moder_sandbox_ready(process.handle, 5000)
+  let result = if ready > 0 { moder_sandbox_confirm(process.handle) } else { -11 }
+  if result < 0 {
+    sandbox_cleanup(process)
+    return (None, Some(sandbox_start_error(result)))
+  }
+  prepared
 }
 
 fn decode_sandbox_status(

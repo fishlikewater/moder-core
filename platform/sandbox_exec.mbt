@@ -31,11 +31,43 @@ async fn read_sandbox_output(path : String) -> String {
   @utf8.decode_lossy(bytes)
 }
 
+async fn sandbox_confirm_foreground(
+  process : SandboxProcess,
+  is_cancelled : () -> Bool,
+) -> SandboxRunResult? {
+  if !is_macos_host() {
+    return None
+  }
+  let mut ready = moder_sandbox_ready(process.handle, 0)
+  while ready == 0 {
+    if is_cancelled() {
+      return Some({ ..sandbox_run_failure(None), cancelled: true })
+    }
+    @async.sleep(10)
+    ready = moder_sandbox_ready(process.handle, 0)
+  }
+  if ready < 0 {
+    return Some(sandbox_run_failure(Some(sandbox_start_error(ready))))
+  }
+  @async.sleep(0)
+  if is_cancelled() {
+    return Some({ ..sandbox_run_failure(None), cancelled: true })
+  }
+  let result = moder_sandbox_confirm(process.handle)
+  if result < 0 {
+    return Some(sandbox_run_failure(Some(sandbox_start_error(result))))
+  }
+  None
+}
+
 pub async fn sandbox_run_foreground(
   request : SandboxRequest,
   is_cancelled : () -> Bool,
 ) -> SandboxRunResult {
-  match sandbox_start(request) {
+  if is_cancelled() {
+    return { ..sandbox_run_failure(None), cancelled: true }
+  }
+  match sandbox_prepare(request) {
     (None, Some(message)) => sandbox_run_failure(Some(message))
     (None, None) => sandbox_run_failure(Some("sandbox_start_failed"))
     (Some(process), _) => {
@@ -45,6 +77,9 @@ pub async fn sandbox_run_foreground(
         if !cleaned {
           cleanup_error = sandbox_cleanup_checked(process)
         }
+      }
+      if sandbox_confirm_foreground(process, is_cancelled) is Some(failed) {
+        return failed
       }
       let mut status = sandbox_poll(process)
       let mut cancel_sent = false

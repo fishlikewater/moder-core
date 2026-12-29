@@ -121,6 +121,32 @@ async test "windows sandbox probe launch failure reports unavailable" {
   assert_true(@platform.sandbox_probe_error_code() >= 3000)
 }
 
+async test "pre-cancelled foreground sandbox never opens output or executes a command" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
+  let base = @fs.tmpdir(prefix="moder-sandbox-pre-cancel-")
+  defer { @async.protect_from_cancel(async fn() { sandbox_test_remove(base) }) }
+  let output_path = @platform.path_join(base, "output.log")
+  @fs.write_text(output_path, "unchanged")
+  let spec = @platform.resolve_sandbox_shell()
+  let result = @platform.sandbox_run_foreground({
+    program: spec.program,
+    shell_kind: sandbox_test_shell_kind(spec.program),
+    command: "echo ran > marker",
+    workspace_root: base,
+    output_path,
+    marker_path: "",
+    timeout_ms: 5000,
+    max_output_bytes: 4096,
+    max_processes: 4,
+    allow_network: false,
+    strip_environment: true,
+  }, fn() { true })
+  assert_true(result.cancelled)
+  assert_eq(@fs.read_text(output_path), "unchanged")
+  assert_false(@fs.exists(@platform.path_join(base, "marker")))
+}
+
 async test "sandbox runner fails closed when adapter is forced unavailable" {
   sandbox_test_lock.acquire()
   defer { sandbox_test_lock.release() }
@@ -1396,10 +1422,28 @@ async fn macos_check_launch_and_reap(request : @platform.SandboxRequest, session
     }
   })
   let _ = moder_sandbox_test_force_handshake_failure(0)
+  let _ = moder_sandbox_test_force_deferred_reap(0)
+  let mut checks = 0
+  let during_launch = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", output_path: @platform.path_join(session, "preflight.log") },
+    fn() { checks += 1; checks > 1 },
+  )
+  assert_true(during_launch.cancelled)
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let _ = moder_sandbox_test_force_handshake_failure(3)
+  let failed_monitor = @platform.sandbox_run_foreground(
+    { ..request, command: "printf ran > command-leak", output_path: @platform.path_join(session, "monitor.log") },
+    fn() { false },
+  )
+  assert_eq(failed_monitor.start_error, Some("sandbox_start_failed: process_limit_probe_failed"))
+  assert_false(@fs.exists(@platform.to_os_path(@platform.path_join(workspace, "command-leak"))))
+  let _ = moder_sandbox_test_force_handshake_failure(0)
+  let _ = moder_sandbox_test_force_deferred_reap(1)
+  let cancel_at = @env.now() + 1000UL
   let cancelled = @async.with_timeout(15000, async fn() {
     @platform.sandbox_run_foreground(
       { ..request, timeout_ms: 30000, output_path: @platform.path_join(session, "cancel.log") },
-      fn() { true },
+      fn() { @env.now() >= cancel_at },
     )
   })
   assert_true(cancelled.cancelled)

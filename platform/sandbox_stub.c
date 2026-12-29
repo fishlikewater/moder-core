@@ -17,6 +17,19 @@
 
 #include <moonbit.h>
 
+#ifndef __APPLE__
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_ready(int32_t handle, int32_t wait_ms) {
+  (void)handle;
+  (void)wait_ms;
+  return -11;
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_confirm(int32_t handle) {
+  (void)handle;
+  return -11;
+}
+#endif
+
 #if defined(__GNUC__) && defined(__OPTIMIZE__)
 #define MODER_TEST_HELPER static __attribute__((unused))
 #else
@@ -2851,6 +2864,7 @@ struct SandboxContext {
   int monitor_started;
   int monitor_stop;
   int monitor_failure;
+  int launch_fd;
   pthread_mutex_t root_lock;
   int root_reaped;
   struct MacProcess *tracked;
@@ -3056,6 +3070,8 @@ static void mac_kill_tracked(struct SandboxContext *ctx) {
 
 static void *mac_monitor(void *data) {
   struct SandboxContext *ctx = (struct SandboxContext *)data;
+  pthread_mutex_lock(&ctx->root_lock);
+  pthread_mutex_unlock(&ctx->root_lock);
   while (!__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) {
     int count = mac_snapshot(ctx);
     if (__atomic_load_n(&ctx->monitor_stop, __ATOMIC_ACQUIRE)) break;
@@ -3437,9 +3453,22 @@ static void destroy_posix_slot(int slot) {
   g_slots[slot] = 0;
 }
 
+#ifdef __APPLE__
+static void mac_reap_failed_launch(int slot, pid_t pid);
+#endif
+
 static int cleanup_posix_slot(int slot) {
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   struct SandboxContext *ctx = g_slots[slot];
+#ifdef __APPLE__
+  if (ctx->launch_fd >= 0) {
+    close(ctx->launch_fd);
+    mac_stop_monitor(ctx);
+    mac_reap_failed_launch(slot, ctx->pid);
+    destroy_posix_slot(slot);
+    return 0;
+  }
+#endif
   if (!ctx->finished) {
     ctx->cancelled = 1;
     stop_posix_tree(ctx);
@@ -3512,6 +3541,45 @@ static void mac_reap_failed_launch(int slot, pid_t pid) {
     usleep(10000);
   } while (now_ms() < deadline);
   mac_defer_reap(slot, pid);
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_ready(int32_t handle, int32_t wait_ms) {
+  int slot = posix_handle_slot(handle);
+  if (slot < 0 || !g_slots[slot]) return -11;
+  struct SandboxContext *ctx = g_slots[slot];
+  if (ctx->launch_fd < 0 || now_ms() - ctx->started_ms >= 5000) return -11;
+  struct pollfd ready = {ctx->launch_fd, POLLIN, 0};
+  int result = poll(&ready, 1, wait_ms);
+  if (!result || (result < 0 && errno == EINTR)) return 0;
+  char acknowledgement = 0;
+  if (result < 0 || read(ctx->launch_fd, &acknowledgement, 1) != 1 || acknowledgement != 'R' ||
+      __atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE) == 1) return -11;
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t moder_sandbox_confirm(int32_t handle) {
+  int slot = posix_handle_slot(handle);
+  if (slot < 0 || !g_slots[slot]) return -11;
+  struct SandboxContext *ctx = g_slots[slot];
+  if (ctx->launch_fd < 0 || now_ms() - ctx->started_ms >= 5000) return -11;
+  if (__atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE) == 3 ||
+      mac_snapshot(ctx) != 1) return -10;
+  pthread_mutex_lock(&ctx->root_lock);
+  if (pthread_create(&ctx->monitor, 0, mac_monitor, ctx) != 0) {
+    pthread_mutex_unlock(&ctx->root_lock);
+    return -10;
+  }
+  ctx->monitor_started = 1;
+  if (send(ctx->launch_fd, "G\n", 2, 0) != 2) {
+    __atomic_store_n(&ctx->monitor_stop, 1, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&ctx->root_lock);
+    return -11;
+  }
+  close(ctx->launch_fd);
+  ctx->launch_fd = -1;
+  ctx->started_ms = now_ms();
+  pthread_mutex_unlock(&ctx->root_lock);
+  return 0;
 }
 
 static int start_macos_sandbox(
@@ -3654,29 +3722,8 @@ static int start_macos_sandbox(
   ctx->tracked[0] = root_info.identity;
   ctx->tracked_count = 1;
   ctx->max_processes = max_processes;
-  if (mac_snapshot(ctx) != 1) {
-    result = -10;
-    goto done;
-  }
-  if (pthread_create(&ctx->monitor, 0, mac_monitor, ctx) != 0) {
-    result = -10;
-    goto done;
-  }
-  ctx->monitor_started = 1;
   if (early_exit) shutdown(readyfd[0], SHUT_WR);
-  struct pollfd ready = {readyfd[0], POLLIN, 0};
-  int ready_result;
-  do { ready_result = poll(&ready, 1, 5000); } while (ready_result < 0 && errno == EINTR);
-  char acknowledgement = 0;
-  if (ready_result <= 0 || read(readyfd[0], &acknowledgement, 1) != 1 ||
-      acknowledgement != 'R' || __atomic_load_n(&ctx->monitor_failure, __ATOMIC_ACQUIRE) ||
-      __atomic_load_n(&moder_sandbox_mac_fail_handshake, __ATOMIC_ACQUIRE)) {
-    result = -11;
-    goto done;
-  }
-  if (send(readyfd[0], "G\n", 2, 0) != 2) { result = -11; goto done; }
-  close(readyfd[0]);
-  readyfd[0] = -1;
+  ctx->launch_fd = readyfd[0];
   ctx->active = 1;
   ctx->pipe_read = pipefd[0];
   ctx->started_ms = now_ms();
