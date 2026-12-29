@@ -2732,16 +2732,24 @@ static const char macos_profile[] =
     "(allow signal (target same-sandbox))"
     "(allow process-info* (target same-sandbox))"
     "(allow sysctl-read)"
-    "(allow file-read-metadata (literal \"/\") (literal \"/tmp\") "
+    "(allow mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\") "
+    " (global-name \"com.apple.system.opendirectoryd.membership\") "
+    " (global-name \"com.apple.bsd.dirhelper\") (global-name \"com.apple.secinitd\"))"
+    "(allow system-mac-syscall (mac-policy-name \"vnguard\"))"
+    "(allow system-mac-syscall (require-all (mac-policy-name \"Sandbox\") (mac-syscall-number 67)))"
+    "(allow file-read-metadata file-test-existence (literal \"/\") (literal \"/tmp\") "
     " (literal \"/var\") (literal \"/etc\") (literal \"/private\"))"
-    "(allow file-read* file-map-executable "
+    "(allow file-read* file-test-existence (literal \"/private/etc/passwd\") "
+    " (literal \"/private/etc/localtime\") (subpath \"/private/var/db/timezone\") "
+    " (literal \"/private/var/db/DarwinDirectory/local/recordStore.data\") (subpath \"/usr/share\"))"
+    "(allow file-read* file-test-existence file-map-executable "
     " (subpath \"/System/Library\") (subpath \"/Library/Apple\") "
     " (subpath \"/usr/lib\") (subpath \"/usr/bin\") (subpath \"/bin\") "
     " (subpath \"/sbin\") (subpath \"/usr/sbin\") "
     " (literal \"/dev/null\") (literal \"/dev/zero\") "
     " (literal \"/dev/random\") (literal \"/dev/urandom\"))"
     "(allow file-write-data (literal \"/dev/null\"))"
-    "(allow file-read* file-write* file-map-executable (subpath (param \"WORKSPACE\")))";
+    "(allow file-read* file-test-existence file-write* file-map-executable (subpath (param \"WORKSPACE\")))";
 
 static int macos_profile_for_network(int allow_network, char *out, size_t size) {
   int n = snprintf(out, size, "%s%s", macos_profile,
