@@ -17,12 +17,14 @@ extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
 extern "C" fn moder_sandbox_test_force_probe_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_probe_failure"
 
+#cfg(platform="windows")
 extern "C" fn moder_sandbox_test_force_cleanup_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_cleanup_failure"
 
 extern "C" fn moder_sandbox_test_force_proc_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_proc_failure"
 
+#cfg(platform="windows")
 extern "C" fn moder_sandbox_test_mark_current_pid_stale() -> Int32 =
   "moder_sandbox_test_mark_current_pid_stale"
 
