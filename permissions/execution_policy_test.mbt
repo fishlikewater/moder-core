@@ -22,10 +22,46 @@ test "execution policy can deny process and network tools" {
   )
 }
 
-test "requested platform sandbox is rejected without a native adapter" {
-  let policy = { ..@permissions.ExecutionPolicy::default(), sandbox: "platform" }
-  assert_eq(
-    @permissions.execution_policy_denies(policy, "read_file"),
-    Some("sandbox_unavailable: " + @platform.sandbox_unavailable_reason()),
-  )
+test "platform sandbox rejects unsupported policy combinations before launch" {
+  let base = {
+    ..@permissions.ExecutionPolicy::default(),
+    sandbox: "platform",
+    network: "deny",
+  }
+  let unsupported : Array[@permissions.ExecutionPolicy] = [
+    { ..base, filesystem: "unrestricted" },
+    { ..base, network: "allowlist" },
+    { ..base, process: "unrestricted" },
+    { ..base, environment: "allowlist" },
+  ]
+  for policy in unsupported {
+    match @permissions.execution_policy_denies(policy, "read_file") {
+      Some(reason) =>
+        if @platform.sandbox_available() {
+          assert_true(reason.has_prefix("sandbox_policy_unsupported: "))
+        } else {
+          assert_eq(
+            reason,
+            "sandbox_unavailable: " + @platform.sandbox_unavailable_reason(),
+          )
+        }
+      None => fail("unsupported sandbox policy must be rejected")
+    }
+  }
+}
+
+test "platform sandbox capability is fail closed" {
+  let policy = {
+    ..@permissions.ExecutionPolicy::default(),
+    sandbox: "platform",
+    network: "deny",
+  }
+  if @platform.sandbox_available() {
+    assert_eq(@permissions.execution_policy_denies(policy, "shell"), None)
+  } else {
+    assert_eq(
+      @permissions.execution_policy_denies(policy, "shell"),
+      Some("sandbox_unavailable: " + @platform.sandbox_unavailable_reason()),
+    )
+  }
 }

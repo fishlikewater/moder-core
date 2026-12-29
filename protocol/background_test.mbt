@@ -355,3 +355,147 @@ async test "derived actor sessions emit background events and cascade cancel cle
     "sess_act_child2",
   )
 }
+
+fn bg_job_id_for_summary(server : @protocol.Server, summary : String) -> String {
+  let mut found = ""
+  for key, job in server.background_jobs {
+    if job.summary == summary {
+      found = key
+    }
+  }
+  found
+}
+
+async test "background shell carries sandbox policy and cancels process tree" {
+  let root = @fs.tmpdir(prefix="moder-sandbox-bg-root-")
+  let workspace = @fs.tmpdir(prefix="moder-sandbox-bg-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, bg_init_line(workspace_norm))
+  let _ = run_line(server, bg_provider_line(1))
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_bg_sandbox\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let session_id = "sess_bg_sandbox"
+  let generation = match server.session_generations.get(session_id) {
+    Some(value) => value
+    None => fail("missing session generation")
+  }
+  let spec = @platform.resolve_sandbox_shell()
+  let is_ps = spec.program.to_lower().contains("powershell") ||
+    spec.program.to_lower().contains("pwsh")
+  let policy : @permissions.ExecutionPolicy = {
+    filesystem: "workspace",
+    network: "deny",
+    process: "restricted",
+    environment: "stripped",
+    sandbox: "platform",
+    max_output_bytes: 65536,
+    max_duration_ms: 20000,
+    max_processes: 8,
+  }
+  let marker = @platform.path_join(workspace, "sandbox-bg.txt")
+  let marker_os = @platform.to_os_path(marker).replace_all(old="'", new="''")
+  let command = if is_ps {
+    "Start-Sleep -Milliseconds 150; Write-Output 'bg-sandbox-ok'; Set-Content -Path '" +
+    marker_os +
+    "' -Value 'sandbox-bg' -Encoding UTF8"
+  } else {
+    "sleep 0.15; printf 'bg-sandbox-ok\\n'; printf 'sandbox-bg' > '" + marker_os + "'"
+  }
+  if @platform.sandbox_available() {
+    let configured = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\",\"maxOutputBytes\":65536,\"maxDurationMs\":20000,\"maxProcesses\":8}}}",
+    )
+    assert_eq(
+      json_field(json_field(configured, "result"), "applied"),
+      Json::boolean(true),
+    )
+    assert_eq(server.execution_policy().sandbox, "platform")
+    let (started, start_error) = server.start_background_shell(
+      session_id,
+      generation,
+      "",
+      command,
+    )
+    assert_eq(start_error, None)
+    assert_true(started is Some(_))
+    let job_id = bg_job_id_for_summary(server, command)
+    assert_true(!job_id.is_empty())
+    let job = match server.background_jobs.get(job_id) {
+      Some(value) => value
+      None => fail("missing sandbox background job")
+    }
+    let mut completed = false
+    let mut attempts = 0
+    while !completed && attempts < 500 {
+      server.poll_background_jobs()
+      if bg_background_status(server, session_id, job_id) == "completed" {
+        completed = true
+      } else {
+        @async.sleep(10)
+        attempts += 1
+      }
+    }
+    assert_true(completed)
+    assert_true(@fs.read_text(marker).contains("sandbox-bg"))
+    assert_true(@fs.read_text(job.artifact_path).contains("bg-sandbox-ok"))
+
+    let cancel_marker = @platform.path_join(workspace, "sandbox-bg-cancel.txt")
+    let cancel_os = @platform.to_os_path(cancel_marker).replace_all(old="'", new="''")
+    let cancel_command = if is_ps {
+      "Start-Sleep -Seconds 2; Set-Content -Path '" + cancel_os + "' -Value 'alive'"
+    } else {
+      "sleep 2; printf alive > '" + cancel_os + "'"
+    }
+    let (cancel_started, cancel_error) = server.start_background_shell(
+      session_id,
+      generation,
+      "",
+      cancel_command,
+    )
+    assert_eq(cancel_error, None)
+    assert_true(cancel_started is Some(_))
+    let cancel_id = bg_job_id_for_summary(server, cancel_command)
+    assert_true(!cancel_id.is_empty())
+    @async.sleep(300)
+    assert_true(server.cancel_background_job(cancel_id, "test_cancel"))
+    assert_eq(
+      bg_background_status(server, session_id, cancel_id),
+      "cancelled",
+    )
+    @async.sleep(2200)
+    assert_false(@fs.exists(cancel_marker))
+  } else {
+    let original = @env.get_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE")
+    @env.set_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE", "1")
+    defer {
+      match original {
+        Some(value) => @env.set_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE", value)
+        None => @env.unset_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE")
+      }
+    }
+    assert_true(server.set_execution_policy(policy))
+    let (started, start_error) = server.start_background_shell(
+      session_id,
+      generation,
+      "",
+      command,
+    )
+    assert_eq(started, None)
+    match start_error {
+      Some(message) => assert_true(message.has_prefix("sandbox_unavailable: "))
+      None => fail("unavailable sandbox must not start a background shell")
+    }
+    assert_false(@fs.exists(marker))
+  }
+}

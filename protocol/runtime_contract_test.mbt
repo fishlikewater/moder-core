@@ -51,14 +51,78 @@ async test "workspace execution policy is configurable and rejects invalid value
   )
   @test.assert_eq(json_error_code(invalid), -32602)
   assert_eq(server.execution_policy().network, "deny")
-  let sandbox = run_line(
-    server,
-    "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\"}}}",
-  )
-  @test.assert_eq(json_error_code(sandbox), -32008)
+  if @platform.sandbox_available() {
+    let sandbox = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"network\":\"deny\",\"process\":\"restricted\"}}}",
+    )
+    @test.assert_eq(
+      json_field(json_field(sandbox, "result"), "applied"),
+      Json::boolean(true),
+    )
+    assert_eq(server.execution_policy().sandbox, "platform")
+    let unsupported = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"network\":\"allowlist\"}}}",
+    )
+    @test.assert_eq(json_error_code(unsupported), -32602)
+    assert_eq(server.execution_policy().network, "deny")
+  } else {
+    let sandbox = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"network\":\"deny\",\"process\":\"restricted\"}}}",
+    )
+    @test.assert_eq(json_error_code(sandbox), -32008)
+    @test.assert_eq(
+      json_string_field(json_error(sandbox), "message").has_prefix("sandbox_unavailable:"),
+      true,
+    )
+  }
+}
+
+async test "workspace configure reports sandbox capability truthfully" {
+  let root = @fs.tmpdir(prefix="moder-runtime-sandbox-info-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let init_line = run_line(server, init_request(30))
+  let capabilities = json_field(json_field(init_line, "result"), "capabilities")
   @test.assert_eq(
-    json_string_field(json_error(sandbox), "message").has_prefix("sandbox_unavailable:"),
-    true,
+    json_field(capabilities, "sandbox"),
+    Json::boolean(@platform.sandbox_available()),
+  )
+  @test.assert_eq(
+    json_field(capabilities, "sandboxInfo"),
+    @platform.sandbox_capability_json(),
+  )
+}
+
+async test "workspace execution policy sandbox is fail closed when disabled" {
+  let original = @env.get_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE")
+  @env.set_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE", "1")
+  defer {
+    match original {
+      Some(value) => @env.set_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE", value)
+      None => @env.unset_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE")
+    }
+  }
+  let root = @fs.tmpdir(prefix="moder-runtime-sandbox-disabled-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, init_request(40))
+  let response = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"network\":\"deny\",\"process\":\"restricted\"}}}",
+  )
+  @test.assert_eq(json_error_code(response), -32008)
+  let message = json_string_field(json_error(response), "message")
+  @test.assert_eq(message, "sandbox_unavailable: sandbox_disabled_by_environment")
+  @test.assert_eq(
+    json_field(json_field(json_error(response), "data"), "reason"),
+    Json::string("sandbox_disabled_by_environment"),
   )
 }
 

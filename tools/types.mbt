@@ -5,6 +5,7 @@ pub(all) struct ToolContext {
   workspace_root : String
   session_dir : String
   skills_dirs : Array[String]
+  execution_policy : @permissions.ExecutionPolicy
 }
 
 pub(all) struct ToolDefinition {

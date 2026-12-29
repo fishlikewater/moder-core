@@ -2,6 +2,7 @@
 package "moder/core/permissions"
 
 import {
+  "moder/core/platform",
   "moonbitlang/core/json",
 }
 
@@ -11,6 +12,8 @@ pub fn evaluate_tool(String, String, @json.Json, String) -> PermissionDecision
 pub fn evaluate_tool_with_execution_policy(String, String, @json.Json, String, ExecutionPolicy) -> PermissionDecision
 
 pub fn execution_policy_denies(ExecutionPolicy, String) -> String?
+
+pub fn execution_policy_sandbox_error(ExecutionPolicy) -> String?
 
 pub fn is_high_risk_command(String) -> Bool
 
@@ -34,6 +37,7 @@ pub(all) struct ExecutionPolicy {
 pub fn ExecutionPolicy::default() -> Self
 pub fn ExecutionPolicy::is_valid(Self) -> Bool
 pub fn ExecutionPolicy::to_json(Self) -> @json.Json
+pub fn ExecutionPolicy::to_sandbox_request(Self, String, Int32, String, String, String, String, Int32) -> (@platform.SandboxRequest?, String?)
 
 pub(all) enum PermissionDecision {
   Allow

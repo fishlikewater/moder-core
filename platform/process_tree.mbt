@@ -1,5 +1,11 @@
-pub async fn terminate_process_tree(pid : Int32) -> Unit {
+pub async fn terminate_process_tree(pid : Int32, sandbox_handle : Int32) -> Unit {
   if pid <= 0 {
+    return
+  }
+  if sandbox_handle > 0 {
+    let process : SandboxProcess = { handle: sandbox_handle, pid: pid }
+    sandbox_terminate(process)
+    sandbox_cleanup(process)
     return
   }
   let pid_text = pid.to_string()

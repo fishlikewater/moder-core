@@ -94,6 +94,7 @@ fn normalize_capability_response(response : Json) -> Json {
             Some(Object(capability_fields)) => {
               let capabilities = capability_fields.copy()
               capabilities.remove("sandboxInfo")
+              capabilities.remove("sandbox")
               result.set("capabilities", Json::object(capabilities))
               outer.set("result", Json::object(result))
             }
@@ -113,6 +114,7 @@ fn normalize_capabilities(value : Json) -> Json {
     Object(fields) => {
       let capabilities = fields.copy()
       capabilities.remove("sandboxInfo")
+      capabilities.remove("sandbox")
       Json::object(capabilities)
     }
     _ => value
@@ -356,6 +358,13 @@ async test "protocol-level fixtures match Core responses" {
     ),
     @platform.sandbox_capability_json(),
   )
+  @test.assert_eq(
+    json_field(
+      json_field(json_field(actual_init, "result"), "capabilities"),
+      "sandbox",
+    ),
+    Json::boolean(@platform.sandbox_available()),
+  )
   let repeated = run_frame(fixture_server, init_frame)
   @test.assert_eq(
     normalize_capability_response(repeated),
@@ -488,6 +497,10 @@ async test "protocol-level fixtures match Core responses" {
       "sandboxInfo",
     ),
     @platform.sandbox_capability_json(),
+  )
+  @test.assert_eq(
+    json_field(json_field(info_result, "capabilities"), "sandbox"),
+    Json::boolean(@platform.sandbox_available()),
   )
   @test.assert_eq(json_number_field(info_result, "uptimeMs") >= 0.0, true)
   let shutdown_case = find_case(server_doc, "server_shutdown")

@@ -494,6 +494,26 @@ async test "schema accepts legacy image models and validates actual media frames
   let root = try @json.parse(@fs.read_text(schema_path)) catch {
     _ => abort("could not parse mbp schema")
   }
+  let sandbox_info_schema = schema_test_field(
+    schema_test_field(root, "$defs"),
+    "sandboxInfo",
+  )
+  let available_sandbox = @json.parse(
+    "{\"available\":true,\"kind\":\"windows-appcontainer\",\"reason\":\"\"}",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, sandbox_info_schema, available_sandbox, "sandboxInfo"),
+    true,
+  )
+  let overlong_reason = @json.parse(
+    "{\"available\":false,\"kind\":\"linux-bubblewrap\",\"reason\":\"" +
+    String::make(129, 'r') +
+    "\"}",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, sandbox_info_schema, overlong_reason, "sandboxInfo"),
+    false,
+  )
   let provider_schema = schema_test_field(
     schema_test_field(root, "$defs"),
     "provider",

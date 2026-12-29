@@ -48,8 +48,42 @@ jobs:
           node --version
           moon version --all
 
+      - name: Install Linux sandbox dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap python3
+
+      - name: Enable bwrap user namespaces on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
+            sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          EOF
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+
       - name: Check
         run: moon check --target native --deny-warn
+
+      - name: Test platform sandbox
+        env:
+          MODER_SANDBOX_REQUIRE_AVAILABLE: ${{ runner.os == 'macOS' && '0' || '1' }}
+        run: moon test --target native -p moder/core/platform
+
+      - name: Test sandbox tool and protocol integration
+        run: |
+          moon test --target native -p moder/core/permissions
+          moon test --target native -p moder/core/tools
+          moon test --target native -p moder/core/protocol
+          moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
 
       - name: Prepare clean dist
         run: |

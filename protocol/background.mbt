@@ -144,7 +144,7 @@ async fn Server::apply_background_cancel_targets(
     }
     self.background_record_ids.remove(target.map_key)
     if still_current && target.job.kind == "bash" {
-      @platform.terminate_process_tree(target.job.pid)
+      @platform.terminate_process_tree(target.job.pid, target.job.sandbox_handle)
     }
     match target.actor_turn_id {
       Some(turn_id) =>
@@ -199,6 +199,7 @@ pub async fn Server::start_background_shell(
     session_id,
     generation,
     turn_id,
+    self.execution_policy(),
   ) {
     (Some(job), None) => {
       match self.record_job_terminal(
@@ -240,7 +241,7 @@ pub async fn Server::start_background_shell(
         }
         _ => {
           if job.kind == "bash" {
-            @platform.terminate_process_tree(job.pid)
+            @platform.terminate_process_tree(job.pid, job.sandbox_handle)
           }
           (None, Some("failed to persist background job"))
         }
@@ -644,6 +645,7 @@ pub async fn Server::begin_derived_turn_background(
     artifact_path: "",
     marker_path: "",
     pid: 0,
+    sandbox_handle: 0,
     actor_session_id: session_id,
     actor_turn_id: turn_id,
     status: "running",

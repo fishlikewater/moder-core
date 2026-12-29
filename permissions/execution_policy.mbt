@@ -78,8 +78,67 @@ pub fn execution_policy_denies(
     policy.network == "deny" {
     return Some("network_access_denied")
   }
-  if policy.sandbox == "platform" && !@platform.sandbox_available() {
+  execution_policy_sandbox_error(policy)
+}
+
+pub fn execution_policy_sandbox_error(
+  policy : ExecutionPolicy,
+) -> String? {
+  if policy.sandbox != "platform" {
+    return None
+  }
+  if !policy.is_valid() {
+    return Some("invalid_execution_policy")
+  }
+  if !@platform.sandbox_available() {
     return Some("sandbox_unavailable: " + @platform.sandbox_unavailable_reason())
   }
-  None
+  match @platform.sandbox_policy_violation(
+    policy.filesystem,
+    policy.network,
+    policy.process,
+    policy.environment,
+  ) {
+    Some(reason) => Some("sandbox_policy_unsupported: " + reason)
+    None => None
+  }
+}
+
+pub fn ExecutionPolicy::to_sandbox_request(
+  self : ExecutionPolicy,
+  program : String,
+  shell_kind : Int,
+  command : String,
+  workspace_root : String,
+  output_path : String,
+  marker_path : String,
+  requested_timeout_ms : Int,
+) -> (@platform.SandboxRequest?, String?) {
+  match execution_policy_sandbox_error(self) {
+    Some(error) => (None, Some(error))
+    None => {
+      let timeout_ms = if requested_timeout_ms > 0 &&
+        requested_timeout_ms < self.max_duration_ms {
+        requested_timeout_ms
+      } else {
+        self.max_duration_ms
+      }
+      (
+        Some({
+          program,
+          shell_kind,
+          command,
+          workspace_root,
+          output_path,
+          marker_path,
+          timeout_ms,
+          max_output_bytes: self.max_output_bytes,
+          max_processes: self.max_processes,
+          allow_network: self.network == "unrestricted",
+          strip_environment: self.environment == "stripped",
+        }),
+        None,
+      )
+    }
+  }
 }

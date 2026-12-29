@@ -749,7 +749,13 @@ pub async fn execute_tool_call(
       allowed = true
     }
     @permissions.PermissionDecision::Deny(reason) => {
-      denial_code = "permission_denied"
+      denial_code = if reason.has_prefix("sandbox_unavailable: ") {
+        "sandbox_unavailable"
+      } else if reason.has_prefix("sandbox_policy_unsupported: ") {
+        "sandbox_policy_unsupported"
+      } else {
+        "permission_denied"
+      }
       denial_message = reason
     }
     @permissions.PermissionDecision::Ask(reason) => {
@@ -889,20 +895,29 @@ pub async fn execute_tool_call(
             is_cancelled,
           )
         (_, Some(message)) =>
-          finish_tool_after_hooks(
-            server,
-            job,
-            call_id,
-            tool_name,
-            public_input,
-            false,
-            "",
-            Some("background_failed"),
-            Some(message),
-            None,
-            started_ms,
-            is_cancelled,
-          )
+          {
+            let code = if message.has_prefix("sandbox_unavailable: ") {
+              "sandbox_unavailable"
+            } else if message.has_prefix("sandbox_policy_unsupported: ") {
+              "sandbox_policy_unsupported"
+            } else {
+              "background_failed"
+            }
+            finish_tool_after_hooks(
+              server,
+              job,
+              call_id,
+              tool_name,
+              public_input,
+              false,
+              "",
+              Some(code),
+              Some(message),
+              None,
+              started_ms,
+              is_cancelled,
+            )
+          }
         _ =>
           finish_tool_after_hooks(
             server,
@@ -940,6 +955,7 @@ pub async fn execute_tool_call(
         workspace_root: workspace_root,
         session_dir: server.session_directory(job.session_id),
         skills_dirs: server.workspace_skills_dirs(),
+        execution_policy: server.execution_policy(),
       }
       let result = try {
         @tools.execute_builtin(ctx, tool_name, input, is_cancelled)

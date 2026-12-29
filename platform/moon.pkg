@@ -1,9 +1,13 @@
 import {
   "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
   "moonbitlang/core/async/types",
   "moonbitlang/core/async/process",
 }
 
-options("allow-experimental-packages": true)
+options(
+  "allow-experimental-packages": true,
+  "native-stub": ["sandbox_stub.c"],
+)

@@ -194,6 +194,9 @@
                   <code>todo_write</code>、<code>fetch_url</code>、<code>Skill</code>、<code>task</code>、
                   <code>image_generate</code>。
                   Host 反向工具、workspace 路径约束、权限模式、交互审批与高风险命令检测统一接入。
+                  <code>workspace/configure.executionPolicy</code> 可把策略传入统一原生沙箱启动器：
+                  Linux 使用 <code>bubblewrap</code> / namespace，Windows 使用 AppContainer、工作区 ACL 与 Job Object；
+                  macOS 保持 fail-closed。前台与后台 shell 共享工作区、网络、环境和资源上限，不可用时不回退普通进程。
                 </p>
               </article>
               <article class="ledger-row">
@@ -646,10 +649,11 @@ node scripts/build.mjs --json
 node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs</code></pre>
               </div>
               <p class="inline-note">
-                完整单测：<code>moon test --target native</code>。当前 CI 门禁为 <code>moon check</code>、三平台打包和构建脚本测试。
+                完整单测：<code>moon test --target native</code>。当前 CI 门禁为 <code>moon check</code>、三平台沙箱与工具/协议测试、三平台打包和构建脚本测试。
               </p>
               <p class="inline-note">
-                构建要求：Node.js 24+ · MoonBit native toolchain · MSVC / clang / gcc
+                构建要求：Node.js 24+ · MoonBit native toolchain · MSVC / clang / gcc；Linux 真实沙箱测试需要
+                <code>bubblewrap</code>、<code>python3</code> 与可用的 user/network namespace。
               </p>
             </div>
 
@@ -754,7 +758,7 @@ Release 资产：
                 <li>统一媒体请求支持 <code>kind</code>、<code>operation</code>、<code>inputs</code>、<code>constraints</code>、<code>idempotencyKey</code> 和受控 <code>providerOptions</code>；<code>mediaModels</code> 与 <code>media/capabilities</code> 暴露 Adapter 实际支持的选项与约束。</li>
                 <li>Adapter Registry 与统一任务状态机支持异步 <code>providerHandle</code> 持久化、自动轮询、幂等重放、取消竞态保护、会话隔离和重启后 <code>expired</code> 终态；未支持的图片编辑、变体和视频能力稳定返回 <code>-32008</code>。</li>
                 <li>Harness Runtime 补全 MCP resources/prompts、上下文图片与缓存 token 统计、持久化任务终态及取消原因；发布流程在打包前后和发布后校验三平台归档、manifest 与 <code>SHA256SUMS</code>。</li>
-                <li>平台级 OS 沙箱仍未实现：三平台能力声明 <code>available=false</code>，<code>sandbox=platform</code> 返回 <code>sandbox_unavailable</code>；资源上限与普通进程启动不会被宣称为隔离。</li>
+                <li>v0.1.8 中平台级 OS 沙箱保持 fail-closed：三平台 <code>available=false</code>，<code>sandbox=platform</code> 返回 <code>sandbox_unavailable</code>。后续开发构建接入真实探测与执行适配器：Linux/Windows 仅在真实隔离测试通过时报告可用，macOS 保留明确的不可用原因；资源上限与普通进程启动不会被宣称为隔离。</li>
               </ul>
               <div class="release-actions">
                 <a
@@ -821,6 +825,10 @@ Release 资产：
               <div class="info-row">
                 <dt>消费方校验</dt>
                 <dd>宿主项目应锁定归档 SHA-256、二进制 SHA-256、版本、MBP 版本与来源后再执行。</dd>
+              </div>
+              <div class="info-row">
+                <dt>平台沙箱</dt>
+                <dd>仅 <code>sandbox=platform</code> 且当前平台探测可用时启用真实 OS 隔离；Linux 依赖 <code>bubblewrap</code> 和 user/network namespace，以 <code>RLIMIT_NPROC</code> 封顶 fork 突发并以进程树采样强制进程上限；Windows 为每个并发沙箱创建独立 AppContainer profile/SID，配合工作区 ACL、Job Object 与异常终止后的恢复日志清理；macOS 当前 fail-closed。仅约束 shell 与后台 shell，不覆盖 MCP stdio 或 hooks 进程。</dd>
               </div>
             </dl>
           </div>

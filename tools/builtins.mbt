@@ -127,7 +127,7 @@ async fn attach_truncation(
     error_code: result.error_code,
     error_message: result.error_message,
     artifact_path: truncated.artifact_path,
-    truncated: truncated.truncated,
+    truncated: result.truncated || truncated.truncated,
   }
 }
 
@@ -658,6 +658,136 @@ async fn run_shell_cancellable(
   (result, cancelled, timed_out)
 }
 
+fn shell_spec_kind(spec : @platform.ShellSpec) -> Int {
+  let lower = spec.program.to_lower()
+  if lower.contains("powershell") || lower.contains("pwsh") {
+    1
+  } else {
+    0
+  }
+}
+
+fn shell_failure_with_output(
+  code : String,
+  message : String,
+  output : String,
+  truncated : Bool,
+) -> ToolResult {
+  {
+    ok: false,
+    output,
+    error_code: Some(code),
+    error_message: Some(message),
+    artifact_path: None,
+    truncated,
+  }
+}
+
+fn sandbox_tool_error_code(message : String) -> String {
+  if message.has_prefix("sandbox_unavailable: ") {
+    "sandbox_unavailable"
+  } else if message.has_prefix("sandbox_policy_unsupported: ") {
+    "sandbox_policy_unsupported"
+  } else {
+    "sandbox_failed"
+  }
+}
+
+async fn shell_impl_sandbox(
+  ctx : ToolContext,
+  command : String,
+  timeout_ms : Int,
+  is_cancelled : () -> Bool,
+) -> ToolResult {
+  let spec = @platform.resolve_sandbox_shell()
+  let artifacts_dir = @platform.path_join(ctx.session_dir, "artifacts")
+  let _ = try {
+    @fs.mkdir(@platform.to_os_path(artifacts_dir), recursive=true, allow_existing=true)
+  } catch {
+    _ => ()
+  }
+  let output_path = @platform.path_join(
+    artifacts_dir,
+    "sandbox-" + safe_artifact_stem(ctx.call_id) + "-" + @env.now().to_string() + ".log",
+  )
+  defer {
+    let _ = try
+      @fs.remove(@platform.to_os_path(output_path), allow_missing=true)
+    catch {
+      _ => ()
+    }
+  }
+  let (request_opt, request_error) = ctx.execution_policy.to_sandbox_request(
+    spec.program,
+    shell_spec_kind(spec),
+    command,
+    ctx.workspace_root,
+    output_path,
+    "",
+    timeout_ms,
+  )
+  let request = match request_opt {
+    Some(value) => value
+    None => {
+      let message = match request_error {
+        Some(message) => message
+        None => "sandbox_unavailable"
+      }
+      return ToolResult::failure(
+        sandbox_tool_error_code(message),
+        message,
+      )
+    }
+  }
+  let result = @platform.sandbox_run_foreground(request, is_cancelled)
+  match result.start_error {
+    Some(message) =>
+      return ToolResult::failure(sandbox_tool_error_code(message), message)
+    None => ()
+  }
+  if result.cancelled {
+    return shell_failure_with_output(
+      "cancelled",
+      "shell command cancelled",
+      result.output,
+      false,
+    )
+  }
+  if result.timed_out {
+    return shell_failure_with_output(
+      "timeout",
+      "shell command timed out",
+      result.output,
+      false,
+    )
+  }
+  if result.process_limit_exceeded {
+    return shell_failure_with_output(
+      "process_limit",
+      "shell command exceeded the process limit",
+      result.output,
+      false,
+    )
+  }
+  if result.output_truncated {
+    return shell_failure_with_output(
+      "output_limit",
+      "shell output exceeded the configured limit",
+      result.output,
+      true,
+    )
+  }
+  if result.exit_code != 0 {
+    return shell_failure_with_output(
+      "exit_nonzero",
+      "command exited with code " + result.exit_code.to_string(),
+      result.output,
+      false,
+    )
+  }
+  ToolResult::success(result.output)
+}
+
 async fn shell_impl(
   ctx : ToolContext,
   obj : Map[String, Json],
@@ -676,6 +806,9 @@ async fn shell_impl(
   }
   if is_cancelled() {
     return ToolResult::failure("cancelled", "turn cancelled")
+  }
+  if ctx.execution_policy.sandbox == "platform" {
+    return shell_impl_sandbox(ctx, command, timeout_ms, is_cancelled)
   }
   let spec = @platform.resolve_shell()
   let args : Array[String] = []

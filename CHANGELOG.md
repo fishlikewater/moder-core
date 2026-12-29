@@ -2,6 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)；每个版本通过 `vX.Y.Z` tag 与 GitHub Release 发布。
 
+## [Unreleased]
+
+### Added
+
+- 新增真实跨平台沙箱执行后端：前台 `shell` 与后台 shell 任务统一经过原生启动器，`workspace/configure.executionPolicy` 的 `sandbox=platform` 生效。
+- Windows 使用独立 AppContainer profile/SID、工作区 DACL 授权与回收、祖先进程遍历权限、`KILL_ON_JOB_CLOSE` 与 `ActiveProcessLimit` Job Object；支持 `network=deny|unrestricted` 和 `environment=inherited|stripped`。启动前写入恢复日志，异常终止后下次探测/启动回收遗留 profile 与 ACL；环境清理构造失败时 fail-closed 拒绝启动。
+- Linux 使用 `bubblewrap`（可经 `MODER_BWRAP` 指定）与 user/PID/network namespace，工作区绑定为 `/workspace`，只读绑定系统目录，以 `RLIMIT_NPROC` 内核封顶 fork 突发，并由进程树采样强杀超出上限的进程组，强制输出上限、超时、进程数上限和进程树回收。
+- 新增真实隔离测试：工作区外读写与 Windows junction 逃逸、并发沙箱工作区隔离、网络拒绝/允许、环境清理及构造失败拒绝启动、资源上限、Linux fork 突发封顶、取消后的后代进程回收、ACL/profile 清理与异常终止恢复，以及前台/后台工具与协议集成和 CI 门禁。
+
+### Changed
+
+- `capabilities.sandbox` / `sandboxInfo` 改为真实平台探测结果；Linux 或 Windows 仅在真实隔离验证通过时报告 `available=true`，macOS 评估后因无法强制进程数上限继续保持 fail-closed。
+- `sandbox=platform` 不可用、策略组合不受支持或启动失败时分别返回明确的 `sandbox_unavailable`、`sandbox_policy_unsupported` 和 `sandbox_start_failed` 错误，不降级为普通进程。
+- 当前原生沙箱边界仅覆盖 shell 与后台 shell 执行路径，不覆盖 MCP stdio、hooks 或 Host 侧工具进程；`sandbox=none` 保持既有行为。
+
 ## [v0.1.8] - 2026-12-28
 
 补齐统一媒体 Provider Adapter 架构与 Harness Runtime 生命周期边界：媒体能力声明、受控扩展参数、异步任务状态机、MCP resources/prompts、上下文预算统计和发布资产校验。平台级 OS 沙箱仍未实现，本版本继续明确返回 `sandbox_unavailable`。

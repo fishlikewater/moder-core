@@ -36,6 +36,8 @@ pub fn platform_sandbox_capability() -> SandboxCapability
 
 pub fn relative_to_workspace(String, String) -> String
 
+pub async fn resolve_sandbox_shell() -> ShellSpec
+
 pub async fn resolve_shell() -> ShellSpec
 
 pub fn resolve_workspace_path(String, String) -> String
@@ -44,9 +46,25 @@ pub fn sandbox_available() -> Bool
 
 pub fn sandbox_capability_json() -> @json.Json
 
+pub fn sandbox_cleanup(SandboxProcess) -> Unit
+
+pub fn sandbox_policy_violation(String, String, String, String) -> String?
+
+pub fn sandbox_poll(SandboxProcess) -> SandboxStatus
+
+pub fn sandbox_probe_error_code() -> Int32
+
+pub fn sandbox_reset_probe_cache() -> Unit
+
+pub async fn sandbox_run_foreground(SandboxRequest, () -> Bool) -> SandboxRunResult
+
+pub fn sandbox_start(SandboxRequest) -> (SandboxProcess?, String?)
+
+pub fn sandbox_terminate(SandboxProcess) -> Unit
+
 pub fn sandbox_unavailable_reason() -> String
 
-pub async fn terminate_process_tree(Int32) -> Unit
+pub async fn terminate_process_tree(Int32, Int32) -> Unit
 
 pub fn to_os_path(String) -> String
 
@@ -59,6 +77,44 @@ pub(all) struct SandboxCapability {
   available : Bool
   kind : String
   reason : String
+}
+
+pub(all) struct SandboxProcess {
+  handle : Int32
+  pid : Int32
+}
+
+pub(all) struct SandboxRequest {
+  program : String
+  shell_kind : Int32
+  command : String
+  workspace_root : String
+  output_path : String
+  marker_path : String
+  timeout_ms : Int32
+  max_output_bytes : Int32
+  max_processes : Int32
+  allow_network : Bool
+  strip_environment : Bool
+}
+
+pub(all) struct SandboxRunResult {
+  output : String
+  exit_code : Int32
+  cancelled : Bool
+  timed_out : Bool
+  output_truncated : Bool
+  process_limit_exceeded : Bool
+  start_error : String?
+}
+
+pub(all) struct SandboxStatus {
+  finished : Bool
+  timed_out : Bool
+  output_truncated : Bool
+  process_limit_exceeded : Bool
+  cancelled : Bool
+  exit_code : Int32?
 }
 
 pub(all) struct ShellSpec {

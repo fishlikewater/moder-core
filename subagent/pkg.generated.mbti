@@ -2,6 +2,7 @@
 package "moder/core/subagent"
 
 import {
+  "moder/core/permissions",
   "moonbitlang/core/json",
 }
 
@@ -10,7 +11,7 @@ pub fn background_event_data(BackgroundJob, String) -> @json.Json
 
 pub async fn job_exit_code(BackgroundJob) -> Int32?
 
-pub async fn start_bash_job(String, String, String, String, String, UInt64, String) -> (BackgroundJob?, String?)
+pub async fn start_bash_job(String, String, String, String, String, UInt64, String, @permissions.ExecutionPolicy) -> (BackgroundJob?, String?)
 
 // Errors
 
@@ -25,6 +26,7 @@ pub(all) struct BackgroundJob {
   artifact_path : String
   marker_path : String
   pid : Int32
+  sandbox_handle : Int32
   actor_session_id : String
   actor_turn_id : String
   mut status : String

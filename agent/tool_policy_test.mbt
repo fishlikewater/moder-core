@@ -219,6 +219,107 @@ async test "run_turn injects workspace instructions and filters provider tools b
   })
 }
 
+async test "execute_tool_call carries platform sandbox policy into shell tool" {
+  let root = @fs.tmpdir(prefix="moder-agent-sandbox-root-")
+  let workspace = @fs.tmpdir(prefix="moder-agent-sandbox-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_agent_sandbox\",\"root\":\"" +
+    workspace_norm +
+    "\"}}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_agent_sandbox\",\"sessionId\":\"sess_agent_sandbox\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_agent_sandbox\",\"input\":{\"text\":\"执行沙箱命令\"}}}",
+  )
+  let job = match server.take_pending_turn() {
+    Some(job) => job
+    None => fail("expected pending turn job")
+  }
+  let policy : @permissions.ExecutionPolicy = {
+    filesystem: "workspace",
+    network: "deny",
+    process: "restricted",
+    environment: "stripped",
+    sandbox: "platform",
+    max_output_bytes: 4096,
+    max_duration_ms: 15000,
+    max_processes: 4,
+  }
+  assert_true(server.set_execution_policy(policy))
+  let spec = @platform.resolve_sandbox_shell()
+  let is_ps = spec.program.to_lower().contains("powershell") ||
+    spec.program.to_lower().contains("pwsh")
+  let command = if is_ps {
+    "Set-Content -Path 'agent-sandbox.txt' -Value 'agent-sandbox-ok' -Encoding UTF8"
+  } else {
+    "printf 'agent-sandbox-ok' > agent-sandbox.txt"
+  }
+  let marker = @platform.path_join(workspace, "agent-sandbox.txt")
+  let call : @model.ModelToolCall = {
+    id: "call_agent_sandbox",
+    name: "shell",
+    arguments: "{\"command\":" + Json::string(command).stringify() + "}",
+  }
+  @agent.execute_tool_call(server, job, call, [], fn() { false })
+  let mut saw_result = false
+  for event in server.events("sess_agent_sandbox") {
+    if event.method_name == "tool/completed" {
+      match event.data {
+        Object(map) => {
+          let call_id = match map.get("callId") {
+            Some(String(value)) => value
+            _ => ""
+          }
+          if call_id == "call_agent_sandbox" {
+            saw_result = true
+            let ok = match map.get("ok") {
+              Some(True) => true
+              _ => false
+            }
+            if @platform.sandbox_available() {
+              assert_true(ok)
+            } else {
+              assert_false(ok)
+              match map.get("error") {
+                Some(Object(error_map)) =>
+                  assert_eq(
+                    match error_map.get("code") {
+                      Some(String("sandbox_unavailable")) => true
+                      _ => false
+                    },
+                    true,
+                  )
+                _ => fail("expected sandbox_unavailable error")
+              }
+            }
+          }
+        }
+        _ => ()
+      }
+    }
+  }
+  assert_true(saw_result)
+  if @platform.sandbox_available() {
+    assert_true(@fs.read_text(@platform.to_os_path(marker)).contains("agent-sandbox-ok"))
+  } else {
+    assert_false(@fs.exists(@platform.to_os_path(marker)))
+  }
+}
+
 async test "custom profile blocks disabled builtins before execution" {
   let root = @fs.tmpdir(prefix="moder-agent-source-policy-")
   let workspace = @fs.tmpdir(prefix="moder-agent-source-policy-ws-")

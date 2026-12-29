@@ -25,7 +25,7 @@
       "name": "server_info",
       "direction": "bridge->core",
       "method": "server/info",
-      "notes": "initialize 后可用；返回 serverInfo、capabilities 与 uptimeMs",
+      "notes": "initialize 后可用；返回 serverInfo、capabilities 与 uptimeMs；sandbox 与 sandboxInfo 为平台探测示例，协议测试按实际运行平台核对",
       "frame": {
         "jsonrpc": "2.0",
         "id": 2,
@@ -59,7 +59,7 @@
             "contextControl": true,
             "parallelReadOnlyTools": true,
             "sandbox": false,
-            "sandboxInfo": { "available": false, "kind": "windows-native", "reason": "windows_native_adapter_unavailable" }
+            "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
           },
           "uptimeMs": 1234
         }

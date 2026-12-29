@@ -6,7 +6,7 @@
       "name": "initialize_ok",
       "direction": "bridge->core",
       "method": "initialize",
-      "notes": "握手成功；Core 声明 agentProfile 与 sessionToolPolicy 能力，未传入 Profile 时 agentProfileApplied 为 false",
+      "notes": "握手成功；Core 声明 agentProfile 与 sessionToolPolicy 能力，未传入 Profile 时 agentProfileApplied 为 false；sandbox 与 sandboxInfo 为平台探测示例，协议测试按实际运行平台核对",
       "frame": {
         "jsonrpc": "2.0",
         "id": 1,
@@ -59,7 +59,7 @@
             "contextControl": true,
             "parallelReadOnlyTools": true,
             "sandbox": false,
-            "sandboxInfo": { "available": false, "kind": "windows-native", "reason": "windows_native_adapter_unavailable" }
+            "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
           },
           "agentProfileApplied": false,
           "sessionStorage": {
@@ -72,7 +72,7 @@
       "name": "initialize_custom_agent_profile",
       "direction": "bridge->core",
       "method": "initialize",
-      "notes": "自定义 Agent；Core 必须确认应用身份与工具来源上限",
+      "notes": "自定义 Agent；Core 必须确认应用身份与工具来源上限；sandbox 与 sandboxInfo 为平台探测示例，协议测试按实际运行平台核对",
       "frame": {
         "jsonrpc": "2.0",
         "id": 7,
@@ -121,7 +121,7 @@
             "contextControl": true,
             "parallelReadOnlyTools": true,
             "sandbox": false,
-            "sandboxInfo": { "available": false, "kind": "windows-native", "reason": "windows_native_adapter_unavailable" }
+            "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
           },
           "agentProfileApplied": true,
           "sessionStorage": {

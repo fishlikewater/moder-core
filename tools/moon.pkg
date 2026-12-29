@@ -1,5 +1,6 @@
 import {
   "moder/core/platform",
+  "moder/core/permissions",
   "moder/core/skills",
   "moonbitlang/core/json",
   "moonbitlang/core/env",

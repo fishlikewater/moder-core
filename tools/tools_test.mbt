@@ -88,6 +88,7 @@ async test "builtin file tools checkpoint artifacts and search" {
     workspace_root: workspace,
     session_dir: session_dir,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let never_cancelled = fn() { false }
   let read_result = @tools.execute_builtin(
@@ -202,6 +203,7 @@ async test "builtin file tools checkpoint artifacts and search" {
     workspace_root: workspace,
     session_dir: session_dir,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let big_result = @tools.execute_builtin(
     big_ctx,
@@ -233,6 +235,7 @@ async test "shell todo and fetch_url builtins execute with cancellation handling
     workspace_root: workspace,
     session_dir: session_dir,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let never_cancelled = fn() { false }
   let shell_result = @tools.execute_builtin(
@@ -298,6 +301,7 @@ async test "Skill builtin renders catalog body and rejects unknown skill" {
     workspace_root: workspace,
     session_dir: session_dir,
     skills_dirs: [".moder/skills", ".agents/skills"],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let never_cancelled = fn() { false }
   let loaded = @tools.execute_builtin(
@@ -328,6 +332,157 @@ async test "Skill builtin renders catalog body and rejects unknown skill" {
   assert_eq(invalid.error_code, Some("invalid_params"))
   let _ = try @fs.remove(workspace, recursive=true, allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(session_dir, recursive=true, allow_missing=true) catch { _ => () }
+}
+
+async test "shell tool enforces platform sandbox policy and bounded execution" {
+  let (workspace, session_dir) = test_workspace_setup()
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [workspace, session_dir] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let spec = @platform.resolve_sandbox_shell()
+  let is_ps = spec.program.to_lower().contains("powershell") ||
+    spec.program.to_lower().contains("pwsh")
+  let base_policy : @permissions.ExecutionPolicy = {
+    sandbox: "platform",
+    filesystem: "workspace",
+    network: "deny",
+    process: "restricted",
+    environment: "stripped",
+    max_output_bytes: 4096,
+    max_duration_ms: 15000,
+    max_processes: 4,
+  }
+  let ctx : @tools.ToolContext = {
+    session_id: "sess_sandbox_tools",
+    turn_id: "turn_sandbox_tools",
+    call_id: "call_sandbox_shell",
+    workspace_root: workspace,
+    session_dir,
+    skills_dirs: [],
+    execution_policy: base_policy,
+  }
+  let ok_command = if is_ps {
+    "Write-Output 'sandbox-tool-ok'"
+  } else {
+    "printf 'sandbox-tool-ok\\n'"
+  }
+  if !@platform.sandbox_available() {
+    let marker = @platform.path_join(workspace, "sandbox-fallback.txt")
+    let marker_os = @platform.to_os_path(marker).replace_all(old="'", new="''")
+    let fallback_command = if is_ps {
+      "Set-Content -Path '" + marker_os + "' -Value 'fallback' -Encoding UTF8"
+    } else {
+      "printf fallback > '" + marker_os + "'"
+    }
+    let result = @tools.execute_builtin(
+      ctx,
+      "shell",
+      @json.parse("{\"command\":" + Json::string(fallback_command).stringify() + "}"),
+      fn() { false },
+    )
+    assert_false(result.ok)
+    assert_eq(result.error_code, Some("sandbox_unavailable"))
+    assert_true(
+      match result.error_message {
+        Some(message) => message.has_prefix("sandbox_unavailable: ")
+        None => false
+      },
+    )
+    assert_false(@fs.exists(marker))
+    return
+  }
+  let ok_result = @tools.execute_builtin(
+    ctx,
+    "shell",
+    @json.parse("{\"command\":" + Json::string(ok_command).stringify() + "}"),
+    fn() { false },
+  )
+  if !ok_result.ok {
+    let code = match ok_result.error_code {
+      Some(value) => value
+      None => ""
+    }
+    let message = match ok_result.error_message {
+      Some(value) => value
+      None => ""
+    }
+    fail("sandbox shell failed: " + code + ": " + message + " output=" + ok_result.output)
+  }
+  assert_true(ok_result.output.contains("sandbox-tool-ok"))
+
+  let unsupported_ctx : @tools.ToolContext = {
+    ..ctx,
+    execution_policy: { ..base_policy, network: "approval" },
+  }
+  let unsupported_marker = @platform.path_join(workspace, "sandbox-policy-unsupported.txt")
+  let unsupported_os = @platform.to_os_path(unsupported_marker).replace_all(
+    old="'",
+    new="''",
+  )
+  let unsupported_command = if is_ps {
+    "Set-Content -Path '" + unsupported_os + "' -Value 'should-not-run'"
+  } else {
+    "printf nope > '" + unsupported_os + "'"
+  }
+  let unsupported_result = @tools.execute_builtin(
+    unsupported_ctx,
+    "shell",
+    @json.parse(
+      "{\"command\":" + Json::string(unsupported_command).stringify() + "}",
+    ),
+    fn() { false },
+  )
+  assert_false(unsupported_result.ok)
+  assert_eq(unsupported_result.error_code, Some("sandbox_policy_unsupported"))
+  assert_false(@fs.exists(unsupported_marker))
+
+  let output_ctx : @tools.ToolContext = {
+    ..ctx,
+    execution_policy: { ..base_policy, max_output_bytes: 128 },
+  }
+  let output_command = if is_ps {
+    "for ($i = 0; $i -lt 500; $i++) { Write-Output '0123456789012345678901234567890123456789' }"
+  } else {
+    "i=0; while [ $i -lt 500 ]; do printf '0123456789012345678901234567890123456789\\n'; i=$((i+1)); done"
+  }
+  let output_result = @tools.execute_builtin(
+    output_ctx,
+    "shell",
+    @json.parse("{\"command\":" + Json::string(output_command).stringify() + "}"),
+    fn() { false },
+  )
+  assert_false(output_result.ok)
+  assert_eq(output_result.error_code, Some("output_limit"))
+  assert_true(output_result.truncated)
+  assert_true(output_result.output.length() <= 128)
+
+  let timeout_ctx : @tools.ToolContext = {
+    ..ctx,
+    execution_policy: { ..base_policy, max_duration_ms: 800 },
+  }
+  let sleep_command = if is_ps { "Start-Sleep -Seconds 10" } else { "sleep 10" }
+  let timeout_result = @tools.execute_builtin(
+    timeout_ctx,
+    "shell",
+    @json.parse("{\"command\":" + Json::string(sleep_command).stringify() + "}"),
+    fn() { false },
+  )
+  assert_false(timeout_result.ok)
+  assert_eq(timeout_result.error_code, Some("timeout"))
+
+  let started_at = @env.now()
+  let cancel_result = @tools.execute_builtin(
+    ctx,
+    "shell",
+    @json.parse("{\"command\":" + Json::string(sleep_command).stringify() + "}"),
+    fn() { @env.now() - started_at > 500UL },
+  )
+  assert_false(cancel_result.ok)
+  assert_eq(cancel_result.error_code, Some("cancelled"))
 }
 
 fn tool_test_obj(entries : Array[(String, Json)]) -> Json {
@@ -374,6 +529,7 @@ async test "file tools accept verbatim workspace roots and reject namespaces" {
     workspace_root: verbatim_root,
     session_dir: verbatim_session,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let never_cancelled = fn() { false }
   let written = @tools.execute_builtin(
@@ -467,6 +623,7 @@ async test "file tools accept verbatim workspace roots and reject namespaces" {
     workspace_root: verbatim_root,
     session_dir: verbatim_session,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let checkpoint_edit = @tools.execute_builtin(
     checkpoint_ctx,
@@ -534,6 +691,7 @@ async test "file tools handle long paths and reserved Windows names" {
     workspace_root: workspace_norm,
     session_dir: session_dir,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   let never_cancelled = fn() { false }
   let segments : Array[String] = []

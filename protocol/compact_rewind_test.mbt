@@ -184,6 +184,7 @@ async test "session rewindFiles restores and deletes checkpointed files" {
     workspace_root: workspace_norm,
     session_dir: session_dir,
     skills_dirs: [],
+    execution_policy: @permissions.ExecutionPolicy::default(),
   }
   @tools.snapshot_file(ctx, existing)
   @fs.write_text(existing, "changed-content")

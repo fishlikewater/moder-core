@@ -357,8 +357,11 @@
     },
     "sandboxInfo": {
       "type": "object", "required": ["available", "kind", "reason"],
+      "description": "由 Core 的真实平台适配器探测产生；available=false 时 reason 说明稳定原因，sandbox=platform 请求返回 sandbox_unavailable。kind 可能为 windows-appcontainer、linux-bubblewrap、macos-seatbelt 或 unsupported，并允许未来新增适配器值。",
       "properties": {
-        "available": { "type": "boolean" }, "kind": { "$ref": "#/$defs/text" }, "reason": { "$ref": "#/$defs/text" }
+        "available": { "type": "boolean" },
+        "kind": { "$ref": "#/$defs/text", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 128, "description": "available=true 时为空字符串；available=false 时为稳定的 fail-closed 原因。" }
       }
     },
     "model": {
