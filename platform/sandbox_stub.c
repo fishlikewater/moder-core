@@ -1266,8 +1266,8 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   system_drive[0] = sysroot[0] ? sysroot[0] : 'C';
   system_drive[1] = ':';
   system_drive[2] = 0;
-  size_t cap = (size_t)(wlen(sysroot) * 12 + wlen(workspace) * 8 +
-                        wlen(program) * 2 + 1024);
+  size_t cap = (size_t)(wlen(sysroot) * 16 + wlen(workspace) * 8 +
+                        wlen(program) * 2 + 2048);
   WCHAR *base = (WCHAR *)calloc(cap, sizeof(WCHAR));
   if (!base) {
     return 0;
@@ -1303,6 +1303,14 @@ static uint16_t *build_stripped_env_impl(const WCHAR *workspace, const WCHAR *pr
   wcat(p, sysroot);
   p += wlen(p) + 1;
   wcopy(p, L"PATHEXT=.COM;.EXE;.BAT;.CMD");
+  p += wlen(p) + 1;
+  wcopy(p, L"PSHOME=");
+  wcat(p, sysroot);
+  wcat(p, L"\\System32\\WindowsPowerShell\\v1.0");
+  p += wlen(p) + 1;
+  wcopy(p, L"PSModulePath=");
+  wcat(p, sysroot);
+  wcat(p, L"\\System32\\WindowsPowerShell\\v1.0\\Modules");
   p += wlen(p) + 1;
   wcopy(p, L"SystemDrive=");
   wcat(p, system_drive);
@@ -2038,7 +2046,6 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_test_force_env_failure(int32_t enabled)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -2177,41 +2184,6 @@ static void kill_group(pid_t pid) {
   }
 }
 
-#ifdef __linux__
-static int count_user_tasks(void) {
-  DIR *dir = opendir("/proc");
-  if (!dir) return -1;
-  uid_t uid = getuid();
-  int total = 0;
-  struct dirent *entry;
-  while ((entry = readdir(dir)) != 0) {
-    if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
-    char path[64];
-    snprintf(path, sizeof(path), "/proc/%s/status", entry->d_name);
-    FILE *file = fopen(path, "r");
-    if (!file) continue;
-    char line[256];
-    int matches = 0;
-    int threads = 1;
-    while (fgets(line, sizeof(line), file)) {
-      if (strncmp(line, "Uid:", 4) == 0) {
-        unsigned long real_uid = 0;
-        if (sscanf(line + 4, "%lu", &real_uid) == 1 && real_uid == (unsigned long)uid) {
-          matches = 1;
-        }
-      } else if (strncmp(line, "Threads:", 8) == 0) {
-        int parsed = 0;
-        if (sscanf(line + 8, "%d", &parsed) == 1 && parsed > 0) threads = parsed;
-      }
-    }
-    fclose(file);
-    if (matches) total += threads;
-  }
-  closedir(dir);
-  return total;
-}
-#endif
-
 static int add_ro_bind_if_exists(struct Argv *a, const char *src) {
   if (access(src, F_OK) != 0) return 0;
   if (argv_push(a, "--ro-bind") != 0) return -1;
@@ -2299,6 +2271,13 @@ static int build_linux_bwrap_argv(struct Argv *a, const char *bwrap, const char 
     }
   }
   if (argv_push(a, "--") != 0) return -1;
+  char ulimit_command[96];
+  snprintf(ulimit_command, sizeof(ulimit_command),
+           "ulimit -u %d || exit 126; exec \"$@\"", (int)max_processes + 1);
+  if (argv_push(a, "/bin/bash") != 0) return -1;
+  if (argv_push(a, "-c") != 0) return -1;
+  if (argv_push(a, ulimit_command) != 0) return -1;
+  if (argv_push(a, "moder-sandbox") != 0) return -1;
   if (argv_push(a, linux_shell_program(program)) != 0) return -1;
   if (shell_kind == 1) {
     if (argv_push(a, "-NoLogo") != 0 || argv_push(a, "-NoProfile") != 0 ||
@@ -2308,7 +2287,6 @@ static int build_linux_bwrap_argv(struct Argv *a, const char *bwrap, const char 
     if (argv_push(a, "-lc") != 0) return -1;
   }
   if (argv_push(a, command) != 0) return -1;
-  (void)max_processes;
   return 0;
 }
 
@@ -2650,26 +2628,6 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_start(
   g_last_start_error = 0;
   if (probe_unix_sandbox() != 0) return -4;
   if (max_processes < 1) return -2;
-#ifdef __linux__
-  int user_task_baseline = count_user_tasks();
-  if (user_task_baseline < 0) return -10;
-  struct rlimit nproc_limit;
-  /*
-   * Kernel RLIMIT_NPROC caps a fork burst for this sandbox user; one slot of
-   * headroom above max_processes lets the polling supervisor observe the
-   * overrun, terminate the tree and report process_limit_exceeded reliably.
-   */
-  rlim_t desired_nproc =
-      (rlim_t)user_task_baseline + (rlim_t)max_processes + (rlim_t)1;
-  struct rlimit inherited_limit;
-  if (getrlimit(RLIMIT_NPROC, &inherited_limit) == 0 &&
-      inherited_limit.rlim_max != RLIM_INFINITY &&
-      desired_nproc > inherited_limit.rlim_max) {
-    desired_nproc = inherited_limit.rlim_max;
-  }
-  nproc_limit.rlim_cur = desired_nproc;
-  nproc_limit.rlim_max = desired_nproc;
-#endif
   int slot = -1;
   for (int i = 0; i < 64; i++) {
     if (!g_slots[i]) {
@@ -2757,7 +2715,6 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_start(
   if (pid == 0) {
     setpgid(0, 0);
 #ifdef __linux__
-    if (setrlimit(RLIMIT_NPROC, &nproc_limit) != 0) _exit(126);
     prctl(PR_SET_PDEATHSIG, SIGKILL);
 #endif
     if (getppid() != parent_pid) _exit(127);

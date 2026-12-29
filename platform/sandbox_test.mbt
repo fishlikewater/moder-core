@@ -13,6 +13,8 @@ extern "C" fn moder_sandbox_test_state_file_count() -> Int32 =
 extern "C" fn moder_sandbox_test_force_env_failure(enabled : Int32) -> Int32 =
   "moder_sandbox_test_force_env_failure"
 
+let sandbox_test_lock : @async.Mutex = @async.Mutex()
+
 fn sandbox_test_restore_env(name : String, value : String?) -> Unit {
   match value {
     Some(original) => @env.set_env_var(name, original)
@@ -41,7 +43,9 @@ fn sandbox_test_shell_kind(program : String) -> Int {
   }
 }
 
-test "sandbox probe reports a stable capability" {
+async test "sandbox probe reports a stable capability" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   let capability = @platform.platform_sandbox_capability()
   let required = match @env.get_env_var("MODER_SANDBOX_REQUIRE_AVAILABLE") {
     Some(value) => value.trim() == "1"
@@ -59,6 +63,8 @@ test "sandbox probe reports a stable capability" {
 }
 
 async test "sandbox runner fails closed when adapter is forced unavailable" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   let original = @env.get_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE")
   @env.set_env_var("MODER_SANDBOX_FORCE_UNAVAILABLE", "1")
   defer {
@@ -136,7 +142,8 @@ fn windows_acl_entries(snapshot : String, path : String) -> String {
     let line = raw.trim().to_owned()
     if !line.is_empty() &&
       !line.has_prefix("Successfully processed") &&
-      !line.has_prefix("Failed processing") {
+      !line.has_prefix("Failed processing") &&
+      !entries.contains(line) {
       entries.push(line)
     }
   }
@@ -146,6 +153,8 @@ fn windows_acl_entries(snapshot : String, path : String) -> String {
 
 #cfg(platform="windows")
 async test "windows sandbox blocks workspace escape and network" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   let capability = @platform.platform_sandbox_capability()
   if !capability.available {
     let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-unavailable-"))
@@ -174,7 +183,8 @@ async test "windows sandbox blocks workspace escape and network" {
     }
     return
   }
-  let base = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-isolation-"))
+  let root = @platform.normalize_path(@fs.tmpdir(prefix="moder-sandbox-win-isolation-"))
+  let base = @platform.path_join(root, "base")
   let workspace = @platform.path_join(base, "ws")
   let outside = @platform.path_join(base, "outside")
   let session = @fs.tmpdir(prefix="moder-sandbox-win-session-")
@@ -182,7 +192,7 @@ async test "windows sandbox blocks workspace escape and network" {
   @fs.mkdir(@platform.to_os_path(outside), recursive=true, allow_existing=true)
   defer {
     @async.protect_from_cancel(async fn() {
-      sandbox_test_remove(base)
+      sandbox_test_remove(root)
       sandbox_test_remove(session)
     })
   }
@@ -324,6 +334,8 @@ async test "windows sandbox blocks workspace escape and network" {
 
 #cfg(platform="windows")
 async test "windows concurrent sandboxes isolate workspace grants per profile" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -395,6 +407,8 @@ async test "windows concurrent sandboxes isolate workspace grants per profile" {
 
 #cfg(platform="windows")
 async test "windows job object enforces limits and kills tree" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -503,7 +517,8 @@ async fn recovery_test_acl_entries(path : String) -> String {
     let line = raw.trim().to_owned()
     if !line.is_empty() &&
       !line.has_prefix("Successfully processed") &&
-      !line.has_prefix("Failed processing") {
+      !line.has_prefix("Failed processing") &&
+      !entries.contains(line) {
       entries.push(line)
     }
   }
@@ -513,6 +528,8 @@ async fn recovery_test_acl_entries(path : String) -> String {
 
 #cfg(platform="windows")
 async test "windows stale sandbox state is recovered after abnormal termination" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -570,6 +587,8 @@ async test "windows stale sandbox state is recovered after abnormal termination"
 
 #cfg(platform="windows")
 async test "windows stripped environment build failure rejects launch" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -611,6 +630,8 @@ async test "windows stripped environment build failure rejects launch" {
 
 #cfg(platform="linux")
 async test "linux sandbox blocks workspace escape and network" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -682,6 +703,8 @@ async test "linux sandbox blocks workspace escape and network" {
 
 #cfg(platform="linux")
 async test "linux sandbox enforces resource limits and kills descendants" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -782,6 +805,8 @@ async test "linux sandbox enforces resource limits and kills descendants" {
 
 #cfg(platform="linux")
 async test "linux sandbox kernel process limit caps a fork burst without polling" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   if !@platform.sandbox_available() {
     return
   }
@@ -834,7 +859,9 @@ async test "linux sandbox kernel process limit caps a fork burst without polling
 }
 
 #cfg(platform="linux")
-test "linux sandbox reports missing bwrap as unavailable" {
+async test "linux sandbox reports missing bwrap as unavailable" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   let original = @env.get_env_var("MODER_BWRAP")
   @env.set_env_var("MODER_BWRAP", "/nonexistent/moder-bwrap")
   @platform.sandbox_reset_probe_cache()
@@ -877,7 +904,9 @@ test "linux sandbox reports missing bwrap as unavailable" {
 }
 
 #cfg(platform="macos")
-test "macos sandbox remains fail closed when limits are not enforceable" {
+async test "macos sandbox remains fail closed when limits are not enforceable" {
+  sandbox_test_lock.acquire()
+  defer { sandbox_test_lock.release() }
   let capability = @platform.platform_sandbox_capability()
   assert_false(capability.available)
   assert_true(capability.reason.has_prefix("macos_"))
