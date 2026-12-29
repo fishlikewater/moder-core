@@ -9,5 +9,5 @@ import {
 
 options(
   "allow-experimental-packages": true,
-  "native-stub": ["sandbox_stub.c"],
+  "native-stub": ["sandbox_stub.c", "sandbox_test_hooks.c"],
 )

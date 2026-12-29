@@ -2452,7 +2452,7 @@ extern int32_t moonbit_utf8_encode_from_utf16(moonbit_string_t src, int32_t src_
 
 static int g_probe_state = -2;
 static int g_last_start_error = 0;
-static int g_test_proc_failure = 0;
+int moder_sandbox_proc_count_failure = 0;
 
 static char *dup_str(const char *s) {
   size_t n = strlen(s);
@@ -2774,7 +2774,7 @@ struct ProcEntry {
 };
 
 static int count_sandbox_processes(pid_t root, int limit) {
-  if (g_test_proc_failure) return -1;
+  if (moder_sandbox_proc_count_failure) return -1;
   DIR *dir = opendir("/proc");
   if (!dir) return -1;
   struct ProcEntry *entries = 0;
@@ -2789,8 +2789,20 @@ static int count_sandbox_processes(pid_t root, int limit) {
       break;
     }
     if (entry->d_name[0] < '0' || entry->d_name[0] > '9') continue;
+    char *end = 0;
+    errno = 0;
+    long parsed_pid = strtol(entry->d_name, &end, 10);
+    pid_t pid = (pid_t)parsed_pid;
+    if (errno != 0 || !end || *end != 0 || parsed_pid <= 0 || (long)pid != parsed_pid) {
+      failed = 1;
+      break;
+    }
     char path[64];
-    snprintf(path, sizeof(path), "/proc/%s/stat", entry->d_name);
+    int path_len = snprintf(path, sizeof(path), "/proc/%ld/stat", (long)pid);
+    if (path_len <= 0 || (size_t)path_len >= sizeof(path)) {
+      failed = 1;
+      break;
+    }
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
       if (errno == ENOENT || errno == ESRCH) continue;
@@ -2841,11 +2853,6 @@ static int count_sandbox_processes(pid_t root, int limit) {
       }
       entries = grown;
       capacity = next;
-    }
-    pid_t pid = (pid_t)atoi(entry->d_name);
-    if (pid <= 0) {
-      failed = 1;
-      break;
     }
     entries[count].pid = pid;
     entries[count].ppid = (pid_t)ppid;
@@ -3249,53 +3256,6 @@ MOONBIT_FFI_EXPORT int32_t moder_sandbox_cleanup(int32_t handle) {
   int slot = handle - 1;
   if (slot < 0 || slot >= 64 || !g_slots[slot]) return -1;
   cleanup_posix_slot(slot);
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_abandon(int32_t handle) {
-  (void)handle;
-  return -1;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_sweep_stale(void) {
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_state_file_count(void) {
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_force_env_failure(int32_t enabled) {
-  (void)enabled;
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_force_probe_failure(int32_t enabled) {
-  (void)enabled;
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_force_cleanup_failure(int32_t enabled) {
-  (void)enabled;
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_force_proc_failure(int32_t enabled) {
-  g_test_proc_failure = enabled != 0;
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_mark_current_pid_stale(void) {
-  return 0;
-}
-
-MODER_TEST_HELPER int32_t moder_sandbox_test_stripped_env_sorted(
-    moonbit_string_t workspace_mb, moonbit_string_t program_mb, moonbit_string_t ac_mb,
-    moonbit_string_t profile_mb) {
-  (void)workspace_mb;
-  (void)program_mb;
-  (void)ac_mb;
-  (void)profile_mb;
   return 0;
 }
 
