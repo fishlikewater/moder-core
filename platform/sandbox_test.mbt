@@ -1196,8 +1196,19 @@ async test "linux sandbox kernel process limit enforces strict total cap" {
   }
   let positive = @platform.sandbox_run_foreground(positive_request, fn() { false })
   assert_eq(positive.start_error, None)
-  assert_eq(positive.exit_code, 0)
   let positive_marks = @fs.read_text(@platform.path_join(workspace, "fork-cap.txt"))
+  if positive.exit_code != 0 {
+    fail(
+      "linux fork cap positive control failed: exit=" +
+      positive.exit_code.to_string() +
+      " process_limit_exceeded=" +
+      positive.process_limit_exceeded.to_string() +
+      " marks=" +
+      positive_marks.length().to_string() +
+      " output=" +
+      positive.output,
+    )
+  }
   assert_eq(positive_marks.length(), 40)
 }
 
