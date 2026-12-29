@@ -2767,6 +2767,7 @@ static int macos_probe_access(const char *profile, char *workspace, char *path, 
   pid_t pid = fork();
   if (pid == 0) {
     close(output[0]);
+    if (chdir("/") != 0) _exit(127);
     if (dup2(output[1], 1) < 0) _exit(127);
     close(output[1]);
     if (!diagnostics) {
@@ -3689,7 +3690,8 @@ static int start_macos_sandbox(
   int error = posix_spawn_file_actions_init(&actions);
   if (error != 0) { g_last_start_error = error; result = -5; goto done; }
   actions_ready = 1;
-  if ((error = posix_spawn_file_actions_adddup2(&actions, inputfd, 0)) != 0 ||
+  if ((error = posix_spawn_file_actions_addchdir_np(&actions, root)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, inputfd, 0)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, outfd, 1)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, outfd, 2)) != 0 ||
       (error = posix_spawn_file_actions_adddup2(&actions, ackfd, 3)) != 0) {
@@ -3712,15 +3714,16 @@ static int start_macos_sandbox(
       (error = posix_spawnattr_setsigmask(&attr, &empty)) != 0) {
     g_last_start_error = error; result = -5; goto done;
   }
-  char *args[16] = {"/usr/bin/sandbox-exec", "-D", parameter, "-p", profile, (char *)shell};
+  int posix_shell = strcmp(shell, "/bin/sh") == 0;
+  char *args[16] = {"/usr/bin/sandbox-exec", "-D", parameter, "-p", profile,
+                    posix_shell ? "/bin/bash" : (char *)shell};
   int argument = 6;
   if (strcmp(shell, "/bin/zsh") == 0) {
     args[argument++] = "-f";
   } else {
-    if (strcmp(shell, "/bin/bash") == 0) {
-      args[argument++] = "--noprofile";
-      args[argument++] = "--norc";
-    }
+    args[argument++] = "--noprofile";
+    args[argument++] = "--norc";
+    if (posix_shell) args[argument++] = "--posix";
     args[argument++] = "-p";
   }
   args[argument++] = "-c";

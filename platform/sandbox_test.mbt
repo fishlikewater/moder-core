@@ -1398,6 +1398,24 @@ async test "macos seatbelt isolates files network and environment" {
     assert_eq(allowed.start_error, None)
     assert_eq(allowed.exit_code, 0)
     assert_true(allowed.output.contains("NET_OK"))
+    for program in ["sh", "/bin/zsh"] {
+      let shell_request = {
+        ..request,
+        program,
+        command: "[ \"$PWD\" = \"$HOME\" ] && printf ready > shell-ok && printf ready",
+        output_path: @platform.path_join(session, "shell.log"),
+      }
+      let result = @platform.sandbox_run_foreground(shell_request, fn() { false })
+      if result.start_error is Some(message) {
+        let detail = try @fs.read_text(shell_request.output_path) catch { _ => "" }
+        fail(program + " " + message + ": " + detail)
+      }
+      assert_eq(result.exit_code, 0)
+      assert_eq(result.output, "ready")
+      let marker = @platform.path_join(workspace, "shell-ok")
+      assert_eq(@fs.read_text(marker), "ready")
+      @fs.remove(marker)
+    }
   })
 }
 
