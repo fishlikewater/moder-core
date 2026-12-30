@@ -128,13 +128,20 @@ jobs:
                       print([frame.get('symbol') for frame in thread.get('frames', [])[:12]])
           PY
 
-      - name: Test sandbox tool and protocol integration
-        run: |
-          moon test --target native -p moder/core/permissions
-          moon test --target native -p moder/core/tools
-          moon test --target native -p moder/core/protocol
-          moon test --target native -p moder/core/subagent
-          moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
+      - name: Test sandbox permissions
+        run: moon test --target native -p moder/core/permissions
+
+      - name: Test shell tools
+        run: moon test --target native -p moder/core/tools
+
+      - name: Test protocol integration
+        run: moon test --target native -p moder/core/protocol
+
+      - name: Test background integration
+        run: moon test --target native -p moder/core/subagent
+
+      - name: Test agent sandbox integration
+        run: moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
 
       - name: Run full native regression suite
         env:

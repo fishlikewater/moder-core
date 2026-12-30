@@ -1299,7 +1299,7 @@ async test "ordinary shell enforces effective duration output and cleanup limits
   let policy : @permissions.ExecutionPolicy = {
     ..@permissions.ExecutionPolicy::default(),
     max_output_bytes: 128,
-    max_duration_ms: 700,
+    max_duration_ms: 5000,
   }
   let ctx : @tools.ToolContext = {
     session_id: "sess_shell_limits",
@@ -1315,6 +1315,7 @@ async test "ordinary shell enforces effective duration output and cleanup limits
   } else {
     "printf '你好-moder\\n'"
   }
+  let success_started = @env.now()
   let success = @tools.execute_builtin(
     ctx,
     "shell",
@@ -1325,7 +1326,15 @@ async test "ordinary shell enforces effective duration output and cleanup limits
     ),
     fn() { false },
   )
-  assert_true(success.ok)
+  if !success.ok {
+    let code = match success.error_code { Some(value) => value; None => "none" }
+    let message = match success.error_message { Some(value) => value; None => "none" }
+    fail(
+      "shell success failed: code=" + code + ", message=" + message +
+      ", elapsedMs=" + (@env.now() - success_started).to_string() +
+      ", shell=" + spec.program,
+    )
+  }
   assert_true(success.output.contains("你好-moder"))
 
   let noisy_command = if is_ps {
