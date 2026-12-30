@@ -72,9 +72,11 @@ pub async fn terminate_process_tree_checked(
     } else {
       let script = "kill_tree() { for c in $(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p=\"$1\" '$2 == p { print $1 }'); do kill_tree \"$c\"; done; kill -9 \"$1\" 2>/dev/null || true; }; kill_tree " +
         pid_text +
-        "; if kill -0 " +
+        "; attempts=0; while [ \"$attempts\" -lt 20 ]; do if ! kill -0 " +
         pid_text +
-        " 2>/dev/null; then exit 1; fi; exit 0"
+        " 2>/dev/null; then exit 0; fi; state=$(ps -o stat= -p " +
+        pid_text +
+        " 2>/dev/null | awk '{print $1}'); case \"$state\" in Z*) exit 0 ;; esac; attempts=$((attempts+1)); sleep 0.05; done; exit 1"
       let result_opt : @process.ProcessResult? = try {
         Some(
           @process.run(
