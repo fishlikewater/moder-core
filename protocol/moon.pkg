@@ -23,4 +23,7 @@ import {
   "moonbitlang/core/test",
 } for "test"
 
-options("allow-experimental-packages": true)
+options(
+  "allow-experimental-packages": true,
+  "max-concurrent-tests": 1,
+)
