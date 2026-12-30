@@ -129,19 +129,19 @@ jobs:
           PY
 
       - name: Test sandbox permissions
-        run: moon test --target native -p moder/core/permissions
+        run: moon test --target native -p moder/core/permissions --no-parallelize
 
       - name: Test shell tools
-        run: moon test --target native -p moder/core/tools
+        run: moon test --target native -p moder/core/tools --no-parallelize
 
       - name: Test protocol integration
-        run: moon test --target native -p moder/core/protocol
+        run: moon test --target native -p moder/core/protocol --no-parallelize
 
       - name: Test background integration
-        run: moon test --target native -p moder/core/subagent
+        run: moon test --target native -p moder/core/subagent --no-parallelize
 
       - name: Test agent sandbox integration
-        run: moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool"
+        run: moon test --target native -p moder/core/agent -f "execute_tool_call carries platform sandbox policy into shell tool" --no-parallelize
 
       - name: Run full native regression suite
         env:

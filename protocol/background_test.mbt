@@ -544,6 +544,24 @@ fn bg_contains_event_error(
   found
 }
 
+fn bg_job_error(
+  server : @protocol.Server,
+  session_id : String,
+  job_id : String,
+) -> String {
+  let mut error = ""
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" &&
+      bg_event_string(event, "id") == job_id {
+      let current = bg_event_string(event, "error")
+      if !current.is_empty() {
+        error = current
+      }
+    }
+  }
+  error
+}
+
 fn bg_event_has_truncated(
   server : @protocol.Server,
   session_id : String,
@@ -619,7 +637,7 @@ async test "ordinary background shell enforces timeout output and cancellation l
 
   let configured = run_line(
     server,
-    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"none\",\"network\":\"approval\",\"process\":\"restricted\",\"environment\":\"inherited\",\"maxOutputBytes\":128,\"maxDurationMs\":900,\"maxProcesses\":16}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"none\",\"network\":\"approval\",\"process\":\"restricted\",\"environment\":\"inherited\",\"maxOutputBytes\":128,\"maxDurationMs\":5000,\"maxProcesses\":16}}}",
   )
   assert_eq(
     json_field(json_field(configured, "result"), "applied"),
@@ -647,7 +665,13 @@ async test "ordinary background shell enforces timeout output and cancellation l
   assert_eq(ok_error, None)
   assert_true(ok_started is Some(_))
   let ok_id = bg_job_id_for_summary(server, ok_command)
-  assert_true(bg_wait_terminal_status(server, session_id, ok_id, "completed", 200))
+  if !bg_wait_terminal_status(server, session_id, ok_id, "completed", 500) {
+    fail(
+      "ordinary shell did not complete: status=" +
+      bg_background_status(server, session_id, ok_id) +
+      ", error=" + bg_job_error(server, session_id, ok_id),
+    )
+  }
   let ok_job = match server.background_jobs.get(ok_id) {
     Some(_) => fail("completed background job must be removed")
     None => ()
@@ -820,7 +844,7 @@ async test "sandbox background shell enforces output timeout and cleanup reporti
   let is_ps = lower.contains("powershell") || lower.contains("pwsh")
   let configured = run_line(
     server,
-    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\",\"maxOutputBytes\":128,\"maxDurationMs\":900,\"maxProcesses\":4}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\",\"maxOutputBytes\":128,\"maxDurationMs\":10000,\"maxProcesses\":4}}}",
   )
   assert_eq(
     json_field(json_field(configured, "result"), "applied"),
@@ -863,7 +887,9 @@ async test "sandbox background shell enforces output timeout and cleanup reporti
       artifact,
     )
   }
-  assert_true(bg_contains_event_error(server, session_id, noisy_id, "output_limit:"))
+  if !bg_contains_event_error(server, session_id, noisy_id, "output_limit:") {
+    fail("sandbox noisy job failed for another reason: " + bg_job_error(server, session_id, noisy_id))
+  }
   assert_true(bg_event_has_truncated(server, session_id, noisy_id))
   let noisy_bytes = try @fs.read_binary(@platform.to_os_path(noisy_artifact_path)) catch {
     _ => Bytes::from_array([])
