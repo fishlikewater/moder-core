@@ -597,6 +597,10 @@ tar -xzf moder-core-0.1.9-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                     <td><code>turn/start|interrupt|retry|edit</code> <code>goal/set|pause|resume|clear</code></td>
                   </tr>
                   <tr>
+                    <td>运行时可靠性</td>
+                    <td><code>runtimeInfo</code> 探测超时、Shell 限额、运行预算、Goal 调整与完成；<code>requestOptions.timeouts</code> 分层超时，<code>usage/updated.usageComplete</code> 标记用量完整性，<code>turnInfo.completionDetails</code> 表达截断/拒绝/断流，<code>sessionInfo.historyRevision</code> 与 <code>rewindPreview</code> 支持安全续读/回滚，<code>turn/start|edit|retry</code> 的 <code>idempotencyKey</code> 跨重启去重。Goal 支持 <code>effectiveLimits</code>、<code>limitSources</code>、<code>budget</code> 与运行中调额；<code>workspace/configure.executionEnforcement</code> 说明普通/沙箱真实边界，前后台 Shell 统一时长与字节输出上限。</td>
+                  </tr>
+                  <tr>
                     <td>媒体（统一适配）</td>
                     <td><code>media/capabilities</code> <code>media/generate|status|cancel</code> <code>media/edit|variation|video</code>（未支持时返回 <code>-32008</code>）· 统一 <code>kind</code>/<code>operation</code>/<code>inputs</code>/<code>constraints</code>/<code>idempotencyKey</code>/<code>providerOptions</code>，Provider 通过 <code>imageModels</code> 或 <code>mediaModels</code> 声明能力与 <code>optionsSchema</code>。能力声明只暴露 Adapter 实际支持的 <code>constraints</code> 与过滤后的选项，未支持的约束或选项在创建任务前返回 <code>-32602</code>。Core 与 Adapter 隔离原生协议、校验扩展参数并物化 artifact；异步任务按 <code>pollAfterMs</code> 自动轮询，handle 与取消终态完整持久化，同一 key 幂等重放且不受配置选项顺序影响；错误与持久化快照统一脱敏 URL、Base64 与密钥。重启后活动任务标记 <code>expired</code> 而不重复提交。当前内置真实适配器为 OpenAI-compatible 图片生成，视频与编辑类能力未接入时稳定拒绝；<code>image_generate</code> 使用同一 Adapter Registry。<a href="https://github.com/fishlikewater/moder-core/blob/main/fixtures/mbp/media.json">查看请求与事件示例</a></td>
                   </tr>

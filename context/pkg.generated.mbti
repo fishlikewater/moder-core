@@ -34,6 +34,8 @@ pub fn latest_turn_events(Array[@session.SessionEvent]) -> Array[@session.Sessio
 
 pub fn message_from_completed(@json.Json) -> @json.Json?
 
+pub fn plan_compaction(Array[@session.SessionEvent], Int32, Int32, Bool) -> (String, Int32)?
+
 pub fn skills_catalog_block(String) -> PromptBlock
 
 pub fn workspace_instructions_block(String) -> PromptBlock

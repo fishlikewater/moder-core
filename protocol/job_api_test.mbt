@@ -1019,7 +1019,7 @@ async test "session delete surfaces cascade persistence failure and preserves th
   )
 }
 
-async test "completion persistence failure stays terminal in memory and recovers truthfully" {
+async test "completion persistence failure replays the first decision after restart" {
   let root = @fs.tmpdir(prefix="moder-protocol-complete-persist-fail-")
   defer {
     @async.protect_from_cancel(async fn() {
@@ -1051,16 +1051,14 @@ async test "completion persistence failure stays terminal in memory and recovers
   )
   @test.assert_eq(
     json_string_field(json_field(memory_status, "result"), "status"),
-    "completed",
+    "running",
   )
   let repeated_cancel = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"job/cancel\",\"params\":{\"jobId\":\"" + turn_id + "\",\"reason\":\"late\"}}",
   )
-  @test.assert_eq(
-    json_field(json_field(repeated_cancel, "result"), "cancelled"),
-    Json::boolean(false),
-  )
+  @test.assert_eq(json_error_code(repeated_cancel), -32603)
+  let _ = try @fs.remove(tmp_path, recursive=true, allow_missing=true) catch { _ => () }
   let restarted = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
   let _ = run_line(restarted, init_request(7))
   let recovered = run_line(
@@ -1068,16 +1066,7 @@ async test "completion persistence failure stays terminal in memory and recovers
     "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"job/status\",\"params\":{\"jobId\":\"" + turn_id + "\"}}",
   )
   let result = json_field(recovered, "result")
-  @test.assert_eq(json_string_field(result, "status"), "failed")
-  @test.assert_eq(
-    json_string_field(json_field(result, "recovery"), "code"),
-    "core_restart",
-  )
-  @test.assert_eq(
-    json_string_field(json_field(result, "recovery"), "previousStatus"),
-    "queued",
-  )
-  let _ = try @fs.remove(tmp_path, recursive=true, allow_missing=true) catch { _ => () }
+  @test.assert_eq(json_string_field(result, "status"), "completed")
 }
 
 fn job_test_count_kind(jobs : Array[Json], kind : String, status : String) -> Int {

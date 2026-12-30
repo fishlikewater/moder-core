@@ -254,6 +254,35 @@ fn schema_test_validate(
                 return Some(
                   schema_test_error(path, "does not match pattern"),
                 )
+              } else if pattern == "^host/" {
+                if !text.has_prefix("host/") {
+                  return Some(
+                    schema_test_error(path, "does not match pattern"),
+                  )
+                }
+              } else if pattern == "^m-[1-9][0-9]*$" {
+                let chars = text.to_array()
+                let mut valid = chars.length() >= 3 && chars[0].to_int() == 109 &&
+                  chars[1].to_int() == 45
+                if valid {
+                  let first_digit = chars[2].to_int()
+                  if first_digit < 49 || first_digit > 57 {
+                    valid = false
+                  }
+                  let mut index = 3
+                  while index < chars.length() && valid {
+                    let digit = chars[index].to_int()
+                    if digit < 48 || digit > 57 {
+                      valid = false
+                    }
+                    index += 1
+                  }
+                }
+                if !valid {
+                  return Some(
+                    schema_test_error(path, "does not match pattern"),
+                  )
+                }
               }
             _ => ()
           }
@@ -486,6 +515,58 @@ fn schema_test_is_media_completed_for(
   match schema_test_notification_job_id(frame) {
     Some(value) => value == first_id || value == second_id
     None => false
+  }
+}
+
+async test "stream termination schema preserves old frames and restricts extension reasons" {
+  let root = @json.parse(@fs.read_text(schema_test_locate()))
+  let contract = schema_test_field(schema_test_field(root, "$defs"), "completed")
+  let legacy : Json = { "turnId": "turn_old", "stopReason": "end_turn" }
+  assert_true(schema_test_valid(root, contract, legacy, "completed"))
+  let partial : Json = {
+    "turnId": "turn_cut", "stopReason": "error",
+    "completionDetails": { "reason": "length", "providerReason": "max_tokens", "partial": true, "canContinue": true },
+    "partialMessage": { "status": "failed", "text": "partial text" },
+  }
+  assert_true(schema_test_valid(root, contract, partial, "completed"))
+  let invalid : Json = {
+    "turnId": "turn_cut", "stopReason": "error",
+    "completionDetails": { "reason": "length", "providerReason": "private-value", "partial": true, "canContinue": true },
+  }
+  assert_false(schema_test_valid(root, contract, invalid, "completed"))
+}
+
+async test "request options schema distinguishes named tools and structured formats" {
+  let root = @json.parse(@fs.read_text(schema_test_locate()))
+  let contract = schema_test_field(schema_test_field(root, "$defs"), "providerRequestOptions")
+  let valid : Array[Json] = [
+    {},
+    { "toolChoice": "auto", "responseFormat": { "type": "text" } },
+    { "timeouts": { "connectMs": 1, "firstContentMs": 2, "idleMs": 3, "totalMs": 4 } },
+    { "toolChoice": { "name": "lookup" }, "responseFormat": { "type": "json_object" } },
+    {
+      "toolChoice": { "type": "function", "function": { "name": "lookup" } },
+      "responseFormat": {
+        "type": "json_schema",
+        "json_schema": { "name": "answer", "strict": true, "schema": { "type": "object" } },
+      },
+    },
+  ]
+  for options in valid {
+    @test.assert_eq(schema_test_valid(root, contract, options, "requestOptions"), true)
+  }
+  let invalid : Array[Json] = [
+    { "toolChoice": {} },
+    { "toolChoice": { "name": "first", "function": { "name": "second" } } },
+    { "toolChoice": { "function": { "name": "  " } } },
+    { "responseFormat": { "type": "json_schema", "json_schema": { "name": "answer" } } },
+    { "responseFormat": { "type": "json_schema", "json_schema": { "name": "answer", "schema": {}, "strict": 1 } } },
+    { "responseFormat": { "type": "text", "unmapped": true } },
+    { "timeouts": { "idleMs": 0 } },
+    { "maxOutputTokens": 2147483648 },
+  ]
+  for options in invalid {
+    @test.assert_eq(schema_test_valid(root, contract, options, "requestOptions"), false)
   }
 }
 

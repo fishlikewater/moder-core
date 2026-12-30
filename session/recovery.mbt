@@ -78,6 +78,11 @@ fn SessionStore::with_partial_message(
   }
   let result = fields.copy()
   result.set("partialMessage", partial_message(status, draft.text.to_string()))
+  if fields.get("completionDetails") is Some(Object(details)) {
+    let updated = details.copy()
+    updated.set("partial", Json::boolean(true))
+    result.set("completionDetails", Json::object(updated))
+  }
   Json::object(result)
 }
 
@@ -124,17 +129,23 @@ async fn SessionStore::recover_turn(
   let path = self.draft_path(session_id)
   if open_turn(events) is Some((turn_id, boundary)) {
     let text = read_checkpoint(path, turn_id, boundary, meta.last_seq)
+    let cancelled = match self.job_history.get(turn_id) {
+      Some(snapshot) => job_snapshot_status(snapshot) == Some("cancelled")
+      None => false
+    }
     let entries : Array[(String, Json)] = [
       ("turnId", Json::string(turn_id)),
-      ("stopReason", Json::string("error")),
-      ("error", make_json_object([
+      ("stopReason", Json::string(if cancelled { "cancelled" } else { "error" })),
+    ]
+    if !cancelled {
+      entries.push(("error", make_json_object([
         ("code", Json::string("turn_interrupted")),
         ("message", Json::string("上次运行意外中断，回合未完成，请重新发起请求。")),
         ("retryable", Json::boolean(false)),
-      ])),
-    ]
+      ])))
+    }
     if !text.is_empty() {
-      entries.push(("partialMessage", partial_message("interrupted", text)))
+      entries.push(("partialMessage", partial_message(if cancelled { "cancelled" } else { "interrupted" }, text)))
     }
     let data = make_json_object(entries)
     if self.append_durable(meta, events, "turn/completed", data, false) is None { return false }
@@ -147,6 +158,9 @@ async fn SessionStore::recover_turn(
     self.recoveries.set(session_id, Json::object(recovery))
   }
   let _ = try @fs.remove(@platform.to_os_path(path), allow_missing=true) catch { _ => () }
+  let previous_status = meta.status
   meta.status = "idle"
-  self.save_meta_file(meta)
+  if self.save_meta_file(meta) { return true }
+  meta.status = previous_status
+  false
 }

@@ -23,6 +23,8 @@ pub fn parse_session_event(String) -> SessionEvent?
 
 pub fn parse_session_meta(String) -> SessionMeta?
 
+pub fn run_limit_names() -> Array[String]
+
 pub fn usage_from_events(Array[SessionEvent]) -> Usage
 
 // Errors
@@ -43,6 +45,7 @@ pub(all) struct Goal {
   objective : String
   created_at : UInt64
   updated_at : UInt64
+  limits : RunLimits
 }
 pub fn Goal::to_json(Self) -> @json.Json
 
@@ -66,6 +69,32 @@ pub(all) struct ReplayResult {
   last_durable_seq : Int32
   recovery : @json.Json?
 }
+
+pub(all) struct RunBudget {
+  turns : Int32
+  model_requests : Int32
+  tool_calls : Int32
+  total_tokens : Int32
+  reserved_tokens : Int32
+  elapsed_ms : Int32
+  active_since : UInt64?
+  concurrent_subagents : Int32
+  usage_complete : Bool
+  reason : String?
+  limit : String?
+  last_failure_hash : String?
+  repeated_failures : Int32
+}
+pub fn RunBudget::empty() -> Self
+pub fn RunBudget::storage_json(Self) -> @json.Json
+pub fn RunBudget::to_json(Self) -> @json.Json
+
+pub(all) struct RunLimits {
+  values : Map[String, Int32]
+}
+pub fn RunLimits::empty() -> Self
+pub fn RunLimits::parse(@json.Json, Bool) -> Result[Self, String]
+pub fn RunLimits::to_json(Self) -> @json.Json
 
 pub(all) struct SessionEvent {
   seq : Int32
@@ -93,11 +122,16 @@ pub(all) struct SessionMeta {
   mut last_seq : Int32
   mut last_durable_seq : Int32?
   max_steps : Int32
+  run_limits : RunLimits
+  mut run_budget : RunBudget
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
   tool_sources : Array[String]?
 }
+pub fn SessionMeta::effective_limits(Self) -> (Map[String, Int32], Map[String, String])
+pub fn SessionMeta::effective_limits_for_goal(Self, Goal) -> (Map[String, Int32], Map[String, String])
+pub fn SessionMeta::goal_json(Self, Goal) -> @json.Json
 pub fn SessionMeta::to_json(Self) -> @json.Json
 
 pub(all) struct SessionStore {
@@ -111,10 +145,15 @@ pub(all) struct SessionStore {
   reservations : Map[String, Int32]
   recoveries : Map[String, @json.Json]
   drafts : Map[String, StreamDraft]
+  blocked_turns : Map[String, Bool]
+  pending_turns : Map[String, String]
+  history_states : Map[String, @json.Json]
   lock : @async.Mutex
 }
+pub async fn SessionStore::accept_turn(Self, String, String, (String, @json.Json)?, Array[SessionEvent]?, Int32?) -> Bool
 pub async fn SessionStore::append_event(Self, String, String, @json.Json) -> SessionEvent?
 pub async fn SessionStore::append_session_updated(Self, String) -> SessionEvent?
+pub async fn SessionStore::commit_turn(Self, String, String, @json.Json, usage? : @json.Json) -> SessionEvent?
 pub async fn SessionStore::create(Self, SessionMeta) -> Bool
 pub async fn SessionStore::delete(Self, String) -> Bool
 pub async fn SessionStore::ensure_loaded(Self) -> Unit
@@ -123,6 +162,7 @@ pub fn SessionStore::exists(Self, String) -> Bool
 pub fn SessionStore::find_job_snapshot(Self, String) -> @json.Json?
 pub async fn SessionStore::fork(Self, SessionMeta, Array[SessionEvent]) -> Bool
 pub fn SessionStore::get_meta(Self, String) -> SessionMeta?
+pub fn SessionStore::history_revision(Self, String) -> Int32
 pub fn SessionStore::job_snapshots(Self, String?) -> Array[@json.Json]
 pub fn SessionStore::latest_context(Self, String) -> @json.Json?
 pub async fn SessionStore::list(Self, String?, Int32) -> Array[SessionMeta]
@@ -133,7 +173,10 @@ pub async fn SessionStore::record_job_snapshot_best_effort(Self, @json.Json, Str
 pub async fn SessionStore::record_job_snapshots(Self, Array[JobSnapshotUpdate]) -> JobRecordOutcome
 pub async fn SessionStore::remember_job_terminal(Self, @json.Json) -> Bool
 pub async fn SessionStore::replace_events(Self, String, Array[SessionEvent]) -> Bool
+pub fn SessionStore::rewritten_from_seq(Self, String) -> Int32?
 pub fn SessionStore::session_dir_path(Self, String) -> String
+pub fn SessionStore::turn_commit_blocked(Self, String) -> Bool
+pub fn SessionStore::turn_receipt(Self, String, String) -> @json.Json?
 pub async fn SessionStore::update_meta(Self, String) -> Bool
 pub fn SessionStore::usage(Self, String) -> Usage
 

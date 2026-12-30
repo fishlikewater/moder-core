@@ -1,3 +1,63 @@
+async test "stream termination blocks truncated tool handoff and isolates its draft" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let requests : Array[String] = []
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_, conn) {
+        requests.push(conn.text.read_all())
+        conn.send_response(200, "OK")
+        if requests.length() == 1 {
+          conn.text.write("data: {\"choices\":[{\"delta\":{\"content\":\"DO_NOT_REPLAY\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_bad\",\"function\":{\"name\":\"glob\",\"arguments\":\"{\\\"pattern\\\":\\\"*\\\"}\"}}]},\"finish_reason\":\"length\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3}}\n\ndata: [DONE]\n\n")
+        } else {
+          conn.text.write("data: {\"choices\":[{\"delta\":{\"content\":\"independent\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        }
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-truncated-tool-")
+    defer { @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+    }) }
+    let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+    let _ = agent_bg_line(server, agent_bg_init_line(@platform.normalize_path(root)))
+    let _ = agent_bg_line(server, agent_bg_provider_line(upstream.local_addr().port))
+    let _ = agent_bg_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_cut\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"titleGenerationEnabled\":false}}")
+    for index in 0..<2 {
+      let _ = agent_bg_line(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_cut\",\"input\":{\"text\":\"hello\"}}}")
+      guard server.take_pending_turn() is Some(job) else { fail("missing turn") }
+      assert_true(@agent.run_turn_chain(server, job))
+      assert_eq(requests.length(), index + 1)
+    }
+    let events = server.events("sess_cut")
+    assert_false(requests[1].contains("DO_NOT_REPLAY"))
+    assert_eq(events.count_if(event => event.method_name == "tool/started"), 0)
+    assert_eq(events.count_if(event => event.method_name == "message/completed"), 1)
+    let completions = events.filter(event => event.method_name == "turn/completed")
+    assert_eq(completions.length(), 2)
+    let failed = completions[0].data
+    assert_eq(responses_test_string(failed, "stopReason"), "error")
+    let details = agent_bg_json_field(failed, "completionDetails")
+    assert_eq(responses_test_string(details, "reason"), "length")
+    assert_eq(responses_test_string(details, "providerReason"), "length")
+    assert_eq(agent_bg_json_field(details, "partial"), Json::boolean(true))
+    assert_eq(agent_bg_json_field(details, "canContinue"), Json::boolean(true))
+    assert_eq(responses_test_string(agent_bg_json_field(failed, "partialMessage"), "text"), "DO_NOT_REPLAY")
+    let usage_events = events.filter(event => event.method_name == "usage/updated")
+    assert_eq(usage_events.length(), 2)
+    let usage_data = usage_events[0].data
+    let turn_usage = agent_bg_json_field(usage_data, "turnUsage")
+    assert_eq(agent_bg_json_field(turn_usage, "inputTokens"), @protocol.json_int(9))
+    assert_eq(agent_bg_json_field(turn_usage, "outputTokens"), @protocol.json_int(3))
+    assert_eq(agent_bg_json_field(usage_data, "usageComplete"), Json::boolean(true))
+    assert_eq(agent_bg_json_field(usage_events[1].data, "usageComplete"), Json::boolean(false))
+    assert_eq(responses_test_string(completions[1].data, "stopReason"), "end_turn")
+    let success = agent_bg_json_field(completions[1].data, "completionDetails")
+    assert_eq(responses_test_string(success, "reason"), "end_turn")
+    assert_eq(responses_test_string(success, "providerReason"), "stop")
+    assert_eq(agent_bg_json_field(success, "partial"), Json::boolean(false))
+  })
+}
+
 async test "failed truncated and cancelled streams retain text without sending it back" {
   @async.with_task_group(group => {
     let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
@@ -62,6 +122,11 @@ async test "failed truncated and cancelled streams retain text without sending i
     assert_eq(events.count_if(event => event.method_name == "message/completed"), 1)
     for index, reason in ["error", "error", "cancelled", "end_turn"] {
       assert_eq(responses_test_string(completions[index], "stopReason"), reason)
+      let details = agent_bg_json_field(completions[index], "completionDetails")
+      let expected = ["error", "stream_interrupted", "cancelled", "end_turn"]
+      assert_eq(responses_test_string(details, "reason"), expected[index])
+      assert_eq(agent_bg_json_field(details, "partial"), Json::boolean(index != 3))
+      assert_eq(agent_bg_json_field(details, "canContinue"), Json::boolean(index == 1))
       if reason == "end_turn" {
         assert_eq(stored[index].data.stringify().contains("partialMessage"), false)
       } else {

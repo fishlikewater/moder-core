@@ -46,6 +46,30 @@ test "context budget includes prompt tools history and image estimate" {
   assert_true(budget.to_json().stringify().contains("\"imageCount\":1"))
 }
 
+test "turn budget reserves the effective output without mutating the model" {
+  let model : @model.ProviderModel = {
+    id: "m1", context_window: 8192, max_output: 1024, capabilities: [],
+  }
+  let config : @model.ProviderConfig = {
+    id: "p1", kind: "openai-responses", base_url: "", api_key: "",
+    models: [model], headers: Map([]),
+  }
+  let meter = @context.ContextMeter::new()
+  for kind in ["openai-compatible", "openai-responses", "anthropic"] {
+    let provider = { ..config, kind }
+    guard provider.compile_agent_request("m1", [], Some({ "maxOutputTokens": 23 })) is Ok(request) else {
+      fail("expected valid maxOutputTokens")
+    }
+    let budget = meter.budget(100, 20, request.context_model)
+    assert_eq(budget.reserved_output_tokens, 23)
+    assert_eq(budget.remaining_tokens, 8192 - 23 - 120)
+    guard provider.compile_agent_request("m1", [], None) is Ok(default_request) else {
+      fail("expected legacy request")
+    }
+    assert_eq(meter.budget(100, 20, default_request.context_model).reserved_output_tokens, 1024)
+  }
+}
+
 test "context budget reconciles provider input tokens without changing window" {
   let model = @model.ProviderModel::{
     id: "model",

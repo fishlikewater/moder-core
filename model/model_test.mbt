@@ -1,3 +1,142 @@
+async fn recorded_stream(kind : String, body : String) -> @model.ModelOutcome {
+  let mut outcome : @model.ModelOutcome = Cancelled
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_, conn) {
+        let _ = conn.text.read_all()
+        conn.send_response(200, "OK")
+        conn.text.write(body)
+        conn.end_response()
+      })
+    })
+    let config = retry_test_config(upstream.local_addr().port)
+    outcome = @model.stream_chat(
+      { ..config, kind }, "m1", "hello", "",
+      async fn(_, _) { @async.sleep(0) }, () => false,
+    )
+  })
+  outcome
+}
+
+async test "stream termination keeps explicit failure ahead of transport completion" {
+  for (kind, body, code) in [
+    ("openai-compatible", "data: {\"choices\":[{\"delta\":{\"content\":\"half\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", "length"),
+    ("openai-compatible", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", "content_filter"),
+    ("openai-compatible", "data: {\"choices\":[{\"delta\":{\"refusal\":\"no\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", "refusal"),
+    ("openai-compatible", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", "incomplete_tool_call"),
+    ("openai-compatible", "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"function\":{\"name\":\"glob\",\"arguments\":\"{\\\"pattern\\\":\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", "incomplete_tool_call"),
+    ("anthropic", "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":13}}\n\ndata: {\"type\":\"message_stop\"}\n\n", "max_tokens"),
+    ("anthropic", "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n", "model_context_window_exceeded"),
+    ("anthropic", "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n", "refusal"),
+    ("openai-responses", "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":17,\"output_tokens\":3}}}\n\n", "max_output_tokens"),
+    ("openai-responses", "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"}}}\n\n", "content_filter"),
+    ("openai-responses", "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"opaque-private-value\"}}}\n\n", "response_incomplete"),
+    ("openai-responses", "data: {\"type\":\"response.refusal.delta\",\"delta\":\"no\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n", "refusal"),
+    ("openai-responses", "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"no\"}]}]}}\n\n", "refusal"),
+    ("openai-responses", "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"over limit\"}}}\n\n", "context_length_exceeded"),
+  ] {
+    let error = match recorded_stream(kind, body) {
+      Failed(error) => error
+      FailedWithUsage(error, _) => error
+      _ => fail(kind + " reported success for " + code)
+    }
+    @test.assert_eq(error.provider_code, Some(code))
+    @test.assert_eq(error.retryable, false)
+    @test.assert_eq(error.message.contains("opaque-private-value"), false)
+  }
+}
+
+async test "stream termination keeps usage embedded in the last text frame" {
+  let frame = "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":18,\"completion_tokens\":6}}\n\n"
+  guard recorded_stream("openai-compatible", frame) is Ok(result) else { fail("missing terminal result") }
+  assert_eq(result.input_tokens, 18)
+  assert_eq(result.output_tokens, 6)
+  assert_eq(result.text, "done")
+}
+
+async test "stream failure preserves usage received before the failure" {
+  let body = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":19,\"completion_tokens\":4}}\n\ndata: {\"error\":{\"message\":\"stream broke\"}}\n\n"
+  match recorded_stream("openai-compatible", body) {
+    FailedWithUsage(failure, usage) => {
+      @test.assert_eq(failure.status, 200)
+      @test.assert_eq(usage.input_tokens, 19)
+      @test.assert_eq(usage.output_tokens, 4)
+      @test.assert_eq(usage.complete, true)
+    }
+    Failed(_) => @test.fail("stream usage was discarded")
+    _ => @test.fail("expected stream failure")
+  }
+}
+
+async test "stream cancellation preserves usage received before cancellation" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        conn.send_response(200, "OK")
+        conn.text.write("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\n")
+        conn.flush_partial_data()
+        @async.sleep(20)
+        conn.text.write("data: {\"choices\":[{\"delta\":{\"content\":\"late\"}}]}\n\n")
+        conn.flush_partial_data()
+        @async.sleep(100)
+        conn.end_response()
+      })
+    })
+    let config : @model.ProviderConfig = {
+      id: "p_cancel_usage",
+      kind: "openai-compatible",
+      base_url: "http://127.0.0.1:" + upstream.local_addr().port.to_string(),
+      api_key: "sk-test",
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+      headers: Map([]),
+    }
+    let mut cancelled = false
+    let outcome = @model.stream_chat(
+      config,
+      "m1",
+      "hello",
+      "",
+      async fn(channel, _delta) {
+        if channel == "text" { cancelled = true }
+        @async.sleep(0)
+      },
+      fn() { cancelled },
+    )
+    match outcome {
+      CancelledWithUsage(usage) => {
+        @test.assert_eq(usage.input_tokens, 12)
+        @test.assert_eq(usage.output_tokens, 3)
+        @test.assert_eq(usage.complete, true)
+      }
+      _ => @test.fail("expected cancellation with provider usage")
+    }
+  })
+}
+
+async test "stream termination supports explicit empty and inline Anthropic tool inputs" {
+  for input in ["{}", "{\"path\":\"a.txt\"}"] {
+    let stream = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"c1\",\"name\":\"read_file\",\"input\":" + input + "}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+    guard recorded_stream("anthropic", stream) is Ok(step) else { fail("complete input rejected") }
+    assert_eq(step.tool_calls.length(), 1)
+    assert_eq(step.tool_calls[0].arguments, input)
+  }
+}
+
+async test "stream termination preserves usage and accepts complete tool calls" {
+  let chat = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":14,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n"
+  guard recorded_stream("openai-compatible", chat) is Ok(result) else { fail("chat stop") }
+  @test.assert_eq(result.text, "ok")
+  @test.assert_eq(result.input_tokens, 14)
+  @test.assert_eq(result.output_tokens, 7)
+  let tool = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"glob\",\"input\":{}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"pattern\\\":\\\"*\\\"}\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":7}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+  guard recorded_stream("anthropic", tool) is Ok(step) else { fail("tool handoff") }
+  @test.assert_eq(step.tool_calls.length(), 1)
+  @test.assert_eq(step.tool_calls[0].name, "glob")
+  @test.assert_eq(step.output_tokens, 7)
+}
+
 test "openai SSE data parses text reasoning usage done and error" {
   match @model.openai_parse_data("{\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}") {
     TextDelta(text) => @test.assert_eq(text, "你好")
@@ -1003,6 +1142,10 @@ async test "stream_chat does not retry retryable stream failure after emitted de
     )
     match outcome {
       Failed(failure) => {
+        @test.assert_eq(failure.status, 200)
+        @test.assert_eq(failure.retryable, true)
+      }
+      FailedWithUsage(failure, _) => {
         @test.assert_eq(failure.status, 200)
         @test.assert_eq(failure.retryable, true)
       }

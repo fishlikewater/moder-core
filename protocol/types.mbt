@@ -60,6 +60,22 @@ pub fn json_int(value : Int) -> Json {
   Json::number(value.to_double(), repr=value.to_string())
 }
 
+fn completion_details(stop_reason : String, provider_reason : String?) -> Json {
+  let mut reason = stop_reason
+  let fields : Map[String, Json] = Map([])
+  if provider_reason is Some(code) && @model.completion_reason(code) is Some(normalized) &&
+    ((stop_reason == "error" && normalized != "end_turn" && normalized != "tool_call") ||
+    (stop_reason == "end_turn" && normalized == "end_turn")) {
+    reason = normalized
+    fields.set("providerReason", Json::string(code))
+  }
+  fields.set("reason", Json::string(reason))
+  fields.set("partial", Json::boolean(false))
+  fields.set("canContinue", Json::boolean(reason == "length" || reason == "stream_interrupted" ||
+    (reason == "incomplete" && provider_reason != Some("incomplete_tool_call"))))
+  Json::object(fields)
+}
+
 pub fn provider_error_data(failure : @model.ProviderFailure) -> Map[String, Json] {
   let data : Map[String, Json] = Map([
     ("status", json_int(failure.status)),

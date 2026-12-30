@@ -26,6 +26,23 @@ pub(all) struct ProviderRequestOptions {
   response_format : Json?
   prompt_cache : String?
   parallel_tool_calls : Bool?
+  timeouts : RequestTimeouts?
+}
+
+pub(all) struct RequestTimeouts {
+  connect_ms : Int
+  first_content_ms : Int
+  idle_ms : Int
+  total_ms : Int
+}
+
+pub fn RequestTimeouts::default() -> RequestTimeouts {
+  {
+    connect_ms: 15000,
+    first_content_ms: 90000,
+    idle_ms: 120000,
+    total_ms: 600000,
+  }
 }
 
 pub fn ProviderRequestOptions::empty() -> ProviderRequestOptions {
@@ -38,6 +55,7 @@ pub fn ProviderRequestOptions::empty() -> ProviderRequestOptions {
     response_format: None,
     prompt_cache: None,
     parallel_tool_calls: None,
+    timeouts: None,
   }
 }
 
@@ -228,7 +246,17 @@ pub(all) struct StreamResult {
   cache_write_tokens : Int
   status : Int
   tool_calls : Array[ModelToolCall]
+  provider_reason : String?
+  usage_complete : Bool
   telemetry : ProviderTelemetry
+}
+
+pub(all) struct ProviderUsage {
+  input_tokens : Int
+  output_tokens : Int
+  cache_read_tokens : Int
+  cache_write_tokens : Int
+  complete : Bool
 }
 
 pub(all) struct ProviderTelemetry {
@@ -249,7 +277,9 @@ pub(all) struct ProviderFailure {
 pub(all) enum ModelOutcome {
   Ok(StreamResult)
   Cancelled
+  CancelledWithUsage(ProviderUsage)
   Failed(ProviderFailure)
+  FailedWithUsage(ProviderFailure, ProviderUsage)
 }
 
 pub(all) struct ToolCallDeltaItem {

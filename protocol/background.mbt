@@ -143,8 +143,15 @@ async fn Server::apply_background_cancel_targets(
       let _ = self.background_jobs.remove(target.map_key)
     }
     self.background_record_ids.remove(target.map_key)
+    let mut cleanup_error_text = ""
     if still_current && target.job.kind == "bash" {
-      @platform.terminate_process_tree(target.job.pid, target.job.sandbox_handle)
+      match @platform.terminate_process_tree_checked(
+        target.job.pid,
+        target.job.sandbox_handle,
+      ) {
+        Some(message) => cleanup_error_text = message
+        None => ()
+      }
     }
     match target.actor_turn_id {
       Some(turn_id) =>
@@ -167,7 +174,11 @@ async fn Server::apply_background_cancel_targets(
         target.job.session_id,
         target.job.generation,
         "background/updated",
-        @subagent.background_event_data(target.job, "cancelled"),
+        @subagent.background_event_data(
+          target.job,
+          "cancelled",
+          error=cleanup_error_text,
+        ),
       )
     }
   }
@@ -179,6 +190,7 @@ pub async fn Server::start_background_shell(
   generation : UInt64,
   turn_id : String,
   command : String,
+  timeout_ms? : Int = 120000,
 ) -> (String?, String?) {
   if command.trim().is_empty() {
     return (None, Some("command must not be empty"))
@@ -200,6 +212,7 @@ pub async fn Server::start_background_shell(
     generation,
     turn_id,
     self.execution_policy(),
+    timeout_ms=timeout_ms,
   ) {
     (Some(job), None) => {
       match self.record_job_terminal(
@@ -252,6 +265,51 @@ pub async fn Server::start_background_shell(
   }
 }
 
+async fn Server::finish_background_job(
+  self : Server,
+  map_key : String,
+  job : @subagent.BackgroundJob,
+  record_id : String,
+  status : String,
+  error : String?,
+  truncated : Bool,
+) -> Unit {
+  let _ = self.background_jobs.remove(map_key)
+  self.background_record_ids.remove(map_key)
+  let _ = self.record_job_terminal_best_effort(
+    record_id,
+    if record_id != job.id { Some(job.id) } else { None },
+    job.session_id,
+    "background:" + job.kind,
+    status,
+    error,
+  )
+  let error_text = match error {
+    Some(message) => message
+    None => ""
+  }
+  self.emit_event(
+    job.session_id,
+    job.generation,
+    "background/updated",
+    @subagent.background_event_data(
+      job,
+      status,
+      error=error_text,
+      truncated=truncated,
+    ),
+  )
+  let _ = self.run_lifecycle_hook(
+    job.session_id,
+    job.generation,
+    "BackgroundEnd",
+    Some(job.parent_turn_id),
+    error,
+    None,
+    fn() { false },
+  )
+}
+
 pub async fn Server::poll_background_jobs(self : Server) -> Unit {
   let jobs : Array[(String, @subagent.BackgroundJob)] = []
   for map_key, job in self.background_jobs {
@@ -261,59 +319,131 @@ pub async fn Server::poll_background_jobs(self : Server) -> Unit {
   }
   for entry in jobs {
     let map_key = entry.0
-    let job = entry.1
     if self.background_jobs.contains(map_key) {
-      let exit = @subagent.job_exit(job)
+      let current = match self.background_jobs.get(map_key) {
+        Some(value) => value
+        None => continue
+      }
+      if current.kind != "bash" || current.status != "running" {
+        continue
+      }
+      let record_id = self.background_record_id(map_key, current)
+      if current.sandbox_handle <= 0 && current.max_duration_ms > 0 &&
+        @env.now() - current.started_at >= current.max_duration_ms.to_uint64() {
+        let cleanup = @platform.terminate_process_tree_checked(
+          current.pid,
+          current.sandbox_handle,
+        )
+        let mut failure = "timeout: background job exceeded " +
+          current.max_duration_ms.to_string() +
+          "ms"
+        match cleanup {
+          Some(message) => failure = failure + "; " + message
+          None => ()
+        }
+        self.finish_background_job(
+          map_key,
+          current,
+          record_id,
+          "failed",
+          Some(failure),
+          false,
+        )
+        continue
+      }
+      if current.sandbox_handle <= 0 && current.max_output_bytes > 0 &&
+        @platform.file_exceeds_limit(
+          current.artifact_path,
+          current.max_output_bytes,
+        ) {
+        let cleanup = @platform.terminate_process_tree_checked(
+          current.pid,
+          current.sandbox_handle,
+        )
+        let _ = @platform.truncate_file_to_limit(
+          current.artifact_path,
+          current.max_output_bytes,
+        )
+        let mut failure = "output_limit: background output exceeded " +
+          current.max_output_bytes.to_string() +
+          " bytes"
+        match cleanup {
+          Some(message) => failure = failure + "; " + message
+          None => ()
+        }
+        self.finish_background_job(
+          map_key,
+          current,
+          record_id,
+          "failed",
+          Some(failure),
+          true,
+        )
+        continue
+      }
+      let exit = @subagent.job_exit(current)
       match exit.code {
         Some(code) => {
-          match self.background_jobs.get(map_key) {
-            Some(current) =>
-              if current.kind == "bash" && current.status == "running" {
-                let record_id = self.background_record_id(map_key, current)
-                let _ = self.background_jobs.remove(map_key)
-                self.background_record_ids.remove(map_key)
-                let status = if exit.cleanup_error is Some(_) {
-                  "failed"
-                } else if code == 0 {
-                  "completed"
-                } else {
-                  "failed"
-                }
-                let failure_message : String? = match exit.cleanup_error {
-                  Some(message) => Some(message)
-                  None =>
-                    if status == "completed" {
-                      None
-                    } else {
-                      Some("background job failed")
-                    }
-                }
-                let _ = self.record_job_terminal_best_effort(
-                  record_id,
-                  if record_id != job.id { Some(job.id) } else { None },
-                  job.session_id,
-                  "background:" + job.kind,
-                  status,
-                  failure_message,
-                )
-                self.emit_event(
-                  job.session_id,
-                  job.generation,
-                  "background/updated",
-                  @subagent.background_event_data(job, status),
-                )
-                let _ = self.run_lifecycle_hook(
-                  job.session_id,
-                  job.generation,
-                  "BackgroundEnd",
-                  Some(job.parent_turn_id),
-                  failure_message,
-                  None,
-                  fn() { false },
-                )
-              }
+          let mut status = "completed"
+          let mut failure : String? = None
+          let mut truncated = false
+          match exit.cleanup_error {
+            Some(message) => {
+              status = "failed"
+              failure = Some(message)
+            }
             None => ()
           }
+          if status != "failed" && exit.timed_out {
+            status = "failed"
+            failure = Some(
+              "timeout: background job exceeded " +
+              current.max_duration_ms.to_string() +
+              "ms",
+            )
+          }
+          if status != "failed" && exit.output_truncated {
+            status = "failed"
+            failure = Some(
+              "output_limit: background output exceeded " +
+              current.max_output_bytes.to_string() +
+              " bytes",
+            )
+            truncated = true
+          }
+          if status != "failed" && current.max_output_bytes > 0 &&
+            current.sandbox_handle <= 0 &&
+            @platform.file_exceeds_limit(
+              current.artifact_path,
+              current.max_output_bytes,
+            ) {
+            let _ = @platform.truncate_file_to_limit(
+              current.artifact_path,
+              current.max_output_bytes,
+            )
+            status = "failed"
+            failure = Some(
+              "output_limit: background output exceeded " +
+              current.max_output_bytes.to_string() +
+              " bytes",
+            )
+            truncated = true
+          }
+          if status != "failed" && code != 0 {
+            status = "failed"
+            failure = Some(
+              "exit_nonzero: background job exited with code " +
+              code.to_string(),
+            )
+          }
+          self.finish_background_job(
+            map_key,
+            current,
+            record_id,
+            status,
+            failure,
+            truncated,
+          )
         }
         None => ()
       }
@@ -660,6 +790,9 @@ pub async fn Server::begin_derived_turn_background(
     sandbox_handle: 0,
     actor_session_id: session_id,
     actor_turn_id: turn_id,
+    started_at: @env.now(),
+    max_output_bytes: 0,
+    max_duration_ms: 0,
     status: "running",
   }
   match self.record_job_terminal(
@@ -777,6 +910,8 @@ pub async fn Server::create_subagent_turn(
     last_seq: 0,
     last_durable_seq: Some(0),
     max_steps: 64,
+    run_limits: @session.RunLimits::empty(),
+    run_budget: @session.RunBudget::empty(),
     goal: None,
     tool_allowlist: tool_allowlist.copy(),
     tool_denylist: tool_denylist.copy(),

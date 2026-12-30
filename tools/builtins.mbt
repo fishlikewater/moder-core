@@ -201,19 +201,29 @@ async fn write_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResu
     Some(value) => value
     None => return ToolResult::failure("path_outside_workspace", raw)
   }
-  snapshot_file(ctx, abs)
-  let ok = try {
-    let parent = @platform.parent_dir(abs)
-    @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true)
-    @fs.write_text(@platform.to_os_path(abs), content)
-    true
-  } catch {
-    _ => false
+  match write_file_checked(ctx, abs, content, None) {
+    Ok(_) => ToolResult::success("wrote " + content.length().to_string() + " chars to " + raw)
+    Err(reason) => ToolResult::failure(
+      checkpoint_failure_code(reason),
+      "unable to write " + raw + ": " + reason,
+    )
   }
-  if ok {
-    ToolResult::success("wrote " + content.length().to_string() + " chars to " + raw)
+}
+
+fn checkpoint_failure_code(reason : String) -> String {
+  if reason == "external_modified" || reason == "file_changed" {
+    "file_conflict"
+  } else if reason == "path_outside_workspace" || reason == "invalid_context" {
+    "invalid_request"
+  } else if reason == "checkpoint_unreadable" ||
+    reason == "checkpoint_version_unknown" ||
+    reason == "backup_corrupt" ||
+    reason == "checkpoint_failed" {
+    "checkpoint_failed"
+  } else if reason == "file_unreadable" {
+    "file_unreadable"
   } else {
-    ToolResult::failure("write_failed", "unable to write " + raw)
+    "write_failed"
   }
 }
 
@@ -264,19 +274,12 @@ async fn edit_file_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResul
     new_text +
     content[first_index + old_text.length():].to_owned()
   }
-  snapshot_file(ctx, abs)
-  let ok = try {
-    let parent = @platform.parent_dir(abs)
-    @fs.mkdir(@platform.to_os_path(parent), recursive=true, allow_existing=true)
-    @fs.write_text(@platform.to_os_path(abs), updated)
-    true
-  } catch {
-    _ => false
-  }
-  if ok {
-    ToolResult::success("edited " + raw)
-  } else {
-    ToolResult::failure("write_failed", "unable to write " + raw)
+  match write_file_checked(ctx, abs, updated, Some(file_content_hash(content))) {
+    Ok(_) => ToolResult::success("edited " + raw)
+    Err(reason) => ToolResult::failure(
+      checkpoint_failure_code(reason),
+      "unable to edit " + raw + ": " + reason,
+    )
   }
 }
 
@@ -613,51 +616,6 @@ fn todo_write_impl(_ctx : ToolContext, obj : Map[String, Json]) -> ToolResult {
   }
 }
 
-async fn run_shell_cancellable(
-  program : String,
-  args : Array[String],
-  cwd : String,
-  timeout_ms : Int,
-  is_cancelled : () -> Bool,
-) -> (@process.ProcessResult?, Bool, Bool) {
-  let mut result : @process.ProcessResult? = None
-  let mut cancelled = false
-  let mut timed_out = false
-  let start = @env.now()
-  let _ = @async.handle_cancellation(async fn() {
-    @async.with_task_group(group => {
-      group.spawn_bg(no_wait=true, async fn() {
-        while true {
-          if is_cancelled() {
-            cancelled = true
-            group.return_immediately()
-            break
-          }
-          if timeout_ms > 0 && @env.now() - start >= timeout_ms.to_uint64() {
-            timed_out = true
-            group.return_immediately()
-            break
-          }
-          @async.sleep(15)
-        }
-      })
-      result = Some(
-        @process.run(
-          program,
-          args,
-          cwd=@platform.to_os_path(cwd),
-          stdin=@process.ProcessInput::Empty,
-          stdout=@process.ProcessOutput::Collect,
-          stderr=@process.ProcessOutput::Collect,
-          cancel_handler=@process.hard_cancel(),
-          accepted_exit_code=fn(_code) { true },
-        ),
-      )
-    })
-  })
-  (result, cancelled, timed_out)
-}
-
 fn shell_spec_kind(spec : @platform.ShellSpec) -> Int {
   let lower = spec.program.to_lower()
   if lower.contains("powershell") || lower.contains("pwsh") {
@@ -826,49 +784,65 @@ async fn shell_impl(
     args.push(arg)
   }
   args.push(command)
-  let (result, cancelled, timed_out) = try {
-    run_shell_cancellable(
-      spec.program,
-      args,
-      ctx.workspace_root,
-      timeout_ms,
-      is_cancelled,
+  let effective_timeout = @platform.effective_timeout_ms(
+    timeout_ms,
+    ctx.execution_policy.max_duration_ms,
+  )
+  let result = @platform.run_bounded_shell(
+    spec.program,
+    args,
+    ctx.workspace_root,
+    effective_timeout,
+    ctx.execution_policy.max_output_bytes,
+    is_cancelled,
+  )
+  match result.start_error {
+    Some(message) => return ToolResult::failure("shell_failed", message)
+    None => ()
+  }
+  match result.cleanup_error {
+    Some(message) =>
+      return shell_failure_with_output(
+        "cleanup_failed",
+        message,
+        result.output,
+        result.output_truncated,
+      )
+    None => ()
+  }
+  if result.cancelled {
+    return shell_failure_with_output(
+      "cancelled",
+      "shell command cancelled",
+      result.output,
+      result.output_truncated,
     )
-  } catch {
-    _ => return ToolResult::failure("shell_failed", "failed to start shell")
   }
-  if cancelled {
-    return ToolResult::failure("cancelled", "shell command cancelled")
+  if result.timed_out {
+    return shell_failure_with_output(
+      "timeout",
+      "shell command timed out",
+      result.output,
+      result.output_truncated,
+    )
   }
-  if timed_out {
-    return ToolResult::failure("timeout", "shell command timed out")
+  if result.output_truncated {
+    return shell_failure_with_output(
+      "output_limit",
+      "shell output exceeded the configured limit",
+      result.output,
+      true,
+    )
   }
-  match result {
-    Some(process_result) => {
-      let stdout = try process_result.stdout_text() catch { _ => "" }
-      let stderr = try process_result.stderr_text() catch { _ => "" }
-      let output = if stderr.is_empty() {
-        stdout
-      } else if stdout.is_empty() {
-        stderr
-      } else {
-        stdout + "\n" + stderr
-      }
-      if process_result.exit_code == 0 {
-        ToolResult::success(output)
-      } else {
-        {
-          ok: false,
-          output: output,
-          error_code: Some("exit_nonzero"),
-          error_message: Some("command exited with code " + process_result.exit_code.to_string()),
-          artifact_path: None,
-          truncated: false,
-        }
-      }
-    }
-    None => ToolResult::failure("shell_failed", "shell command did not return a result")
+  if result.exit_code != 0 {
+    return shell_failure_with_output(
+      "exit_nonzero",
+      "command exited with code " + result.exit_code.to_string(),
+      result.output,
+      false,
+    )
   }
+  ToolResult::success(result.output)
 }
 
 async fn skill_impl(ctx : ToolContext, obj : Map[String, Json]) -> ToolResult {

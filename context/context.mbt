@@ -542,30 +542,20 @@ fn compact_split_preserving_tool_pairing(
   events : Array[@session.SessionEvent],
   split_index : Int,
 ) -> Int {
-  let mut index = split_index
-  let mut has_orphan_tool_result = false
-  while index < events.length() {
-    let method_name = events[index].method_name
-    if method_name == "turn/started" || method_name == "message/completed" {
-      break
-    }
-    if method_name == "tool/completed" {
-      has_orphan_tool_result = true
-      break
-    }
-    index = index + 1
+  let mut boundary = 0
+  let mut index = 0
+  while index < events.length() && index <= split_index {
+    if events[index].method_name == "turn/started" { boundary = index }
+    index += 1
   }
-  if !has_orphan_tool_result {
-    return split_index
+  let mut following = split_index
+  while following < events.length() {
+    let method_name = events[following].method_name
+    if method_name == "turn/started" { return following }
+    if method_name == "message/completed" || method_name == "tool/completed" { break }
+    following += 1
   }
-  let mut boundary = split_index
-  while boundary > 0 {
-    boundary = boundary - 1
-    if events[boundary].method_name == "turn/started" {
-      return boundary
-    }
-  }
-  split_index
+  boundary
 }
 
 pub fn compact_prompt(
@@ -587,24 +577,38 @@ pub fn compact_prompt(
     events,
     raw_split_index,
   )
-  let dropped_before = if split_index < events.length() {
+  let proposed = if split_index < events.length() {
     events[split_index].seq
   } else {
     last_seq + 1
   }
+  let prior = latest_summary(events)
+  let previous_cutoff = match prior { Some((_, cutoff)) => cutoff; None => 0 }
+  let dropped_before = if proposed > previous_cutoff { proposed } else { previous_cutoff }
+  (render_compaction(events, dropped_before, 0), dropped_before)
+}
+
+fn render_compaction(events : Array[@session.SessionEvent], dropped_before : Int, token_limit : Int) -> String {
+  let prior = latest_summary(events)
+  let previous_cutoff = match prior { Some((_, cutoff)) => cutoff; None => 0 }
   let builder = StringBuilder()
   builder.write_string(
     "Summarize the following conversation history concisely for future turns. Keep goals, decisions, file paths and unfinished work.\n\n",
   )
-  let mut index = 0
+  if prior is Some((summary, _)) && !summary.is_empty() {
+    builder.write_string("Previous summary: " + summary + "\n")
+  }
+  let mut index = lower_bound_seq(events, previous_cutoff)
   while index < events.length() {
     let event = events[index]
-    let should_include = event.method_name == "summary" ||
-      (index < split_index && event.seq < dropped_before)
+    let should_include = event.method_name != "summary" && event.seq < dropped_before
     if should_include {
       match flatten_event_for_summary(event) {
         Some(line) => {
-          builder.write_string(line)
+          let bounded = if event.method_name == "tool/completed" && line.length() > 2048 {
+            line[:2048].to_owned() + " [tool output truncated]"
+          } else { line }
+          builder.write_string(bounded)
           builder.write_string("\n")
         }
         None => ()
@@ -612,5 +616,9 @@ pub fn compact_prompt(
     }
     index = index + 1
   }
-  (builder.to_string(), dropped_before)
+  let prompt = builder.to_string()
+  if token_limit > 0 && estimate_tokens(prompt) > token_limit {
+    return ""
+  }
+  prompt
 }

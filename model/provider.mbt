@@ -47,140 +47,6 @@ fn json_obj_entries(entries : Array[(String, Json)]) -> Json {
   Json::object(map)
 }
 
-fn request_options_failure(message : String, code : String) -> ProviderFailure {
-  {
-    message: message,
-    status: 0,
-    retryable: false,
-    category: "invalid_request",
-    provider_code: Some(code),
-  }
-}
-
-fn request_option_number(
-  map : Map[String, Json],
-  key : String,
-  minimum : Double,
-  maximum : Double,
-) -> (Json?, ProviderFailure?) {
-  match map.get(key) {
-    None => (None, None)
-    Some(value) =>
-      match value {
-        Number(number, ..) if number >= minimum && number <= maximum =>
-          (Some(value), None)
-        _ =>
-          (
-            None,
-            Some(request_options_failure(
-              "requestOptions." + key + " must be between " +
-                minimum.to_string() + " and " + maximum.to_string(),
-              "invalid_" + key,
-            )),
-          )
-      }
-  }
-}
-
-fn request_options_from_json(value : Json?) -> (ProviderRequestOptions, ProviderFailure?) {
-  let options = ProviderRequestOptions::empty()
-  match value {
-    None => return (options, None)
-    Some(Null) => return (options, None)
-    Some(Object(map)) => {
-      for key, _ in map {
-        if key != "temperature" && key != "topP" && key != "maxOutputTokens" &&
-          key != "reasoningEffort" && key != "toolChoice" &&
-          key != "responseFormat" && key != "promptCache" &&
-          key != "parallelToolCalls" {
-          return (
-            options,
-            Some(request_options_failure(
-              "不支持 requestOptions." + key,
-              "unknown_request_option",
-            )),
-          )
-        }
-      }
-      let (temperature, temperature_error) = request_option_number(map, "temperature", 0.0, 2.0)
-      if temperature_error is Some(error) { return (options, Some(error)) }
-      let (top_p, top_p_error) = request_option_number(map, "topP", 0.0, 1.0)
-      if top_p_error is Some(error) { return (options, Some(error)) }
-      let max_output_tokens = match map.get("maxOutputTokens") {
-        None => None
-        Some(Number(number, ..)) if number >= 1.0 && number == number.to_int().to_double() =>
-          Some(Json::number(number, repr=number.to_int().to_string()))
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.maxOutputTokens must be a positive integer",
-          "invalid_maxOutputTokens",
-        )))
-      }
-      let reasoning_effort = match map.get("reasoningEffort") {
-        None => None
-        Some(String(value)) if value == "low" || value == "medium" || value == "high" => Some(value)
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.reasoningEffort must be low, medium, or high",
-          "invalid_reasoningEffort",
-        )))
-      }
-      let tool_choice = match map.get("toolChoice") {
-        None => None
-        Some(String(value)) if value == "auto" || value == "none" || value == "required" => Some(Json::string(value))
-        Some(Object(_)) => map.get("toolChoice")
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.toolChoice must be auto, none, required, or an object",
-          "invalid_toolChoice",
-        )))
-      }
-      let response_format = match map.get("responseFormat") {
-        None => None
-        Some(Object(_)) => map.get("responseFormat")
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.responseFormat must be an object",
-          "invalid_responseFormat",
-        )))
-      }
-      let prompt_cache = match map.get("promptCache") {
-        None => None
-        Some(String(value)) if value == "auto" || value == "disabled" => Some(value)
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.promptCache must be auto or disabled",
-          "invalid_promptCache",
-        )))
-      }
-      let parallel_tool_calls = match map.get("parallelToolCalls") {
-        None => None
-        Some(True) => Some(true)
-        Some(False) => Some(false)
-        _ => return (options, Some(request_options_failure(
-          "requestOptions.parallelToolCalls must be boolean",
-          "invalid_parallelToolCalls",
-        )))
-      }
-      (
-        {
-          temperature: temperature,
-          top_p: top_p,
-          max_output_tokens: max_output_tokens,
-          reasoning_effort: reasoning_effort,
-          tool_choice: tool_choice,
-          response_format: response_format,
-          prompt_cache: prompt_cache,
-          parallel_tool_calls: parallel_tool_calls,
-        },
-        None,
-      )
-    }
-    Some(_) => (
-      options,
-      Some(request_options_failure(
-        "requestOptions must be an object",
-        "invalid_requestOptions",
-      )),
-    )
-  }
-}
-
 fn add_common_openai_options(
   entries : Array[(String, Json)],
   options : ProviderRequestOptions,
@@ -196,6 +62,9 @@ fn add_common_openai_options(
   match options.max_output_tokens {
     Some(value) => entries.push(("max_tokens", value))
     None => ()
+  }
+  if options.reasoning_effort is Some(value) {
+    entries.push(("reasoning_effort", Json::string(value)))
   }
   match options.tool_choice {
     Some(value) => entries.push(("tool_choice", value))
@@ -391,9 +260,8 @@ fn openai_responses_body_from_messages(
   if max_tokens > 0 {
     entries.push(("max_output_tokens", json_int(max_tokens)))
   }
-  match options.max_output_tokens {
-    Some(value) => entries.push(("max_output_tokens", value))
-    None => ()
+  if options.response_format is Some(value) {
+    entries.push(("text", { "format": value }))
   }
   match options.reasoning_effort {
     Some(value) => entries.push(("reasoning", json_obj_entries([("effort", Json::string(value))])) )
@@ -508,41 +376,6 @@ fn anthropic_tool_schema(tool : Json) -> Json {
       ])
     }
     _ => Json::null()
-  }
-}
-
-fn anthropic_tool_choice(value : Json) -> Json? {
-  match value {
-    String(choice) if choice == "auto" =>
-      Some(json_obj_entries([("type", Json::string("auto"))]))
-    String(choice) if choice == "required" =>
-      Some(json_obj_entries([("type", Json::string("any"))]))
-    String(choice) if choice == "none" => None
-    Object(map) => {
-      let name = match map.get("name") {
-        Some(String(value)) => Some(value)
-        _ =>
-          match map.get("function") {
-            Some(Object(function)) =>
-              match function.get("name") {
-                Some(String(value)) => Some(value)
-                _ => None
-              }
-            _ => None
-          }
-      }
-      match name {
-        Some(value) if !value.trim().is_empty() =>
-          Some(
-            json_obj_entries([
-              ("type", Json::string("tool")),
-              ("name", Json::string(value)),
-            ]),
-          )
-        _ => None
-      }
-    }
-    _ => None
   }
 }
 
@@ -914,7 +747,7 @@ fn anthropic_body_from_messages(
   let entries : Array[(String, Json)] = [
     ("model", Json::string(model_id)),
     ("stream", Json::boolean(true)),
-    ("max_tokens", json_int(if max_tokens > 0 { max_tokens } else { 1024 })),
+    ("max_tokens", json_int(max_tokens)),
     ("messages", Json::array(converted_messages)),
   ]
   if !system_text.is_empty() {
@@ -928,10 +761,6 @@ fn anthropic_body_from_messages(
     Some(value) => entries.push(("top_p", value))
     None => ()
   }
-  match options.max_output_tokens {
-    Some(value) => entries.push(("max_tokens", value))
-    None => ()
-  }
   let tools_enabled = match options.tool_choice {
     Some(String(choice)) if choice == "none" => false
     _ => true
@@ -943,13 +772,8 @@ fn anthropic_body_from_messages(
     }
     entries.push(("tools", Json::array(converted_tools)))
   }
-  match options.tool_choice {
-    Some(value) if tools_enabled && tools.length() > 0 =>
-      match anthropic_tool_choice(value) {
-        Some(choice) => entries.push(("tool_choice", choice))
-        None => ()
-      }
-    _ => ()
+  if tools_enabled && options.tool_choice is Some(value) {
+    entries.push(("tool_choice", value))
   }
   json_obj_entries(entries)
 }
@@ -980,37 +804,6 @@ fn build_headers(config : ProviderConfig) -> Map[@http.CaseInsensitiveString, St
     headers.set(@http.CaseInsensitiveString(key), value)
   }
   headers
-}
-
-fn apply_usage(
-  input_tokens : Int,
-  output_tokens : Int,
-  cache_read : Int,
-  cache_write : Int,
-  delta : SseDelta,
-) -> (Int, Int, Int, Int) {
-  match delta {
-    UsageDelta(input, output, read_cache, write_cache) => {
-      let next_input = match input {
-        Some(value) => value
-        None => input_tokens
-      }
-      let next_output = match output {
-        Some(value) => value
-        None => output_tokens
-      }
-      let next_read = match read_cache {
-        Some(value) => value
-        None => cache_read
-      }
-      let next_write = match write_cache {
-        Some(value) => value
-        None => cache_write
-      }
-      (next_input, next_output, next_read, next_write)
-    }
-    _ => (input_tokens, output_tokens, cache_read, cache_write)
-  }
 }
 
 pub fn parse_retry_after_ms(value : String) -> Int {
@@ -1195,53 +988,79 @@ fn finalize_tool_call(
 }
 
 fn ordered_tool_calls(pending : Array[PendingToolCall]) -> Array[ModelToolCall] {
-  let result : Array[ModelToolCall] = []
-  if pending.length() == 0 {
-    return result
+  pending.sort_by_key(item => item.index)
+  pending.map(item => ModelToolCall::{ id: item.id, name: item.name, arguments: item.arguments })
+}
+
+fn timeout_failure(code : String, message : String) -> ProviderFailure {
+  {
+    message,
+    status: 0,
+    retryable: false,
+    category: "timeout",
+    provider_code: Some(code),
   }
-  let mut max_index = 0
-  for item in pending {
-    if item.index > max_index {
-      max_index = item.index
-    }
+}
+
+fn timeout_remaining(deadline : UInt64) -> Int {
+  let now = @env.now()
+  if now >= deadline {
+    0
+  } else {
+    let remaining = deadline - now
+    if remaining > 2147483647UL { 2147483647 } else { remaining.to_int() }
   }
-  let mut target = 0
-  while target <= max_index {
-    for item in pending {
-      if item.index == target {
-        let call_id = if item.id.is_empty() {
-          "call_" + target.to_string()
-        } else {
-          item.id
-        }
-        result.push({
-          id: call_id,
-          name: item.name,
-          arguments: item.arguments,
-        })
-      }
-    }
-    target = target + 1
-  }
-  result
+}
+
+fn timeout_phase_ms(requested : Int, deadline : UInt64) -> Int {
+  let remaining = timeout_remaining(deadline)
+  if remaining <= 0 { 0 } else if requested < remaining { requested } else { remaining }
 }
 
 async fn run_sse_stream(
   url : String,
   config : ProviderConfig,
   body : String,
-  parse : (String) -> SseDelta,
+  parse : (Json) -> SseDelta,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
   retries : Int,
+  timeouts : RequestTimeouts,
+  deadline : UInt64,
 ) -> (ModelOutcome, Int) {
   let started_at = @env.now()
-  let conn = try @http.post_stream(url, headers=build_headers(config)) catch {
-    _ =>
+  let connect_started = @env.now()
+  let connect_timeout = timeout_phase_ms(timeouts.connect_ms, deadline)
+  if connect_timeout <= 0 {
+    return (Failed(timeout_failure("total_timeout", "模型请求超过总时限。")), 0)
+  }
+  let conn_attempt = try @async.with_timeout_opt(
+    connect_timeout,
+    async fn() {
+      try {
+        Some(@http.post_stream(url, headers=build_headers(config)))
+      } catch {
+        _ => None
+      }
+    },
+  ) catch {
+    _ => None
+  }
+  let conn = match conn_attempt {
+    Some(Some(value)) => value
+    Some(None) =>
       return if @async.is_being_cancelled() || is_cancelled() {
         (Cancelled, 0)
       } else {
         (Failed(ProviderFailure::network(message="无法连接模型服务，请检查网络、代理和服务地址。")), 0)
+      }
+    None =>
+      return if @async.is_being_cancelled() || is_cancelled() {
+        (Cancelled, 0)
+      } else if timeout_remaining(deadline) == 0 {
+        (Failed(timeout_failure("total_timeout", "模型请求超过总时限。")), 0)
+      } else {
+        (Failed(timeout_failure("connect_timeout", "连接模型服务超时。")), 0)
       }
   }
   defer conn.close()
@@ -1258,13 +1077,44 @@ async fn run_sse_stream(
       (Failed(ProviderFailure::network(message="向模型服务发送请求失败，请检查网络后重试。")), 0)
     }
   }
-  let resp = try conn.end_request() catch {
-    _ =>
-      return if @async.is_being_cancelled() || is_cancelled() {
-        (Cancelled, 0)
-      } else {
-        (Failed(ProviderFailure::network()), 0)
+  let connect_elapsed = @env.now() - connect_started
+  let connect_elapsed_ms = if connect_elapsed > 2147483647UL {
+    2147483647
+  } else {
+    connect_elapsed.to_int()
+  }
+  let response_timeout = connect_timeout - connect_elapsed_ms
+  if response_timeout <= 0 {
+    return if @async.is_being_cancelled() || is_cancelled() {
+      (Cancelled, 0)
+    } else {
+      (Failed(timeout_failure("connect_timeout", "连接模型服务超时。")), 0)
+    }
+  }
+  let resp_opt = try @async.with_timeout_opt(
+    response_timeout,
+    async fn() { conn.end_request() },
+  ) catch {
+    _ => None
+  }
+  let resp = match resp_opt {
+    Some(value) => {
+      if @env.now() - connect_started >= connect_timeout.to_uint64() {
+        return if @async.is_being_cancelled() || is_cancelled() {
+          (Cancelled, 0)
+        } else {
+          (Failed(timeout_failure("connect_timeout", "连接模型服务超时。")), 0)
+        }
       }
+      value
+    }
+    None => return if @async.is_being_cancelled() || is_cancelled() {
+      (Cancelled, 0)
+    } else if timeout_remaining(deadline) == 0 {
+      (Failed(timeout_failure("total_timeout", "模型请求超过总时限。")), 0)
+    } else {
+      (Failed(timeout_failure("connect_timeout", "连接模型服务超时。")), 0)
+    }
   }
   let status = resp.code.to_int()
   let request_id : String? = match resp.headers.get(@http.CaseInsensitiveString("x-request-id")) {
@@ -1289,29 +1139,85 @@ async fn run_sse_stream(
   let reasoning_buf = StringBuilder()
   let reasoning_items : Array[Json] = []
   let pending_tool_calls : Array[PendingToolCall] = []
-  let mut input_tokens = 0
-  let mut output_tokens = 0
-  let mut cache_read = 0
-  let mut cache_write = 0
   let mut error_event = false
   let mut saw_data = false
-  let mut finished = false
+  let ending = StreamEnd::new()
   let mut first_token_ms : Int? = None
   let mut plain_error : String? = None
+  let mut content_seen = false
+  let mut phase_deadline = @env.now() + timeouts.first_content_ms.to_uint64()
+  let body_started = @env.now()
+  let mut last_content_at = body_started
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
-      return (Cancelled, 0)
+      return (cancelled_stream_outcome(ending), 0)
     }
-    let line_opt = try conn.text.read_line() catch {
-      _ =>
-        return if @async.is_being_cancelled() || is_cancelled() {
-          (Cancelled, 0)
-        } else {
-          (Failed(ProviderFailure::network(message="模型响应中断，请检查网络后重试。", status~)), 0)
+    let total_remaining = timeout_remaining(deadline)
+    let phase_remaining = timeout_remaining(phase_deadline)
+    if total_remaining <= 0 {
+      return (failed_stream_outcome(timeout_failure("total_timeout", "模型响应超过总时限。"), ending), 0)
+    }
+    if phase_remaining <= 0 {
+      return if content_seen {
+        (failed_stream_outcome(timeout_failure("idle_timeout", "模型响应流空闲超时。"), ending), 0)
+      } else {
+        (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+      }
+    }
+    let read_timeout = if total_remaining < phase_remaining { total_remaining } else { phase_remaining }
+    let read_started = @env.now()
+    let read_attempt : Result[String??, Unit] = try {
+      Ok(@async.with_timeout_opt(
+        read_timeout,
+        async fn() { conn.text.read_line() },
+      ))
+    } catch {
+      _ => Err(())
+    }
+    let read_result = match read_attempt {
+      Ok(value) => value
+      Err(_) => {
+        if @async.is_being_cancelled() || is_cancelled() {
+          return (cancelled_stream_outcome(ending), 0)
         }
+        return (failed_stream_outcome(stream_failure("stream_interrupted", status), ending), 0)
+      }
+    }
+    let read_elapsed = @env.now() - read_started
+    if read_result is Some(_) && read_elapsed >= read_timeout.to_uint64() {
+      return if @async.is_being_cancelled() || is_cancelled() {
+        (cancelled_stream_outcome(ending), 0)
+      } else if timeout_remaining(deadline) == 0 {
+        (failed_stream_outcome(timeout_failure("total_timeout", "模型响应超过总时限。"), ending), 0)
+      } else if content_seen {
+        (failed_stream_outcome(timeout_failure("idle_timeout", "模型响应流空闲超时。"), ending), 0)
+      } else {
+        (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+      }
+    }
+    let line_opt = match read_result {
+      Some(value) => value
+      None => return if @async.is_being_cancelled() || is_cancelled() {
+      (cancelled_stream_outcome(ending), 0)
+      } else if timeout_remaining(deadline) == 0 {
+        (failed_stream_outcome(timeout_failure("total_timeout", "模型响应超过总时限。"), ending), 0)
+      } else if content_seen {
+        (failed_stream_outcome(timeout_failure("idle_timeout", "模型响应流空闲超时。"), ending), 0)
+      } else {
+        (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+      }
     }
     match line_opt {
-      None => break
+      None => {
+        let elapsed = @env.now() - last_content_at
+        if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+        }
+        if content_seen && elapsed >= timeouts.idle_ms.to_uint64() {
+                  return (failed_stream_outcome(timeout_failure("idle_timeout", "模型响应流空闲超时。"), ending), 0)
+        }
+        break
+      }
       Some(line) => {
         match sse_payload(line) {
           None => {
@@ -1328,7 +1234,7 @@ async fn run_sse_stream(
                 line + "\n" + read_error_body(conn)
               }
               if @async.is_being_cancelled() || is_cancelled() {
-                return (Cancelled, 0)
+                return (cancelled_stream_outcome(ending), 0)
               }
               return (Failed(provider_failure(status, response_detail(json), config)), 0)
             } else if !saw_data && !trimmed.has_prefix(":") &&
@@ -1347,25 +1253,27 @@ async fn run_sse_stream(
             }
             saw_data = true
             if error_event {
-              return (Failed(provider_failure(status, response_detail(payload), config)), 0)
+              return (failed_stream_outcome(provider_failure(status, response_detail(payload), config), ending), 0)
             }
-            if sse_finish_reason(payload) is Some(reason) && !reason.is_empty() {
-              if reason == "incomplete" {
-                return (Failed({
-                  message: "模型服务未完成本次响应，请检查输出限制后重试。",
-                  status, retryable: false, category: "provider_error",
-                  provider_code: Some("response_incomplete"),
-                }), 0)
-              }
-              finished = true
-            }
-            let delta = parse(payload)
+            let delta = ending.parse_frame(config.kind, payload, parse)
             match delta {
               TextDelta(text) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 text_buf.write_string(text)
                 on_delta("text", text)
               }
               TextFinal(full) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 let current = text_buf.to_string()
                 if full.length() > current.length() && full.has_prefix(current) {
                   let suffix = full[current.length():].to_owned()
@@ -1374,10 +1282,22 @@ async fn run_sse_stream(
                 }
               }
               ReasoningDelta(reasoning) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 reasoning_buf.write_string(reasoning)
                 on_delta("reasoning", reasoning)
               }
               ReasoningFinal(full) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 let current = reasoning_buf.to_string()
                 if full.length() > current.length() && full.has_prefix(current) {
                   let suffix = full[current.length():].to_owned()
@@ -1386,6 +1306,12 @@ async fn run_sse_stream(
                 }
               }
               ReasoningItem(item) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 match item {
                   Object(item_map) => {
                     let full = responses_reasoning_text(item_map)
@@ -1401,6 +1327,12 @@ async fn run_sse_stream(
                 reasoning_items.push(item)
               }
               ToolCallDelta(index, id, name, arguments) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 accumulate_tool_delta(
                   pending_tool_calls,
                   index,
@@ -1410,6 +1342,12 @@ async fn run_sse_stream(
                 )
               }
               ToolCallsDelta(items) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 for item in items {
                   accumulate_tool_delta(
                     pending_tool_calls,
@@ -1421,6 +1359,12 @@ async fn run_sse_stream(
                 }
               }
               ToolCallFinal(index, id, name, arguments) => {
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                content_seen = true
+                last_content_at = @env.now()
+                phase_deadline = @env.now() + timeouts.idle_ms.to_uint64()
                 finalize_tool_call(
                   pending_tool_calls,
                   index,
@@ -1429,25 +1373,19 @@ async fn run_sse_stream(
                   arguments,
                 )
               }
-              UsageDelta(_, _, _, _) => {
-                let (next_input, next_output, next_read, next_write) = apply_usage(
-                  input_tokens,
-                  output_tokens,
-                  cache_read,
-                  cache_write,
-                  delta,
-                )
-                input_tokens = next_input
-                output_tokens = next_output
-                cache_read = next_read
-                cache_write = next_write
-              }
+              UsageDelta(_, _, _, _) => ()
               Done => {
-                finished = true
+                if !content_seen && @env.now() - body_started >= timeouts.first_content_ms.to_uint64() {
+          return (failed_stream_outcome(timeout_failure("first_content_timeout", "模型首个有效内容响应超时。"), ending), 0)
+                }
+                if content_seen && @env.now() - last_content_at >= timeouts.idle_ms.to_uint64() {
+                  return (failed_stream_outcome(timeout_failure("idle_timeout", "模型响应流空闲超时。"), ending), 0)
+                }
+                ending.finished = true
                 break
               }
               ErrorDelta(_) =>
-                return (Failed(provider_failure(status, response_detail(payload), config)), 0)
+                return (failed_stream_outcome(provider_failure(status, response_detail(payload), config), ending), 0)
               Noop => ()
             }
           }
@@ -1456,26 +1394,28 @@ async fn run_sse_stream(
     }
   }
   if @async.is_being_cancelled() || is_cancelled() {
-    return (Cancelled, 0)
+    return (cancelled_stream_outcome(ending), 0)
   }
   if !saw_data {
     let detail = response_detail(plain_error.unwrap_or(""))
     return (Failed(provider_failure(status, detail, config)), 0)
   }
-  if !finished {
-    return (Failed(ProviderFailure::network(message="模型响应流提前结束，未收到完成标记，请重试。", status~)), 0)
+  if ending.failure(status, pending_tool_calls) is Some(failure) {
+    return (failed_stream_outcome(failure, ending), 0)
   }
   (
     Ok({
       text: text_buf.to_string(),
       reasoning: reasoning_buf.to_string(),
       reasoning_items: reasoning_items,
-      input_tokens: input_tokens,
-      output_tokens: output_tokens,
-      cache_read_tokens: cache_read,
-      cache_write_tokens: cache_write,
+      input_tokens: ending.input.unwrap_or(0),
+      output_tokens: ending.output.unwrap_or(0),
+      cache_read_tokens: ending.cache_read.unwrap_or(0),
+      cache_write_tokens: ending.cache_write.unwrap_or(0),
       status: status,
       tool_calls: ordered_tool_calls(pending_tool_calls),
+      provider_reason: ending.reason,
+      usage_complete: ending.usage_complete(),
       telemetry: {
         request_id: request_id,
         duration_ms: {
@@ -1510,15 +1450,25 @@ async fn run_sse_with_retries(
   url : String,
   config : ProviderConfig,
   body : String,
-  parse : (String) -> SseDelta,
+  parse : (Json) -> SseDelta,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
+  timeouts : RequestTimeouts,
+  before_request : async () -> Bool,
+  after_request : async (ModelOutcome) -> Unit,
 ) -> ModelOutcome {
   let max_retries = 3
   let mut attempt = 0
+  let deadline = @env.now() + timeouts.total_ms.to_uint64()
   while true {
     if @async.is_being_cancelled() || is_cancelled() {
       return Cancelled
+    }
+    if !before_request() {
+      return Failed({
+        message: "运行预算已耗尽或无法确认，请检查预算后恢复。",
+        status: 0, retryable: false, category: "budget", provider_code: Some("budget_exhausted"),
+      })
     }
     let mut emitted = false
     let tracked_on_delta : async (String, String) -> Unit = async fn(
@@ -1536,17 +1486,27 @@ async fn run_sse_with_retries(
       tracked_on_delta,
       is_cancelled,
       attempt,
+      timeouts,
+      deadline,
     )
+    @async.protect_from_cancel(async fn() { after_request(outcome) })
     match outcome {
       Failed(failure) =>
         if failure.retryable && !emitted && attempt < max_retries {
           attempt = attempt + 1
           let delay = retry_delay_ms(attempt, retry_after_ms)
           if delay > 0 {
-            sleep_cancelable(delay, is_cancelled)
+            let remaining = timeout_remaining(deadline)
+            if remaining <= 0 {
+              return Failed(timeout_failure("total_timeout", "模型请求超过总时限。"))
+            }
+            sleep_cancelable(if delay < remaining { delay } else { remaining }, is_cancelled)
           }
           if @async.is_being_cancelled() || is_cancelled() {
             return Cancelled
+          }
+          if timeout_remaining(deadline) <= 0 {
+            return Failed(timeout_failure("total_timeout", "模型请求超过总时限。"))
           }
         } else {
           return Failed(failure)
@@ -1561,9 +1521,12 @@ async fn stream_sse(
   url : String,
   config : ProviderConfig,
   body : String,
-  parse : (String) -> SseDelta,
+  parse : (Json) -> SseDelta,
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
+  timeouts : RequestTimeouts,
+  before_request : async () -> Bool,
+  after_request : async (ModelOutcome) -> Unit,
 ) -> ModelOutcome {
   if is_cancelled() {
     return Cancelled
@@ -1578,7 +1541,7 @@ async fn stream_sse(
         group.return_immediately()
       })
       result = Some(
-        run_sse_with_retries(url, config, body, parse, on_delta, is_cancelled),
+        run_sse_with_retries(url, config, body, parse, on_delta, is_cancelled, timeouts, before_request, after_request),
       )
     })
   })
@@ -1612,107 +1575,6 @@ fn messages_have_images(messages : Array[Json]) -> Bool {
   false
 }
 
-fn unsupported_capability_failure(capability : String) -> ProviderFailure {
-  {
-    message: "当前模型不支持 " + capability + " 能力，请更换模型或更新模型配置。",
-    status: 0,
-    retryable: false,
-    category: "provider_capability",
-    provider_code: Some(capability + "_not_supported"),
-  }
-}
-
-fn validate_model_capabilities(
-  config : ProviderConfig,
-  model_id : String,
-  messages : Array[Json],
-  tools : Array[Json],
-) -> ProviderFailure? {
-  let model = match config.find_model(model_id) {
-    Some(value) => value
-    None => return None
-  }
-  if messages_have_images(messages) && !model.supports("vision") {
-    return Some(unsupported_capability_failure("vision"))
-  }
-  if tools.length() > 0 && !model.supports("tools") {
-    return Some(unsupported_capability_failure("tools"))
-  }
-  None
-}
-
-fn validate_request_capabilities(
-  config : ProviderConfig,
-  model_id : String,
-  tools : Array[Json],
-  options : ProviderRequestOptions,
-) -> ProviderFailure? {
-  let model = match config.find_model(model_id) {
-    Some(value) => value
-    None => return None
-  }
-  if options.reasoning_effort is Some(_) && !model.supports("reasoning") {
-    return Some(unsupported_capability_failure("reasoning"))
-  }
-  if options.response_format is Some(_) && !model.supports("structuredOutput") {
-    return Some(unsupported_capability_failure("structured_output"))
-  }
-  if options.prompt_cache is Some("auto") && !model.supports("promptCache") {
-    return Some(unsupported_capability_failure("prompt_cache"))
-  }
-  if options.parallel_tool_calls is Some(true) &&
-    tools.length() > 0 && !model.supports("parallelToolCalls") {
-    return Some(unsupported_capability_failure("parallel_tool_calls"))
-  }
-  None
-}
-
-fn validate_provider_adapter_options(
-  config : ProviderConfig,
-  options : ProviderRequestOptions,
-) -> ProviderFailure? {
-  if config.kind != "anthropic" {
-    return None
-  }
-  if options.reasoning_effort is Some(_) {
-    return Some(request_options_failure(
-      "Anthropic adapter cannot map reasoningEffort without changing model semantics",
-      "unsupported_reasoningEffort",
-    ))
-  }
-  if options.response_format is Some(_) {
-    return Some(request_options_failure(
-      "Anthropic adapter does not support responseFormat in this protocol version",
-      "unsupported_responseFormat",
-    ))
-  }
-  if options.prompt_cache is Some(_) {
-    return Some(request_options_failure(
-      "Anthropic adapter does not support promptCache in this protocol version",
-      "unsupported_promptCache",
-    ))
-  }
-  if options.parallel_tool_calls is Some(_) {
-    return Some(request_options_failure(
-      "Anthropic adapter does not expose parallelToolCalls",
-      "unsupported_parallelToolCalls",
-    ))
-  }
-  match options.tool_choice {
-    Some(String(choice)) if choice == "none" => None
-    Some(value) =>
-      if anthropic_tool_choice(value) is None {
-        Some(request_options_failure(
-          "Anthropic toolChoice must be auto, required, none, or name a tool",
-          "invalid_anthropic_toolChoice",
-        ))
-      } else {
-        None
-      }
-    _ => None
-  }
-}
-
 pub async fn stream_agent_with_options(
   config : ProviderConfig,
   model_id : String,
@@ -1723,26 +1585,42 @@ pub async fn stream_agent_with_options(
   on_delta : async (String, String) -> Unit,
   is_cancelled : () -> Bool,
 ) -> ModelOutcome {
-  let (options, options_error) = request_options_from_json(request_options)
-  match options_error {
-    Some(failure) => return Failed(failure)
-    None => ()
+  match config.compile_agent_request(model_id, tools, request_options) {
+    Err(error) => Failed(error)
+    Ok(request) => request.stream(messages, system_text, on_delta, is_cancelled)
   }
-  match validate_model_capabilities(config, model_id, messages, tools) {
-    Some(failure) => return Failed(failure)
-    None => ()
-  }
-  match validate_request_capabilities(config, model_id, tools, options) {
-    Some(failure) => return Failed(failure)
-    None => ()
-  }
-  match validate_provider_adapter_options(config, options) {
-    Some(failure) => return Failed(failure)
-    None => ()
-  }
-  let max_tokens = match config.find_model(model_id) {
-    Some(model) => model.max_output
-    None => 1024
+}
+
+pub async fn AgentRequest::stream(
+  self : AgentRequest,
+  messages : Array[Json],
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+) -> ModelOutcome {
+  self.stream_governed(
+    messages, system_text, on_delta, is_cancelled,
+    async fn() { @async.sleep(0); true }, async fn(_outcome) { @async.sleep(0) },
+  )
+}
+
+pub async fn AgentRequest::stream_governed(
+  self : AgentRequest,
+  messages : Array[Json],
+  system_text : String,
+  on_delta : async (String, String) -> Unit,
+  is_cancelled : () -> Bool,
+  before_request : async () -> Bool,
+  after_request : async (ModelOutcome) -> Unit,
+) -> ModelOutcome {
+  let config = self.config
+  let model_id = self.context_model.id
+  let max_tokens = self.context_model.max_output
+  let options = self.options
+  let timeouts = options.timeouts.unwrap_or(RequestTimeouts::default())
+  let tools = self.tools
+  if messages_have_images(messages) && !self.context_model.supports("vision") {
+    return Failed(unsupported_capability_failure("vision"))
   }
   let (prepared_messages, materialize_error) = materialize_messages(config.kind, messages)
   match materialize_error {
@@ -1761,18 +1639,24 @@ pub async fn stream_agent_with_options(
         max_tokens,
         options,
       ).stringify(),
-      anthropic_parse_data,
+      anthropic_parse_frame,
       on_delta,
       is_cancelled,
+      timeouts,
+      before_request,
+      after_request,
     )
   } else if config.kind == "openai-compatible" {
     stream_sse(
       openai_url(config.base_url),
       config,
       openai_body_from_messages(model_id, prepared_messages, tools, system_text, options).stringify(),
-      openai_parse_data,
+      openai_parse_frame,
       on_delta,
       is_cancelled,
+      timeouts,
+      before_request,
+      after_request,
     )
   } else if config.kind == "openai-responses" {
     stream_sse(
@@ -1786,9 +1670,12 @@ pub async fn stream_agent_with_options(
         max_tokens,
         options,
       ).stringify(),
-      responses_parse_data,
+      responses_parse_frame,
       on_delta,
       is_cancelled,
+      timeouts,
+      before_request,
+      after_request,
     )
   } else {
     Failed({

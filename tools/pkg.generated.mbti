@@ -15,9 +15,13 @@ pub fn checkpoint_root(String, String) -> String
 
 pub async fn execute_builtin(ToolContext, String, @json.Json, () -> Bool) -> ToolResult
 
+pub fn file_content_hash(String) -> String
+
 pub fn find_builtin_definition(String) -> ToolDefinition?
 
 pub fn glob_match(String, String) -> Bool
+
+pub fn is_safe_checkpoint_turn_id(String) -> Bool
 
 pub fn json_bool_field(Map[String, @json.Json], String) -> Bool?
 
@@ -29,6 +33,8 @@ pub fn make_object(Array[(String, @json.Json)]) -> @json.Json
 
 pub async fn restore_checkpoints(String, String, String) -> (Array[String], Array[String])
 
+pub async fn rewind_checkpoints(String, String, String, Bool) -> RewindResult
+
 pub async fn snapshot_file(ToolContext, String) -> Unit
 
 pub fn todo_normalized_text(@json.Json) -> String?
@@ -37,12 +43,31 @@ pub async fn truncate_tool_output(String, String, String) -> TruncatedOutput
 
 pub fn validate_tool_input(@json.Json, @json.Json) -> String?
 
+pub async fn write_file_checked(ToolContext, String, String, String?) -> Result[Unit, String]
+
 // Errors
 
 // Types and methods
 pub(all) struct CheckpointEntry {
   path : String
   existed : Bool
+  original_hash : String?
+  expected_exists : Bool
+  expected_hash : String?
+  versioned : Bool
+}
+
+pub(all) struct RewindConflict {
+  path : String
+  reason : String
+}
+pub fn RewindConflict::to_json(Self) -> @json.Json
+
+pub(all) struct RewindResult {
+  restored : Array[String]
+  failed : Array[String]
+  conflicts : Array[RewindConflict]
+  would_restore : Array[String]
 }
 
 pub(all) struct ToolContext {

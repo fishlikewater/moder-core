@@ -88,6 +88,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     )
     return
   }
+  if !server.reserve_run_budget(session_id, "turn") {
+    server.finish_turn(job, "error", error=server.run_budget_error(session_id))
+    return
+  }
+  defer {
+    @async.protect_from_cancel(async fn() { server.release_run_budget(session_id, "turn") })
+  }
   server.emit_session_updated(session_id, generation)
   let started_at = @env.now()
   let started_entries : Array[(String, Json)] = [
@@ -121,10 +128,12 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     )
     return
   }
+  let mut streamed_content = false
   let on_delta : async (String, String) -> Unit = async fn(
     channel : String,
     delta : String,
   ) {
+    if !delta.is_empty() { streamed_content = true }
     let part_id = if channel == "reasoning" {
       "part_r1"
     } else {
@@ -142,7 +151,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       ]),
     )
   }
-  let is_cancelled = () => server.is_turn_cancelled(session_id, turn_id)
+  let is_cancelled = () => server.is_turn_cancelled(session_id, turn_id) || server.run_budget_expired(session_id)
   let host_tools = if is_cancelled() ||
     !server.client_supports_plugin_tools() ||
     !server.session_tool_source_enabled(job.tool_sources, "host") {
@@ -242,13 +251,17 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   }
   let system_prompt = prompt_plan.render()
   let mut turn_usage = @session.Usage::zero()
+  let mut usage_complete = true
   let mut step = 0
   let max_steps = server.max_turn_steps(session_id)
   let mut done = false
   let mut cancelled = false
   let mut failure : @model.ProviderFailure? = None
   let mut current_context : @context.ContextBudget? = None
-  let mut compacted = false
+  let mut compactions = 0
+  let mut soft_compaction_unavailable = false
+  let mut recover_overflow = false
+  let mut overflow_retried = false
   let mut compression_before_tokens = 0
   let mut compression_after_tokens = 0
   let provider_telemetry : Array[Json] = []
@@ -260,26 +273,34 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let tool_tokens = @context.estimate_tokens(Json::array(tool_specs).stringify())
   let context_meter = @context.ContextMeter::new()
   context_meter.add_messages(messages)
-  let context_model = match job.provider.find_model(job.model_id) {
-    Some(model) => model
-    None => @model.ProviderModel::{
-      id: job.model_id,
-      context_window: 0,
-      max_output: 0,
-      capabilities: [],
-    }
-  }
+  let prepared = job.provider.compile_agent_request(
+    job.model_id, tool_specs, job.request_options,
+  )
   while step < max_steps && !done {
     if is_cancelled() {
       cancelled = true
       break
     }
+    let request = match prepared {
+      Ok(value) => value
+      Err(error) => {
+        failure = Some(error)
+        break
+      }
+    }
     let estimated_context = context_meter.budget(
       system_tokens,
       tool_tokens,
-      context_model,
+      request.context_model,
     )
-    match @context.ContextPolicy::default().decide(estimated_context, compacted).action {
+    let action = if recover_overflow {
+      @context.ContextAction::Compact
+    } else if soft_compaction_unavailable && estimated_context.used_tokens < estimated_context.effective_window_tokens {
+      @context.ContextAction::Continue
+    } else {
+      @context.ContextPolicy::default().decide(estimated_context, compactions >= 2).action
+    }
+    match action {
       @context.ContextAction::Compact => {
         compression_before_tokens = estimated_context.used_tokens
         server.emit_event(
@@ -291,13 +312,27 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             ("action", Json::string("compact")),
           ]),
         )
-        if server.compact_for_turn(
+        let (did_compact, compact_usage, compact_usage_complete) = server.compact_for_turn(
           session_id,
           generation,
           job.provider,
           job.model_id,
-        ) {
-          compacted = true
+          if estimated_context.effective_window_tokens > 0 {
+            let target = estimated_context.effective_window_tokens * 60 / 100 - system_tokens - tool_tokens
+            if target > 0 { target } else { 0 }
+          } else { 0 },
+          recover_overflow,
+          is_cancelled,
+        )
+        turn_usage = turn_usage.add(compact_usage)
+        usage_complete = usage_complete && compact_usage_complete
+        if is_cancelled() {
+          cancelled = true
+          break
+        }
+        if did_compact {
+          compactions += 1
+          recover_overflow = false
           messages = @context.build_messages(
             server.events(session_id),
             turn_system_text,
@@ -306,16 +341,18 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           compression_after_tokens = context_meter.budget(
             system_tokens,
             tool_tokens,
-            context_model,
+            request.context_model,
           ).used_tokens
           continue
+        } else if !recover_overflow && estimated_context.used_tokens < estimated_context.effective_window_tokens {
+          soft_compaction_unavailable = true
         } else {
           failure = Some({
-            message: "上下文窗口不足，自动压缩失败，请减少历史内容后重试。",
+            message: "上下文窗口不足，无法进一步压缩，请减少输入后重试。",
             status: 0,
             retryable: false,
             category: "context",
-            provider_code: Some("context_compaction_failed"),
+            provider_code: Some("context_overflow"),
           })
           break
         }
@@ -333,15 +370,11 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       _ => ()
     }
     let outcome = try {
-      @model.stream_agent_with_options(
-        job.provider,
-        job.model_id,
-        messages,
-        tool_specs,
-        system_prompt,
-        job.request_options,
-        on_delta,
-        is_cancelled,
+      let reserved = estimated_context.used_tokens + estimated_context.reserved_output_tokens
+      request.stream_governed(
+        messages, system_prompt, on_delta, is_cancelled,
+        async fn() { server.reserve_run_budget(session_id, "request", tokens=reserved) },
+        async fn(outcome) { server.settle_run_request(session_id, reserved, outcome) },
       )
     } catch {
       _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
@@ -360,16 +393,18 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         }
         telemetry_entries.push(("retries", @protocol.json_int(result.telemetry.retries)))
         provider_telemetry.push(make_obj(telemetry_entries))
-        current_context = Some(
-          estimated_context
-            .reconcile_provider_usage(
-              result.input_tokens,
-              result.cache_read_tokens,
-              result.cache_write_tokens,
-              job.provider.kind == "anthropic",
-            )
-            .with_compression(compression_before_tokens, compression_after_tokens),
-        )
+        if result.usage_complete {
+          current_context = Some(
+            estimated_context
+              .reconcile_provider_usage(
+                result.input_tokens,
+                result.cache_read_tokens,
+                result.cache_write_tokens,
+                job.provider.kind == "anthropic",
+              )
+              .with_compression(compression_before_tokens, compression_after_tokens),
+          )
+        }
         let step_usage : @session.Usage = {
           input_tokens: result.input_tokens,
           output_tokens: result.output_tokens,
@@ -377,6 +412,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           cache_write_tokens: result.cache_write_tokens,
         }
         turn_usage = turn_usage.add(step_usage)
+        usage_complete = usage_complete && result.usage_complete
         if result.tool_calls.length() > 0 {
           let intermediate_message_id = job.message_id + "_step_" + step.to_string()
           let assistant_message = make_obj([
@@ -444,6 +480,17 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
                   @env.now(),
                 )
               }
+              let events = server.events(session_id)
+              let mut index = events.length() - 1
+              while index >= 0 {
+                let event = events[index]
+                if event.method_name == "tool/completed" && event.data is Object(fields) &&
+                  fields.get("callId") is Some(String(id)) && id == call.id {
+                  server.record_run_tool_result(session_id, call.name, call.arguments, event.data)
+                  break
+                }
+                index -= 1
+              }
             }
           }
           let mut parallel = result.tool_calls.length() > 1
@@ -467,6 +514,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             for call in result.tool_calls {
               run_call(call)
             }
+          }
+          if server.run_budget_stopped(session_id) {
+            failure = Some({
+              message: "运行预算或进展保护已停止本回合。", status: 0, retryable: false,
+              category: "budget", provider_code: Some("budget_exhausted"),
+            })
+            break
           }
           let all_events = server.events(session_id)
           if events_before_tools < all_events.length() {
@@ -510,22 +564,14 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
               ),
             ]),
           )
-          let session_usage = server.session_usage(session_id).add(turn_usage)
-          let usage_entries : Array[(String, Json)] = [
-            ("turnId", Json::string(turn_id)),
-            ("usage", session_usage.to_json()),
-            ("turnUsage", turn_usage.to_json()),
-          ]
-          match current_context {
-            Some(context) => usage_entries.push(("context", context.to_json()))
-            None => ()
-          }
-          usage_entries.push(("providerTelemetry", Json::array(provider_telemetry)))
-          server.emit_event(
+          let usage = turn_usage_payload(
+            server,
             session_id,
-            generation,
-            "usage/updated",
-            make_obj(usage_entries),
+            turn_id,
+            turn_usage,
+            usage_complete,
+            current_context,
+            provider_telemetry,
           )
           let _ = server.run_stop_hook(
             session_id,
@@ -544,7 +590,8 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             Some(result.text),
             is_cancelled,
           )
-          server.finish_turn(job, "end_turn")
+          server.finish_turn(job, "end_turn", provider_reason?=result.provider_reason, usage?=usage)
+          if server.turn_finalization_blocked(session_id) { return }
           server.maybe_enqueue_title_generation(
             session_id,
             generation,
@@ -558,10 +605,60 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         }
       }
       @model.ModelOutcome::Cancelled => {
+        usage_complete = false
+        cancelled = true
+        break
+      }
+      @model.ModelOutcome::CancelledWithUsage(usage) => {
+        if usage.complete {
+          current_context = Some(
+            estimated_context
+              .reconcile_provider_usage(
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+                job.provider.kind == "anthropic",
+              )
+              .with_compression(compression_before_tokens, compression_after_tokens),
+          )
+        }
+        turn_usage = turn_usage.add(provider_usage_to_session_usage(usage))
+        usage_complete = usage_complete && usage.complete
         cancelled = true
         break
       }
       @model.ModelOutcome::Failed(provider_failure) => {
+        if provider_failure.category != "budget" { usage_complete = false }
+        if !streamed_content && !overflow_retried && compactions < 2 &&
+          provider_failure.provider_code is Some(code) && @model.completion_reason(code) == Some("context_overflow") {
+          overflow_retried = true
+          recover_overflow = true
+          continue
+        }
+        failure = Some(provider_failure)
+        break
+      }
+      @model.ModelOutcome::FailedWithUsage(provider_failure, usage) => {
+        if usage.complete {
+          current_context = Some(
+            estimated_context
+              .reconcile_provider_usage(
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+                job.provider.kind == "anthropic",
+              )
+              .with_compression(compression_before_tokens, compression_after_tokens),
+          )
+        }
+        turn_usage = turn_usage.add(provider_usage_to_session_usage(usage))
+        usage_complete = usage_complete && usage.complete
+        if !streamed_content && !overflow_retried && compactions < 2 &&
+          provider_failure.provider_code is Some(code) && @model.completion_reason(code) == Some("context_overflow") {
+          overflow_retried = true
+          recover_overflow = true
+          continue
+        }
         failure = Some(provider_failure)
         break
       }
@@ -569,6 +666,18 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   }
   if done {
     return
+  }
+  if server.run_budget_expired(session_id) {
+    server.expire_run_budget(session_id)
+    failure = Some({
+      message: "运行时间预算已耗尽。", status: 0, retryable: false,
+      category: "budget", provider_code: Some("budget_exhausted"),
+    })
+  } else if server.run_budget_stopped(session_id) && failure is None {
+    failure = Some({
+      message: "运行预算已停止本回合。", status: 0, retryable: false,
+      category: "budget", provider_code: Some("budget_exhausted"),
+    })
   }
   match failure {
     Some(failed) => {
@@ -600,7 +709,17 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         }),
       )
       error.set("message", Json::string(failed.message))
-      server.finish_turn(job, "error", error=Json::object(error))
+      let usage = turn_usage_payload(
+        server,
+        session_id,
+        turn_id,
+        turn_usage,
+        usage_complete,
+        current_context,
+        provider_telemetry,
+      )
+      let public_error = if failed.category == "budget" { server.run_budget_error(session_id) } else { Json::object(error) }
+      server.finish_turn(job, "error", error=public_error, provider_reason?=failed.provider_code, usage?=usage)
       server.finish_derived_turn_background(session_id, "failed")
     }
     None =>
@@ -614,7 +733,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           None,
           is_cancelled,
         )
-        server.finish_turn(job, "cancelled")
+        let usage = turn_usage_payload(
+          server,
+          session_id,
+          turn_id,
+          turn_usage,
+          usage_complete,
+          current_context,
+          provider_telemetry,
+        )
+        server.finish_turn(job, "cancelled", usage?=usage)
         server.finish_derived_turn_background(session_id, "cancelled")
       } else {
         let _ = server.run_lifecycle_hook(
@@ -626,35 +754,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           None,
           is_cancelled,
         )
-        if turn_usage.total() > 0 {
-          let session_usage = server.session_usage(session_id).add(turn_usage)
-          let usage_entries : Array[(String, Json)] = [
-            ("turnId", Json::string(turn_id)),
-            ("usage", session_usage.to_json()),
-            ("turnUsage", turn_usage.to_json()),
-          ]
-          let terminal_context = match current_context {
-            Some(context) => context
-            None =>
-              context_meter
-                .budget(system_tokens, tool_tokens, context_model)
-                .with_compression(compression_before_tokens, compression_after_tokens)
-          }
-          usage_entries.push(
-            (
-              "context",
-              terminal_context.to_json(),
-            ),
-          )
-          usage_entries.push(("providerTelemetry", Json::array(provider_telemetry)))
-          server.emit_event(
-            session_id,
-            generation,
-            "usage/updated",
-            make_obj(usage_entries),
-          )
-        }
-        server.finish_turn(job, "max_steps")
+        let usage = turn_usage_payload(
+          server,
+          session_id,
+          turn_id,
+          turn_usage,
+          usage_complete,
+          current_context,
+          provider_telemetry,
+        )
+        server.finish_turn(job, "max_steps", usage?=usage)
         server.finish_derived_turn_background(session_id, "failed")
       }
   }

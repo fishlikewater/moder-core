@@ -1,3 +1,24 @@
+test "explicit capability restrictions apply even without a tool catalog" {
+  let config : @model.ProviderConfig = {
+    id: "p1", kind: "openai-responses", base_url: "", api_key: "",
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: ["text"] }],
+    headers: Map([]),
+  }
+  let cases : Array[(Json, String)] = [
+    ({ "reasoningEffort": "high" }, "reasoning_not_supported"),
+    ({ "responseFormat": { "type": "json_object" } }, "structured_output_not_supported"),
+    ({ "promptCache": "auto" }, "prompt_cache_not_supported"),
+    ({ "parallelToolCalls": true }, "parallel_tool_calls_not_supported"),
+  ]
+  for example in cases {
+    guard config.compile_agent_request("m1", [], Some(example.0)) is Err(error) else {
+      fail("expected declared capability rejection")
+    }
+    assert_eq(error.category, "provider_capability")
+    assert_eq(error.provider_code, Some(example.1))
+  }
+}
+
 async test "provider capability validation rejects unsupported vision before network" {
   let config : @model.ProviderConfig = {
     id: "p1",

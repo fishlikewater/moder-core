@@ -234,6 +234,17 @@ async test "turn start persistence failure finishes with an error before calling
     @fs.mkdir(blocked_path, recursive=true, allow_existing=true)
     @agent.run_turn(server, job)
     assert_eq(provider_requests, 0)
+    let pending = agent_bg_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_run_fail\"}}",
+    )
+    let pending_events = match agent_bg_json_field(agent_bg_json_field(pending, "result"), "events") {
+      Array(items) => items
+      _ => fail("events must be an array")
+    }
+    assert_eq(pending_events.count_if(event => responses_test_string(event, "method") == "turn/completed"), 0)
+    let _ = try @fs.remove(blocked_path, recursive=true, allow_missing=true) catch { _ => () }
+    server.finish_turn(job, "error")
     let replay = agent_bg_line(
       server,
       "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_run_fail\"}}",

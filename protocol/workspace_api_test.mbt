@@ -411,3 +411,96 @@ async test "verbatim session root acquires lock and reloads persisted sessions" 
   @test.assert_eq(json_number_field(replay, "lastSeq"), 0.0)
   restarted.close_session_root_lock()
 }
+
+async test "workspace configure reports enforcement and rejects unenforced strong policies" {
+  let root = @fs.tmpdir(prefix="moder-ws-enforcement-root-")
+  let workspace = @fs.tmpdir(prefix="moder-ws-enforcement-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, ws_init_request(1, workspace_norm))
+  let allowlist = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"network\":\"allowlist\"}}}",
+  )
+  @test.assert_eq(json_error_code(allowlist), -32602)
+  let stripped = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"environment\":\"stripped\"}}}",
+  )
+  @test.assert_eq(json_error_code(stripped), -32602)
+  @test.assert_eq(server.execution_policy().network, "approval")
+  @test.assert_eq(server.execution_policy().environment, "inherited")
+
+  let ordinary = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxOutputBytes\":1024,\"maxDurationMs\":500}}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(ordinary, "result"), "applied"),
+    Json::boolean(true),
+  )
+  let ordinary_enforcement = json_field(
+    json_field(ordinary, "result"),
+    "executionEnforcement",
+  )
+  @test.assert_eq(json_string_field(ordinary_enforcement, "mode"), "ordinary")
+  @test.assert_eq(
+    json_field(ordinary_enforcement, "osIsolation"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(
+    json_string_field(ordinary_enforcement, "processLimit"),
+    "not-enforced",
+  )
+  @test.assert_eq(
+    json_string_field(ordinary_enforcement, "durationLimit"),
+    "supervised",
+  )
+  @test.assert_eq(
+    json_string_field(ordinary_enforcement, "outputLimit"),
+    "byte-bounded",
+  )
+
+  let sandbox_request = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\"}}}",
+  )
+  if @platform.sandbox_available() {
+    @test.assert_eq(
+      json_field(json_field(sandbox_request, "result"), "applied"),
+      Json::boolean(true),
+    )
+    let sandbox_enforcement = json_field(
+      json_field(sandbox_request, "result"),
+      "executionEnforcement",
+    )
+    @test.assert_eq(
+      json_string_field(sandbox_enforcement, "mode"),
+      "platform-sandbox",
+    )
+    @test.assert_eq(
+      json_field(sandbox_enforcement, "osIsolation"),
+      Json::boolean(true),
+    )
+    let expected_process_mode = if @platform.platform_sandbox_capability().kind ==
+      "windows-appcontainer" {
+      "hard"
+    } else {
+      "supervised"
+    }
+    @test.assert_eq(
+      json_string_field(sandbox_enforcement, "processLimit"),
+      expected_process_mode,
+    )
+  } else {
+    @test.assert_eq(json_error_code(sandbox_request), -32008)
+    @test.assert_eq(server.execution_policy().sandbox, "none")
+  }
+}

@@ -104,6 +104,59 @@ pub fn execution_policy_sandbox_error(
   }
 }
 
+pub fn execution_policy_unsupported_ordinary_reason(
+  policy : ExecutionPolicy,
+) -> String? {
+  if policy.sandbox == "platform" {
+    return None
+  }
+  if policy.network == "allowlist" {
+    return Some("network_allowlist_requires_platform_sandbox")
+  }
+  if policy.environment == "allowlist" {
+    return Some("environment_allowlist_requires_platform_sandbox")
+  }
+  if policy.environment == "stripped" {
+    return Some("environment_stripped_requires_platform_sandbox")
+  }
+  None
+}
+
+pub fn execution_policy_enforcement_json(policy : ExecutionPolicy) -> Json {
+  let capability = @platform.platform_sandbox_capability()
+  let sandboxed = policy.sandbox == "platform" && capability.available
+  let process_limit_mode = if !sandboxed {
+    "not-enforced"
+  } else if capability.kind == "windows-appcontainer" {
+    "hard"
+  } else {
+    "supervised"
+  }
+  let entries : Map[String, Json] = Map([
+    (
+      "mode",
+      Json::string(if sandboxed { "platform-sandbox" } else { "ordinary" }),
+    ),
+    ("osIsolation", Json::boolean(sandboxed)),
+    (
+      "filesystem",
+      Json::string(if sandboxed { "os-enforced" } else { "not-enforced" }),
+    ),
+    (
+      "network",
+      Json::string(if sandboxed { "os-enforced" } else { "not-enforced" }),
+    ),
+    (
+      "environment",
+      Json::string(if sandboxed { "os-enforced" } else { "not-enforced" }),
+    ),
+    ("processLimit", Json::string(process_limit_mode)),
+    ("durationLimit", Json::string("supervised")),
+    ("outputLimit", Json::string("byte-bounded")),
+  ])
+  Json::object(entries)
+}
+
 pub fn ExecutionPolicy::to_sandbox_request(
   self : ExecutionPolicy,
   program : String,
@@ -117,12 +170,10 @@ pub fn ExecutionPolicy::to_sandbox_request(
   match execution_policy_sandbox_error(self) {
     Some(error) => (None, Some(error))
     None => {
-      let timeout_ms = if requested_timeout_ms > 0 &&
-        requested_timeout_ms < self.max_duration_ms {
-        requested_timeout_ms
-      } else {
-        self.max_duration_ms
-      }
+      let timeout_ms = @platform.effective_timeout_ms(
+        requested_timeout_ms,
+        self.max_duration_ms,
+      )
       (
         Some({
           program,

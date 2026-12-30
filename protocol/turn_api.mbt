@@ -58,6 +58,12 @@ fn Server::active_turn_conflict(
   id : Json,
   session_id : String,
 ) -> Json? {
+  if self.store.turn_commit_blocked(session_id) {
+    return Some(error_response(
+      id, err_internal_error, "persistence_failed: turn finalization is pending",
+      make_object([("sessionId", Json::string(session_id))]),
+    ))
+  }
   match self.active_turns.get(session_id) {
     Some(active) =>
       Some(
@@ -100,6 +106,7 @@ async fn Server::enqueue_turn(
   attachments : Array[@session.Attachment],
   rewrite_source : Array[@session.SessionEvent]?,
   rewrite_index : Int,
+  method_name : String,
 ) -> Json {
   match self.active_turn_conflict(id, session_id) {
     Some(response) => return response
@@ -275,31 +282,29 @@ async fn Server::enqueue_turn(
   } else {
     base_system_text
   }
-  let mut rewrite_original : Array[@session.SessionEvent]? = None
-  match rewrite_source {
-    Some(source) => {
-      if !self.rewrite_history_before_turn(
-        session_id,
-        source,
-        rewrite_index,
-      ) {
-        return error_response(
-          id,
-          err_internal_error,
-          "internal_error: failed to persist turn history rewrite",
-          make_object([
-            ("component", Json::string("turn")),
-            ("sessionId", Json::string(session_id)),
-          ]),
-        )
-      }
-      rewrite_original = Some(source)
-    }
-    None => ()
-  }
   let turn_id = self.next_id("turn")
   let message_id = self.next_id("msg")
   let generation = self.session_generation(session_id)
+  let prefix : Array[@session.SessionEvent]? = match rewrite_source {
+    Some(source) => {
+      let kept : Array[@session.SessionEvent] = []
+      for index in 0..<rewrite_index { kept.push(source[index]) }
+      Some(kept)
+    }
+    None => None
+  }
+  let rewritten_from = match rewrite_source {
+    Some(source) => Some(if rewrite_index < source.length() { source[rewrite_index].seq } else { meta.last_seq + 1 })
+    None => None
+  }
+  if !self.store.accept_turn(
+    session_id, turn_id, turn_receipt_entry(params, method_name, turn_id), prefix, rewritten_from,
+  ) {
+    return error_response(
+      id, err_internal_error, "internal_error: failed to persist turn acceptance",
+      make_object([("component", Json::string("turn")), ("sessionId", Json::string(session_id))]),
+    )
+  }
   self.active_turns.set(session_id, {
     turn_id: turn_id,
     generation: generation,
@@ -324,64 +329,14 @@ async fn Server::enqueue_turn(
     attachments: attachments,
     goal_continuation: false,
   })
-  let persisted = match self.record_job_terminal(
-    turn_id,
-    None,
-    session_id,
-    "turn",
-    "queued",
-    None,
-  ) {
-    @session.JobRecordRecorded => true
-    _ => false
-  }
-  if !persisted {
-    let mut pending_index = 0
-    while pending_index < self.pending_jobs.length() {
-      if self.pending_jobs[pending_index].turn_id == turn_id {
-        let _ = self.pending_jobs.remove(pending_index)
-        break
-      }
-      pending_index = pending_index + 1
-    }
-    match self.active_turns.get(session_id) {
-      Some(active) =>
-        if active.turn_id == turn_id {
-          self.active_turns.remove(session_id)
-        }
-      None => ()
-    }
-    match rewrite_original {
-      Some(source) =>
-        if !self.store.replace_events(session_id, source) {
-          return error_response(
-            id,
-            err_internal_error,
-            "internal_error: failed to persist turn job and restore history",
-            make_object([
-              ("component", Json::string("turn")),
-              ("sessionId", Json::string(session_id)),
-            ]),
-          )
-        }
-      None => ()
-    }
-    return error_response(
-      id,
-      err_internal_error,
-      "internal_error: failed to persist turn job",
-      make_object([
-        ("component", Json::string("turn")),
-        ("sessionId", Json::string(session_id)),
-      ]),
-    )
-  }
-  match rewrite_original {
-    Some(source) =>
+  match rewrite_source {
+    Some(source) => {
       self.discard_stale_pending_notifications(
         session_id,
         history_kept_seq(source, rewrite_index),
       )
+      self.queue_history_rewritten(session_id)
+    }
     None => ()
   }
   self.queue_hook_audits(session_id, None, hook_outcome.audits)
@@ -400,6 +355,8 @@ async fn Server::handle_turn_start(
   id : Json,
   params : Map[String, Json],
 ) -> Json {
+  self.turn_admission_lock.acquire()
+  defer { self.turn_admission_lock.release() }
   match read_session_id_param(params, id) {
     Some(response) => return response
     None => ()
@@ -412,6 +369,8 @@ async fn Server::handle_turn_start(
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  if self.replay_turn_receipt(id, session_id, "turn/start", params) is Some(response) { return response }
+  if self.check_turn_revision(id, session_id, params) is Some(response) { return response }
   let text = match params.get("input") {
     Some(Object(input)) =>
       match input.get("text") {
@@ -456,7 +415,7 @@ async fn Server::handle_turn_start(
     Some(value) => value
     None => return session_not_found_response(id, session_id)
   }
-  self.enqueue_turn(id, session_id, meta, text, params, attachments, None, 0)
+  self.enqueue_turn(id, session_id, meta, text, params, attachments, None, 0, "turn/start")
 }
 
 fn find_turn_start_event(
@@ -530,19 +489,18 @@ fn Server::discard_stale_pending_notifications(
   self.pending_notifications = kept
 }
 
-async fn Server::rewrite_history_before_turn(
-  self : Server,
-  session_id : String,
-  events : Array[@session.SessionEvent],
-  target_index : Int,
-) -> Bool {
-  let prefix : Array[@session.SessionEvent] = []
-  let mut index = 0
-  while index < events.length() && index < target_index {
-    prefix.push(events[index])
-    index = index + 1
+fn Server::queue_history_rewritten(self : Server, session_id : String) -> Unit {
+  let params : Array[(String, Json)] = [
+    ("sessionId", Json::string(session_id)),
+    ("historyRevision", json_int(self.store.history_revision(session_id))),
+  ]
+  if self.store.rewritten_from_seq(session_id) is Some(seq) {
+    params.push(("rewrittenFromSeq", json_int(seq)))
   }
-  self.store.replace_events(session_id, prefix)
+  self.pending_raw_notifications.push(make_object([
+    ("jsonrpc", Json::string("2.0")), ("method", Json::string("session/historyRewritten")),
+    ("params", make_object(params)),
+  ]))
 }
 
 fn history_kept_seq(
@@ -598,6 +556,8 @@ async fn Server::handle_turn_rewrite(
   params : Map[String, Json],
   editing : Bool,
 ) -> Json {
+  self.turn_admission_lock.acquire()
+  defer { self.turn_admission_lock.release() }
   match read_session_id_param(params, id) {
     Some(response) => return response
     None => ()
@@ -610,6 +570,9 @@ async fn Server::handle_turn_rewrite(
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  let method_name = if editing { "turn/edit" } else { "turn/retry" }
+  if self.replay_turn_receipt(id, session_id, method_name, params) is Some(response) { return response }
+  if self.check_turn_revision(id, session_id, params) is Some(response) { return response }
   match self.active_turn_conflict(id, session_id) {
     Some(response) => return response
     None => ()
@@ -706,6 +669,7 @@ async fn Server::handle_turn_rewrite(
     attachments,
     Some(replay.events),
     target_index,
+    method_name,
   )
 }
 

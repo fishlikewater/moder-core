@@ -579,6 +579,13 @@ pub async fn execute_tool_call(
       }
   }
   let started_ms = @env.now()
+  if !server.reserve_run_budget(job.session_id, "tool") {
+    finish_tool_event(
+      server, job, call_id, tool_name, false, "",
+      Some("budget_exhausted"), Some("运行预算已耗尽，未执行工具。"), None, started_ms,
+    )
+    return
+  }
   server.emit_event(
     job.session_id,
     job.session_generation,
@@ -857,15 +864,21 @@ pub async fn execute_tool_call(
     return
   }
   let mut background_command : String? = None
+  let mut background_timeout_ms = 120000
   if tool_name == "shell" && builtin_def is Some(_) {
     match input {
       Object(map) =>
         match map.get("background") {
-          Some(True) =>
+          Some(True) => {
             match tool_json_string(map, "command") {
               Some(command) => background_command = Some(command)
               None => ()
             }
+            match tool_json_int(map, "timeoutMs") {
+              Some(value) if value > 0 => background_timeout_ms = value
+              _ => ()
+            }
+          }
           _ => ()
         }
       _ => ()
@@ -878,6 +891,7 @@ pub async fn execute_tool_call(
         job.session_generation,
         job.turn_id,
         command,
+        timeout_ms=background_timeout_ms,
       ) {
         (Some(message), None) =>
           finish_tool_after_hooks(

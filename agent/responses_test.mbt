@@ -142,3 +142,61 @@ async test "openai responses reasoning items survive tool loop" {
     assert_eq(include_found, true)
   })
 }
+
+async test "context overflow compacts closed history once without replaying tools" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let requests : Array[String] = []
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        requests.push(conn.text.read_all())
+        let count = requests.length()
+        if count == 3 {
+          conn.send_response(400, "Bad Request")
+          conn.text.write("{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"context window exceeded\"}}")
+        } else {
+          conn.send_response(200, "OK")
+          if count == 2 {
+            conn.text.write(agent_bg_tool_delta("call_once", "glob", "{\"pattern\":\"*\"}"))
+          } else {
+            let content = if count == 1 { "old-history-marker ".repeat(150) }
+              else if count == 4 { "compact digest" } else { "finished" }
+            let frame = Json::object(Map([
+              ("choices", Json::array([Json::object(Map([
+                ("delta", Json::object(Map([("content", Json::string(content))]))),
+                ("finish_reason", Json::string("stop")),
+              ]))])),
+            ]))
+            conn.text.write("data: " + frame.stringify() + "\n\n")
+          }
+          conn.text.write("data: [DONE]\n\n")
+        }
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-overflow-recovery-")
+    defer { @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+    }) }
+    let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+    let _ = agent_bg_line(server, agent_bg_init_line(@platform.normalize_path(root)))
+    let _ = agent_bg_line(server, agent_bg_provider_line(upstream.local_addr().port))
+    let _ = agent_bg_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_overflow\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"titleGenerationEnabled\":false}}")
+    for input in ["old question", "current question"] {
+      let _ = agent_bg_line(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_overflow\",\"input\":{\"text\":\"" + input + "\"}}}")
+      guard server.take_pending_turn() is Some(job) else { fail("missing turn") }
+      assert_true(@agent.run_turn_chain(server, job))
+    }
+    assert_eq(requests.length(), 5)
+    assert_true(requests[3].contains("Summarize the following conversation"))
+    assert_true(requests[4].contains("compact digest"))
+    assert_true(requests[4].contains("current question"))
+    assert_eq(requests[4].contains("old-history-marker"), false)
+    let events = server.events("sess_overflow")
+    assert_eq(events.count_if(event => event.method_name == "tool/started"), 1)
+    assert_eq(events.count_if(event => event.method_name == "summary"), 1)
+    let completed = events.filter(event => event.method_name == "turn/completed")
+    assert_eq(completed.length(), 2)
+    assert_eq(responses_test_string(completed[1].data, "stopReason"), "end_turn")
+  })
+}

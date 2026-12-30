@@ -13,7 +13,11 @@ pub fn evaluate_tool_with_execution_policy(String, String, @json.Json, String, E
 
 pub fn execution_policy_denies(ExecutionPolicy, String) -> String?
 
+pub fn execution_policy_enforcement_json(ExecutionPolicy) -> @json.Json
+
 pub fn execution_policy_sandbox_error(ExecutionPolicy) -> String?
+
+pub fn execution_policy_unsupported_ordinary_reason(ExecutionPolicy) -> String?
 
 pub fn is_high_risk_command(String) -> Bool
 

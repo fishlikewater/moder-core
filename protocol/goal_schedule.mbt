@@ -105,7 +105,7 @@ async fn Server::begin_goal_continuation(
   let objective = goal.objective
   let mode = meta.mode
   let previous_goal = goal
-  let next_goal : @session.Goal = {
+  let next_goal : @session.Goal = { ..goal,
     status: "active",
     objective: goal.objective,
     created_at: goal.created_at,
@@ -120,7 +120,7 @@ async fn Server::begin_goal_continuation(
   match self.store.append_event(
     session_id,
     "goal/updated",
-    make_object([("goal", next_goal.to_json())]),
+    make_object([("goal", meta.goal_json(next_goal))]),
   ) {
     Some(event) => {
       let frame = event_notification_json(event)
@@ -272,6 +272,7 @@ pub async fn Server::schedule_goal_continuation(
   if !self.is_generation_current(session_id, generation) {
     return
   }
+  if !self.reserve_run_budget(session_id, "checkTurn") { return }
   let (objective, mode) = match self.begin_goal_continuation(
     session_id,
     generation,

@@ -166,6 +166,16 @@ pub async fn handle_subagent_task(
     )
     return
   }
+  if !server.reserve_run_budget(job.session_id, "subagent") {
+    finish_tool_after_hooks(
+      server, job, call_id, "task", input, false, "",
+      Some("budget_exhausted"), Some("子任务并发预算已耗尽。"), None, started_ms, is_cancelled,
+    )
+    return
+  }
+  defer {
+    @async.protect_from_cancel(async fn() { server.release_run_budget(job.session_id, "subagent") })
+  }
   let child_opt = server.create_subagent_turn(
     job.session_id,
     job.session_generation,

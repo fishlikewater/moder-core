@@ -67,6 +67,8 @@ pub struct Server {
   reverse_results : Map[String, Json]
   allow_always : Map[String, Array[String]]
   output_lock : @async.Mutex
+  turn_admission_lock : @async.Mutex
+  run_budget_lock : @async.Mutex
   mut request_dispatch_active : Bool
   frame_sink : FrameSink?
   mut id_counter : Int
@@ -145,6 +147,8 @@ fn create_server(
     reverse_results: Map([]),
     allow_always: Map([]),
     output_lock: @async.Mutex(),
+    turn_admission_lock: @async.Mutex(),
+    run_budget_lock: @async.Mutex(),
     request_dispatch_active: false,
     frame_sink: frame_sink,
     id_counter: 0,
@@ -399,6 +403,21 @@ fn Server::server_info(self : Server) -> Json {
 fn Server::capabilities(self : Server) -> Json {
   make_object([
     ("streaming", Json::boolean(true)),
+    ("turnInfo", make_object([
+      ("completionDetails", Json::boolean(true)),
+      ("idempotency", Json::boolean(true)),
+    ])),
+    ("runtimeInfo", make_object([
+      ("requestTimeouts", Json::boolean(true)),
+      ("shellLimits", Json::boolean(true)),
+      ("runBudget", Json::boolean(true)),
+      ("goalUpdate", Json::boolean(true)),
+      ("goalComplete", Json::boolean(true)),
+    ])),
+    ("sessionInfo", make_object([
+      ("historyRevision", Json::boolean(true)),
+      ("rewindPreview", Json::boolean(true)),
+    ])),
     ("cancellation", Json::boolean(true)),
     ("tools", Json::boolean(true)),
     ("mcp", Json::boolean(true)),
@@ -812,6 +831,8 @@ pub async fn Server::finish_turn(
   job : TurnJob,
   stop_reason : String,
   error? : Json,
+  provider_reason? : String,
+  usage? : Json,
 ) -> Unit {
   self.output_lock.acquire()
   defer { self.output_lock.release() }
@@ -821,24 +842,45 @@ pub async fn Server::finish_turn(
   let entries : Array[(String, Json)] = [
     ("turnId", Json::string(job.turn_id)),
     ("stopReason", Json::string(stop_reason)),
+    ("completionDetails", completion_details(stop_reason, provider_reason)),
   ]
   if stop_reason == "end_turn" { entries.push(("messageId", Json::string(job.message_id))) }
   if error is Some(detail) { entries.push(("error", detail)) }
-  let event = self.store.append_event(session_id, "turn/completed", make_object(entries))
-  let _ = self.record_job_terminal_best_effort(
-    job.turn_id,
-    None,
-    session_id,
-    "turn",
-    if stop_reason == "end_turn" { "completed" } else if stop_reason == "cancelled" { "cancelled" } else { "failed" },
-    match error {
-      Some(value) => Some(value.stringify())
-      None => None
-    },
-  )
-  self.complete_turn_for(session_id, job.turn_id, job.session_generation)
-  self.publish_event(event)
-  self.publish_event(self.store.append_session_updated(session_id))
+  match @async.protect_from_cancel(async fn() {
+    self.store.commit_turn(session_id, job.turn_id, make_object(entries), usage?=usage)
+  }) {
+    Some(event) => {
+      self.active_turns.remove(session_id)
+      if usage is Some(_) {
+        for stored in self.store.events(session_id) {
+          if stored.method_name == "usage/updated" && stored.data is Object(fields) &&
+            fields.get("turnId") == Some(Json::string(job.turn_id)) {
+            self.publish_event(Some(stored))
+          }
+        }
+      }
+      self.publish_event(Some(event))
+      self.publish_event(self.store.append_session_updated(session_id))
+    }
+    None => {
+      let notice = make_object([
+        ("jsonrpc", Json::string("2.0")),
+        ("method", Json::string("runtime/error")),
+        ("params", make_object([
+          ("sessionId", Json::string(session_id)),
+          ("turnId", Json::string(job.turn_id)),
+          ("code", Json::string("persistence_failed")),
+          ("message", Json::string("回合终态持久化失败，会话已阻止继续调度。")),
+          ("retryable", Json::boolean(true)),
+        ])),
+      ])
+      self.write_sink(notice.stringify())
+    }
+  }
+}
+
+pub fn Server::turn_finalization_blocked(self : Server, session_id : String) -> Bool {
+  self.store.turn_commit_blocked(session_id)
 }
 
 pub async fn Server::process_line(self : Server, raw : String) -> Unit {

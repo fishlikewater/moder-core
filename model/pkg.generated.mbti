@@ -8,6 +8,8 @@ import {
 // Values
 pub fn anthropic_parse_data(String) -> SseDelta
 
+pub fn completion_reason(String) -> String?
+
 pub fn is_valid_media_cancel_mode(String) -> Bool
 
 pub fn json_int(Int32) -> @json.Json
@@ -41,6 +43,15 @@ pub async fn stream_chat_with_options(ProviderConfig, String, String, String, @j
 // Errors
 
 // Types and methods
+pub struct AgentRequest {
+  config : ProviderConfig
+  context_model : ProviderModel
+  tools : Array[@json.Json]
+  options : ProviderRequestOptions
+}
+pub async fn AgentRequest::stream(Self, Array[@json.Json], String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
+pub async fn AgentRequest::stream_governed(Self, Array[@json.Json], String, async (String, String) -> Unit, () -> Bool, async () -> Bool, async (ModelOutcome) -> Unit) -> ModelOutcome
+
 pub(all) struct MediaModelCapability {
   model_id : String
   protocol_family : String
@@ -70,7 +81,9 @@ pub fn MediaOptionConstraint::validate(Self, @json.Json) -> Result[@json.Json, S
 pub(all) enum ModelOutcome {
   Ok(StreamResult)
   Cancelled
+  CancelledWithUsage(ProviderUsage)
   Failed(ProviderFailure)
+  FailedWithUsage(ProviderFailure, ProviderUsage)
 }
 
 pub(all) struct ModelToolCall {
@@ -87,6 +100,7 @@ pub(all) struct ProviderConfig {
   models : Array[ProviderModel]
   headers : Map[String, String]
 }
+pub fn ProviderConfig::compile_agent_request(Self, String, Array[@json.Json], @json.Json?) -> Result[AgentRequest, ProviderFailure]
 pub fn ProviderConfig::find_model(Self, String) -> ProviderModel?
 
 pub(all) struct ProviderFailure {
@@ -115,6 +129,7 @@ pub(all) struct ProviderRequestOptions {
   response_format : @json.Json?
   prompt_cache : String?
   parallel_tool_calls : Bool?
+  timeouts : RequestTimeouts?
 }
 pub fn ProviderRequestOptions::empty() -> Self
 
@@ -124,6 +139,22 @@ pub(all) struct ProviderTelemetry {
   first_token_ms : Int32?
   retries : Int32
 }
+
+pub(all) struct ProviderUsage {
+  input_tokens : Int32
+  output_tokens : Int32
+  cache_read_tokens : Int32
+  cache_write_tokens : Int32
+  complete : Bool
+}
+
+pub(all) struct RequestTimeouts {
+  connect_ms : Int32
+  first_content_ms : Int32
+  idle_ms : Int32
+  total_ms : Int32
+}
+pub fn RequestTimeouts::default() -> Self
 
 pub(all) enum SseDelta {
   TextDelta(String)
@@ -150,6 +181,8 @@ pub(all) struct StreamResult {
   cache_write_tokens : Int32
   status : Int32
   tool_calls : Array[ModelToolCall]
+  provider_reason : String?
+  usage_complete : Bool
   telemetry : ProviderTelemetry
 }
 

@@ -24,6 +24,8 @@ fn new_meta(
     last_seq: 0,
     last_durable_seq: Some(0),
     max_steps: 64,
+    run_limits: @session.RunLimits::empty(),
+    run_budget: @session.RunBudget::empty(),
     goal: None,
     tool_allowlist: [],
     tool_denylist: [],
@@ -70,6 +72,134 @@ async test "session store persists meta events usage and pagination" {
   @test.assert_eq(usage.output_tokens, 5)
   @test.assert_eq(usage.total(), 17)
   @test.assert_eq(@fs.exists(root + "/index.json"), true)
+}
+
+async test "turn decisions recover idempotently after each projection fails" {
+  for blocked_file in ["turn-terminal.json", "events.jsonl", "jobs.json", "meta.json"] {
+    let root = test_root("moder-turn-commit-")
+    defer {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+    }
+    let store = @session.SessionStore::new(root)
+    let meta = new_meta("sess_commit", "ws_1", 1000)
+    meta.status = "busy"
+    @test.assert_eq(store.create(meta), true)
+    let _ = store.append_event("sess_commit", "turn/started", @session.make_json_object([
+      ("turnId", Json::string("turn_1")),
+    ]))
+    let usage = @session.make_json_object([
+      ("turnId", Json::string("turn_1")),
+      ("turnUsage", @session.Usage::{ input_tokens: 7, output_tokens: 3, cache_read_tokens: 0, cache_write_tokens: 0 }.to_json()),
+      ("usage", @session.Usage::{ input_tokens: 7, output_tokens: 3, cache_read_tokens: 0, cache_write_tokens: 0 }.to_json()),
+    ])
+    let _ = store.record_job_snapshot(@session.make_json_object([
+      ("jobId", Json::string("turn_1")), ("sessionId", Json::string("sess_commit")),
+      ("kind", Json::string("turn")), ("status", Json::string("running")),
+    ]), None)
+    let path = root + "/sess_commit/" + blocked_file
+    if blocked_file == "events.jsonl" {
+      @fs.rename(path, path + ".saved", replace=true)
+      @fs.mkdir(path, recursive=true, allow_existing=true)
+    } else {
+      @fs.mkdir(path + ".tmp", recursive=true, allow_existing=true)
+    }
+    let data = @session.make_json_object([
+      ("turnId", Json::string("turn_1")), ("stopReason", Json::string("end_turn")),
+      ("messageId", Json::string("msg_1")),
+    ])
+    @test.assert_eq(store.commit_turn("sess_commit", "turn_1", data, usage=usage) is None, true)
+    @test.assert_eq(store.turn_commit_blocked("sess_commit"), true)
+    let visible = store.events("sess_commit")
+    @test.assert_eq(visible.count_if(event => event.method_name == "turn/completed"), 0)
+    @test.assert_eq(visible.count_if(event => event.method_name == "usage/updated"), 0)
+    if blocked_file == "events.jsonl" {
+      @fs.remove(path, recursive=true, allow_missing=true)
+      @fs.rename(path + ".saved", path, replace=true)
+    } else {
+      @fs.remove(path + ".tmp", recursive=true, allow_missing=true)
+    }
+    if blocked_file == "turn-terminal.json" {
+      @test.assert_eq(store.commit_turn("sess_commit", "turn_1", data, usage=usage) is Some(_), true)
+    }
+    for _attempt in 0..<2 {
+      let restarted = @session.SessionStore::new(root)
+      guard restarted.load("sess_commit") is Some(replay) else { fail("replay missing") }
+      @test.assert_eq(replay.meta.status, "idle")
+      let mut completions = 0
+      let mut usages = 0
+      for event in replay.events {
+        if event.method_name == "turn/completed" { completions += 1 }
+        if event.method_name == "usage/updated" { usages += 1 }
+      }
+      @test.assert_eq(completions, 1)
+      @test.assert_eq(usages, 1)
+      guard restarted.find_job_snapshot("turn_1") is Some(Object(job)) else { fail("job missing") }
+      @test.assert_eq(job.get("status"), Some(Json::string("completed")))
+    }
+  }
+}
+
+async test "persisted cancellation wins over late turn success" {
+  let root = test_root("moder-turn-cancel-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let store = @session.SessionStore::new(root)
+  @test.assert_eq(store.create(new_meta("sess_cancel", "ws_1", 1000)), true)
+  let _ = store.append_event("sess_cancel", "turn/started", @session.make_json_object([
+    ("turnId", Json::string("turn_1")),
+  ]))
+  let _ = store.record_job_snapshot(@session.make_json_object([
+    ("jobId", Json::string("turn_1")), ("sessionId", Json::string("sess_cancel")),
+    ("kind", Json::string("turn")), ("status", Json::string("cancelled")),
+    ("error", Json::string("user_cancelled")),
+  ]), None)
+  let restarted = @session.SessionStore::new(root)
+  guard restarted.load("sess_cancel") is Some(replay) else { fail("replay missing") }
+  @test.assert_eq(replay.meta.status, "idle")
+  guard restarted.commit_turn("sess_cancel", "turn_1", @session.make_json_object([
+    ("turnId", Json::string("turn_1")), ("stopReason", Json::string("end_turn")),
+  ])) is Some(event) else { fail("completion missing") }
+  guard event.data is Object(fields) else { fail("invalid completion") }
+  @test.assert_eq(fields.get("stopReason"), Some(Json::string("cancelled")))
+  @test.assert_eq(restarted.delete("sess_cancel"), true)
+  @test.assert_eq(restarted.create(new_meta("sess_cancel", "ws_1", 2000)), true)
+  @test.assert_eq(restarted.commit_turn("sess_cancel", "turn_1", event.data) is None, true)
+}
+
+async test "turn acceptance journal rolls forward once without starting work" {
+  let root = test_root("moder-turn-acceptance-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let store = @session.SessionStore::new(root)
+  @test.assert_eq(store.create(new_meta("sess_accept", "ws_1", 1000)), true)
+  let _ = store.append_event("sess_accept", "turn/started", @session.make_json_object([
+    ("turnId", Json::string("old_turn")),
+  ]))
+  let state = @session.make_json_object([
+    ("revision", @session.json_int(1)), ("rewrittenFromSeq", @session.json_int(1)),
+    ("receipts", @session.make_json_object([
+      ("digest", @session.make_json_object([
+        ("method", Json::string("turn/edit")), ("fingerprint", Json::string("fingerprint")),
+        ("turnId", Json::string("new_turn")),
+      ])),
+    ])),
+  ])
+  let intent = @session.make_json_object([
+    ("sessionId", Json::string("sess_accept")), ("turnId", Json::string("new_turn")),
+    ("state", state), ("events", Json::string("")),
+  ])
+  @fs.write_text(root + "/sess_accept/turn-acceptance.json", intent.stringify())
+  for _attempt in 0..<2 {
+    let restarted = @session.SessionStore::new(root)
+    guard restarted.load("sess_accept") is Some(replay) else { fail("replay missing") }
+    @test.assert_eq(replay.events.length(), 0)
+    @test.assert_eq(restarted.history_revision("sess_accept"), 1)
+    @test.assert_eq(restarted.turn_receipt("sess_accept", "digest") is Some(_), true)
+    guard restarted.find_job_snapshot("new_turn") is Some(Object(job)) else { fail("job missing") }
+    @test.assert_eq(job.get("status"), Some(Json::string("failed")))
+  }
 }
 
 async test "session store repairs corrupted event tail" {
@@ -161,6 +291,7 @@ async test "session store persists goal and rewrites or forks events" {
     objective: "完成验证",
     created_at: 1000,
     updated_at: 1100,
+    limits: @session.RunLimits::empty(),
   })
   @test.assert_eq(store.create(meta), true)
   let _ = store.append_event("sess_goal", "turn/started", @session.make_json_object([
@@ -528,6 +659,8 @@ async test "session store persists title metadata and defaults legacy metadata" 
     last_seq: 0,
     last_durable_seq: Some(0),
     max_steps: 64,
+    run_limits: @session.RunLimits::empty(),
+    run_budget: @session.RunBudget::empty(),
     goal: None,
     tool_allowlist: [],
     tool_denylist: [],

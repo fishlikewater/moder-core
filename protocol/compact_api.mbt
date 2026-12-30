@@ -4,6 +4,7 @@ pub(all) struct CompactJob {
   job_id : String
   session_id : String
   generation : UInt64
+  history_revision : Int
   provider : @model.ProviderConfig
   model_id : String
   prompt : String
@@ -17,6 +18,58 @@ fn compact_request_key(id : Json) -> String {
     Number(value, ..) => "n:" + value.to_int64().to_string()
     _ => "j:" + id.stringify()
   }
+}
+
+fn compact_output_limit(provider : @model.ProviderConfig, model_id : String) -> Int {
+  match provider.find_model(model_id) {
+    Some(model) if model.max_output > 0 && model.max_output < 1024 => model.max_output
+    _ => 1024
+  }
+}
+
+fn compact_token_limits(provider : @model.ProviderConfig, model_id : String) -> (Int, Int) {
+  match provider.find_model(model_id) {
+    Some(model) if model.context_window > 0 => {
+      let available = model.context_window - compact_output_limit(provider, model_id)
+      let prompt = if available > 128 { available - 128 } else { 0 }
+      (if available > 0 { available * 60 / 100 } else { 0 }, prompt)
+    }
+    _ => (4096, 8192)
+  }
+}
+
+fn compact_output_options(provider : @model.ProviderConfig, model_id : String) -> Json {
+  let limit = compact_output_limit(provider, model_id)
+  make_object([("maxOutputTokens", json_int(limit))])
+}
+
+async fn Server::append_compaction_summary(
+  self : Server,
+  session_id : String,
+  generation : UInt64,
+  revision : Int,
+  summary : String,
+  cutoff : Int,
+  automatic : Bool,
+) -> @session.SessionEvent? {
+  if summary.is_empty() || !self.is_generation_current(session_id, generation) ||
+    self.store.history_revision(session_id) != revision { return None }
+  let replay = match self.store.load(session_id) {
+    Some(value) => value
+    None => return None
+  }
+  if @context.latest_summary(replay.events) is Some((_, previous)) && cutoff <= previous {
+    return None
+  }
+  self.store.append_event(
+    session_id,
+    "summary",
+    make_object([
+      ("summary", Json::string(summary)),
+      ("droppedBeforeSeq", json_int(cutoff)),
+      ("automatic", Json::boolean(automatic)),
+    ]),
+  )
 }
 
 pub async fn Server::handle_session_compact(
@@ -54,8 +107,8 @@ pub async fn Server::handle_session_compact(
         "model_config_invalid: provider " + meta.provider_id + " is not configured",
       )
   }
-  match provider.find_model(meta.model_id) {
-    Some(_) => ()
+  let _ = match provider.find_model(meta.model_id) {
+    Some(value) => value
     None =>
       return model_config_invalid_response(
         id,
@@ -65,7 +118,22 @@ pub async fn Server::handle_session_compact(
       )
   }
   let events = replay.events
-  let (prompt, dropped_before) = @context.compact_prompt(events, 8)
+  let (target, prompt_limit) = compact_token_limits(provider, meta.model_id)
+  let (prompt, dropped_before) = match @context.plan_compaction(events, target, prompt_limit, true) {
+    Some(plan) => plan
+    None => {
+      if @context.latest_summary(events) is None &&
+        !events.iter().any(event => event.method_name == "turn/started") {
+        let (legacy_prompt, cutoff) = @context.compact_prompt(events, 0)
+        if prompt_limit <= 0 || @context.estimate_tokens(legacy_prompt) > prompt_limit {
+          return success_response(id, make_object([("compacted", Json::boolean(false))]))
+        }
+        (legacy_prompt, cutoff)
+      } else {
+        return success_response(id, make_object([("compacted", Json::boolean(false))]))
+      }
+    }
+  }
   let request_key = compact_request_key(id)
   let generation = self.session_generation(session_id)
   let job_id = self.next_id("compact")
@@ -75,6 +143,7 @@ pub async fn Server::handle_session_compact(
     job_id: job_id,
     session_id: session_id,
     generation: generation,
+    history_revision: self.store.history_revision(session_id),
     provider: provider,
     model_id: meta.model_id,
     prompt: prompt,
@@ -124,7 +193,11 @@ pub async fn Server::compact_for_turn(
   generation : UInt64,
   provider : @model.ProviderConfig,
   model_id : String,
-) -> Bool {
+  target_tokens : Int,
+  force : Bool,
+  is_cancelled : () -> Bool,
+) -> (Bool, @session.Usage, Bool) {
+  let empty_usage = @session.Usage::zero()
   let _ = self.run_lifecycle_hook(
     session_id,
     generation,
@@ -132,7 +205,7 @@ pub async fn Server::compact_for_turn(
     None,
     None,
     None,
-    fn() { false },
+    is_cancelled,
   )
   let replay = match self.store.load(session_id) {
     Some(value) => value
@@ -144,31 +217,34 @@ pub async fn Server::compact_for_turn(
         None,
         Some("automatic compaction session missing"),
         None,
-        fn() { false },
+        is_cancelled,
       )
-      return false
+      return (false, empty_usage, false)
     }
   }
-  let (prompt, dropped_before) = @context.compact_prompt(replay.events, 8)
-  let noop : async (String, String) -> Unit = async fn(_channel, _delta) {
-    @async.sleep(0)
+  let (_, prompt_limit) = compact_token_limits(provider, model_id)
+  let revision = self.store.history_revision(session_id)
+  let (prompt, dropped_before) = match @context.plan_compaction(replay.events, target_tokens, prompt_limit, force) {
+    Some(plan) => plan
+    None => return (false, empty_usage, true)
   }
   let outcome = try {
-    @model.stream_chat(
-      provider,
-      model_id,
-      prompt,
-      "You are a concise conversation summarizer.",
-      noop,
-      fn() { false },
-    )
+    self.stream_compaction(session_id, provider, model_id, prompt, is_cancelled)
   } catch {
     _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
   }
   match outcome {
     @model.ModelOutcome::Ok(result) => {
       let summary = result.text.trim().to_owned()
-      if summary.is_empty() {
+      let proposed = replay.events.copy()
+      proposed.push({
+        seq: replay.last_seq + 1, ts: @env.now(), session_id,
+        method_name: "summary",
+        data: make_object([("summary", Json::string(summary)), ("droppedBeforeSeq", json_int(dropped_before))]),
+      })
+      let before = @context.estimate_tokens(Json::array(@context.build_messages(replay.events, "")).stringify())
+      let after = @context.estimate_tokens(Json::array(@context.build_messages(proposed, "")).stringify())
+      if summary.is_empty() || is_cancelled() || after >= before {
         let _ = self.run_lifecycle_hook(
           session_id,
           generation,
@@ -176,20 +252,16 @@ pub async fn Server::compact_for_turn(
           None,
           Some("automatic compaction returned an empty summary"),
           None,
-          fn() { false },
+          is_cancelled,
         )
-        false
+        (false, compact_result_usage(result), result.usage_complete)
       } else {
-        self.emit_event(
-          session_id,
-          generation,
-          "summary",
-          make_object([
-            ("summary", Json::string(summary)),
-            ("droppedBeforeSeq", json_int(dropped_before)),
-            ("automatic", Json::boolean(true)),
-          ]),
-        )
+        self.output_lock.acquire()
+        let saved = if is_cancelled() { None } else {
+          self.append_compaction_summary(session_id, generation, revision, summary, dropped_before, true)
+        }
+        self.publish_event(saved)
+        self.output_lock.release()
         let _ = self.run_lifecycle_hook(
           session_id,
           generation,
@@ -197,10 +269,42 @@ pub async fn Server::compact_for_turn(
           None,
           None,
           None,
-          fn() { false },
+          is_cancelled,
         )
-        true
+        (
+          saved is Some(_),
+          compact_result_usage(result),
+          result.usage_complete,
+        )
       }
+    }
+    @model.ModelOutcome::FailedWithUsage(_, usage) => {
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "CompactionEnd",
+        None,
+        Some("automatic compaction failed"),
+        None,
+        is_cancelled,
+      )
+      (
+        false,
+        compact_provider_usage(usage),
+        usage.complete,
+      )
+    }
+    @model.ModelOutcome::CancelledWithUsage(usage) => {
+      let _ = self.run_lifecycle_hook(
+        session_id,
+        generation,
+        "CompactionEnd",
+        None,
+        Some("automatic compaction cancelled"),
+        None,
+        is_cancelled,
+      )
+      (false, compact_provider_usage(usage), usage.complete)
     }
     _ => {
       let _ = self.run_lifecycle_hook(
@@ -210,15 +314,45 @@ pub async fn Server::compact_for_turn(
         None,
         Some("automatic compaction failed"),
         None,
-        fn() { false },
+        is_cancelled,
       )
-      false
+      (false, empty_usage, false)
     }
   }
 }
 
 fn Server::compact_cancelled_data() -> Json {
   make_object([("reason", Json::string("compaction_cancelled"))])
+}
+
+fn compact_result_usage(result : @model.StreamResult) -> @session.Usage {
+  {
+    input_tokens: result.input_tokens,
+    output_tokens: result.output_tokens,
+    cache_read_tokens: result.cache_read_tokens,
+    cache_write_tokens: result.cache_write_tokens,
+  }
+}
+
+fn compact_provider_usage(usage : @model.ProviderUsage) -> @session.Usage {
+  {
+    input_tokens: usage.input_tokens,
+    output_tokens: usage.output_tokens,
+    cache_read_tokens: usage.cache_read_tokens,
+    cache_write_tokens: usage.cache_write_tokens,
+  }
+}
+
+fn compact_outcome_usage(outcome : @model.ModelOutcome) -> (@session.Usage, Bool) {
+  match outcome {
+    @model.ModelOutcome::Ok(result) =>
+      (compact_result_usage(result), result.usage_complete)
+    @model.ModelOutcome::CancelledWithUsage(usage) =>
+      (compact_provider_usage(usage), usage.complete)
+    @model.ModelOutcome::FailedWithUsage(_, usage) =>
+      (compact_provider_usage(usage), usage.complete)
+    _ => (@session.Usage::zero(), false)
+  }
 }
 
 pub async fn Server::complete_compact_job(
@@ -240,9 +374,6 @@ pub async fn Server::complete_compact_job(
     @session.JobRecordFailed => persist_failed = true
     @session.JobRecordAlreadyTerminal => ()
   }
-  let noop : async (String, String) -> Unit = async fn(_channel, _delta) {
-    @async.sleep(0)
-  }
   let is_cancelled = () =>
     job.cancelled ||
     !self.is_generation_current(session_id, job.generation) ||
@@ -251,20 +382,29 @@ pub async fn Server::complete_compact_job(
     @model.ModelOutcome::Failed(@model.ProviderFailure::network())
   } else {
     try {
-      @model.stream_chat(
-        job.provider,
-        job.model_id,
-        job.prompt,
-        "You are a concise conversation summarizer.",
-        noop,
-        is_cancelled,
-      )
+      self.stream_compaction(session_id, job.provider, job.model_id, job.prompt, is_cancelled)
     } catch {
       _ => @model.ModelOutcome::Failed(@model.ProviderFailure::network())
     }
   }
   self.output_lock.acquire()
+  let (compact_usage, compact_usage_complete) = compact_outcome_usage(outcome)
   let notifications : Array[Json] = []
+  if started && self.store.exists(session_id) && self.is_generation_current(session_id, job.generation) {
+    let session_usage = self.store.usage(session_id).add(compact_usage)
+    match self.store.append_event(
+      session_id,
+      "usage/updated",
+      make_object([
+        ("usage", session_usage.to_json()),
+        ("turnUsage", compact_usage.to_json()),
+        ("usageComplete", Json::boolean(compact_usage_complete)),
+      ]),
+    ) {
+      Some(event) => notifications.push(event_notification_json(event))
+      None => ()
+    }
+  }
   let response = if persist_failed {
     error_response(
       job.request_id,
@@ -275,8 +415,7 @@ pub async fn Server::complete_compact_job(
         ("sessionId", Json::string(session_id)),
       ]),
     )
-  } else if job.cancelled ||
-    !self.is_generation_current(session_id, job.generation) {
+  } else if is_cancelled() {
     if !self.store.exists(session_id) {
       session_not_found_response(job.request_id, session_id)
     } else {
@@ -301,53 +440,39 @@ pub async fn Server::complete_compact_job(
     match outcome {
       @model.ModelOutcome::Ok(result) => {
         let summary = result.text.trim().to_owned()
-        let turn_usage : @session.Usage = {
-          input_tokens: result.input_tokens,
-          output_tokens: result.output_tokens,
-          cache_read_tokens: result.cache_read_tokens,
-          cache_write_tokens: result.cache_write_tokens,
-        }
-        let session_usage = self.store.usage(session_id).add(turn_usage)
-        match self.store.append_event(
+        let summary_event = self.append_compaction_summary(
           session_id,
-          "usage/updated",
-          make_object([
-            ("usage", session_usage.to_json()),
-            ("turnUsage", turn_usage.to_json()),
-          ]),
-        ) {
-          Some(event) => notifications.push(event_notification_json(event))
-          None => ()
-        }
-        let summary_event = self.store.append_event(
-          session_id,
-          "summary",
-          make_object([
-            ("summary", Json::string(summary)),
-            ("droppedBeforeSeq", json_int(job.dropped_before)),
-          ]),
+          job.generation,
+          job.history_revision,
+          summary,
+          job.dropped_before,
+          false,
         )
-        let summary_seq = match summary_event {
+        match summary_event {
           Some(event) => {
             notifications.push(event_notification_json(event))
-            event.seq
+            match self.store.append_session_updated(session_id) {
+              Some(updated) => notifications.push(event_notification_json(updated))
+              None => ()
+            }
+            success_response(
+              job.request_id,
+              make_object([
+                ("compacted", Json::boolean(true)),
+                ("summarySeq", json_int(event.seq)),
+                ("droppedBeforeSeq", json_int(job.dropped_before)),
+              ]),
+            )
           }
-          None => 0
+          None => error_response(
+            job.request_id,
+            err_internal_error,
+            "compaction_not_committed: summary was empty, stale or could not be persisted",
+            make_object([("component", Json::string("compact"))]),
+          )
         }
-        match self.store.append_session_updated(session_id) {
-          Some(event) => notifications.push(event_notification_json(event))
-          None => ()
-        }
-        success_response(
-          job.request_id,
-          make_object([
-            ("compacted", Json::boolean(true)),
-            ("summarySeq", json_int(summary_seq)),
-            ("droppedBeforeSeq", json_int(job.dropped_before)),
-          ]),
-        )
       }
-      @model.ModelOutcome::Cancelled =>
+      @model.ModelOutcome::Cancelled | @model.ModelOutcome::CancelledWithUsage(_) =>
         error_response(
           job.request_id,
           err_cancelled,
@@ -355,6 +480,13 @@ pub async fn Server::complete_compact_job(
           Server::compact_cancelled_data(),
         )
       @model.ModelOutcome::Failed(failure) =>
+        error_response(
+          job.request_id,
+          err_provider_error,
+          "provider_error: " + failure.message,
+          Json::object(provider_error_data(failure)),
+        )
+      @model.ModelOutcome::FailedWithUsage(failure, _) =>
         error_response(
           job.request_id,
           err_provider_error,
@@ -447,33 +579,87 @@ pub async fn Server::handle_session_rewind_files(
         "invalid_params: turnId must be a string",
       )
   }
+  if !@tools.is_safe_checkpoint_turn_id(turn_id) {
+    return invalid_params_response(
+      id,
+      "turnId",
+      "expected safe turn identifier",
+      "invalid_params: turnId contains unsafe path characters",
+    )
+  }
+  let dry_run = match params.get("dryRun") {
+    None => false
+    Some(True) => true
+    Some(False) => false
+    Some(_) =>
+      return invalid_params_response(
+        id,
+        "dryRun",
+        "expected boolean",
+        "invalid_params: dryRun must be a boolean",
+      )
+  }
   self.store.ensure_loaded()
   if !self.store.exists(session_id) {
     return session_not_found_response(id, session_id)
   }
+  if self.active_turns.contains(session_id) {
+    return error_response(
+      id,
+      err_turn_conflict,
+      "turn_conflict: session has an active turn",
+      make_object([
+        ("sessionId", Json::string(session_id)),
+        ("reason", Json::string("rewind_turn_active")),
+      ]),
+    )
+  }
+  let (turn_event, _) = find_turn_start_event(self.store.events(session_id), turn_id)
+  if turn_event is None {
+    return invalid_params_response(
+      id,
+      "turnId",
+      "expected turn in session",
+      "invalid_params: turnId does not identify a turn in this session",
+    )
+  }
   let session_dir = self.store.session_dir_path(session_id)
-  let (restored, failed) = @tools.restore_checkpoints(
+  let result = @tools.rewind_checkpoints(
     session_dir,
     turn_id,
     self.workspace_root,
+    dry_run,
   )
-  match self.store.append_session_updated(session_id) {
-    Some(event) => self.queue_pending_notification(event)
-    None => ()
+  if !dry_run && result.restored.length() > 0 {
+    match self.store.append_session_updated(session_id) {
+      Some(event) => self.queue_pending_notification(event)
+      None => ()
+    }
   }
   let restored_json : Array[Json] = []
-  for item in restored {
+  for item in result.restored {
     restored_json.push(Json::string(item))
   }
   let failed_json : Array[Json] = []
-  for item in failed {
+  for item in result.failed {
     failed_json.push(Json::string(item))
+  }
+  let conflicts_json : Array[Json] = []
+  for item in result.conflicts {
+    conflicts_json.push(item.to_json())
+  }
+  let would_json : Array[Json] = []
+  for item in result.would_restore {
+    would_json.push(Json::string(item))
   }
   success_response(
     id,
     make_object([
       ("restored", Json::array(restored_json)),
       ("failed", Json::array(failed_json)),
+      ("conflicts", Json::array(conflicts_json)),
+      ("dryRun", Json::boolean(dry_run)),
+      ("wouldRestore", Json::array(would_json)),
       (
         "notRestored",
         Json::array([Json::string("external_side_effects")]),

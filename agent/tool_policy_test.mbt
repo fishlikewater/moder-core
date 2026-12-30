@@ -704,3 +704,126 @@ async test "custom profile fails closed when enabled tool sources collide" {
   }
   assert_eq(denied, true)
 }
+
+fn tool_policy_event_string(event : @session.SessionEvent, key : String) -> String {
+  match event.data {
+    Object(map) =>
+      match map.get(key) {
+        Some(String(value)) => value
+        _ => ""
+      }
+    _ => ""
+  }
+}
+
+fn tool_policy_event_error_code(
+  server : @protocol.Server,
+  session_id : String,
+  call_id : String,
+) -> String {
+  let mut found = ""
+  for event in server.events(session_id) {
+    if event.method_name == "tool/completed" &&
+      tool_policy_event_string(event, "callId") == call_id {
+      match event.data {
+        Object(map) =>
+          match map.get("error") {
+            Some(Object(error)) =>
+              match error.get("code") {
+                Some(String(value)) => found = value
+                _ => ()
+              }
+            _ => ()
+          }
+        _ => ()
+      }
+    }
+  }
+  found
+}
+
+async test "execute_tool_call enforces ordinary shell policy for foreground and background" {
+  let root = @fs.tmpdir(prefix="moder-agent-shell-limits-root-")
+  let workspace = @fs.tmpdir(prefix="moder-agent-shell-limits-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_agent_limits\",\"root\":\"" +
+    workspace_norm +
+    "\"}}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxDurationMs\":450,\"maxOutputBytes\":256}}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_agent_limits\",\"sessionId\":\"sess_agent_limits\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_agent_limits\",\"input\":{\"text\":\"检查 shell 限制\"}}}",
+  )
+  let job = match server.take_pending_turn() {
+    Some(value) => value
+    None => fail("expected pending limit turn job")
+  }
+  let spec = @platform.resolve_shell()
+  let lower = spec.program.to_lower()
+  let is_ps = lower.contains("powershell") || lower.contains("pwsh")
+  let sleep_command = if is_ps { "Start-Sleep -Seconds 5" } else { "sleep 5" }
+  let foreground_args = "{\"command\":" +
+    Json::string(sleep_command).stringify() +
+    ",\"timeoutMs\":60000}"
+  let foreground : @model.ModelToolCall = {
+    id: "call_shell_policy_foreground",
+    name: "shell",
+    arguments: foreground_args,
+  }
+  @agent.execute_tool_call(server, job, foreground, [], fn() { false })
+  assert_eq(
+    tool_policy_event_error_code(
+      server,
+      "sess_agent_limits",
+      "call_shell_policy_foreground",
+    ),
+    "timeout",
+  )
+
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxDurationMs\":5000}}}",
+  )
+  let background_args = "{\"command\":" +
+    Json::string(sleep_command).stringify() +
+    ",\"background\":true,\"timeoutMs\":250}"
+  let background : @model.ModelToolCall = {
+    id: "call_shell_policy_background",
+    name: "shell",
+    arguments: background_args,
+  }
+  @agent.execute_tool_call(server, job, background, [], fn() { false })
+  let mut attempts = 0
+  let mut timed_out = false
+  while attempts < 200 && !timed_out {
+    server.poll_background_jobs()
+    for event in server.events("sess_agent_limits") {
+      if event.method_name == "background/updated" &&
+        tool_policy_event_string(event, "status") == "failed" &&
+        tool_policy_event_string(event, "error").has_prefix("timeout:") {
+        timed_out = true
+      }
+    }
+    if !timed_out {
+      @async.sleep(15)
+      attempts += 1
+    }
+  }
+  assert_true(timed_out)
+}

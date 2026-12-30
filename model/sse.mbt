@@ -12,22 +12,29 @@ fn int_field(obj : Map[String, Json], key : String) -> Int? {
   }
 }
 
-fn sse_finish_reason(payload : String) -> String? {
-  if !payload.contains("finish_reason") && !payload.contains("response.completed") &&
-    !payload.contains("response.incomplete") {
-    return None
-  }
-  let doc = try @json.parse(payload) catch { _ => return None }
-  guard doc is Object(fields) else { return None }
-  match string_field(fields, "type") {
-    Some("response.completed") => Some("stop")
-    Some("response.incomplete") => Some("incomplete")
-    _ => {
-      guard fields.get("choices") is Some(Array(choices)) && !choices.is_empty() &&
-        choices[0] is Object(choice) else { return None }
-      string_field(choice, "finish_reason")
+fn openai_usage_delta(obj : Map[String, Json]) -> SseDelta {
+  match obj.get("usage") {
+    Some(Object(usage)) => {
+      let input_tokens = int_field(usage, "prompt_tokens")
+      let output_tokens = int_field(usage, "completion_tokens")
+      let mut cache_read : Int? = None
+      match usage.get("prompt_tokens_details") {
+        Some(Object(details)) => {
+          cache_read = int_field(details, "cached_tokens")
+        }
+        _ => ()
+      }
+      let cache_write = int_field(usage, "cache_creation_tokens")
+      if input_tokens is Some(_) ||
+        output_tokens is Some(_) ||
+        cache_read is Some(_) ||
+        cache_write is Some(_) {
+        return UsageDelta(input_tokens, output_tokens, cache_read, cache_write)
+      }
     }
+    _ => ()
   }
+  Noop
 }
 
 pub fn openai_parse_data(data : String) -> SseDelta {
@@ -39,6 +46,10 @@ pub fn openai_parse_data(data : String) -> SseDelta {
     return Done
   }
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
+  openai_parse_frame(doc)
+}
+
+fn openai_parse_frame(doc : Json) -> SseDelta {
   match doc {
     Object(obj) => {
       if stream_error(obj) is Some(error) {
@@ -54,6 +65,9 @@ pub fn openai_parse_data(data : String) -> SseDelta {
               Object(choice) =>
                 match choice.get("delta") {
                   Some(Object(delta)) => {
+                    if string_field(delta, "refusal") is Some(text) && !text.is_empty() {
+                      return TextDelta(text)
+                    }
                     match string_field(delta, "content") {
                       Some(value) =>
                         if !value.is_empty() {
@@ -127,28 +141,7 @@ pub fn openai_parse_data(data : String) -> SseDelta {
         Some(value) => return TextDelta(value)
         None => ()
       }
-      match obj.get("usage") {
-        Some(Object(usage)) => {
-          let input_tokens = int_field(usage, "prompt_tokens")
-          let output_tokens = int_field(usage, "completion_tokens")
-          let mut cache_read : Int? = None
-          match usage.get("prompt_tokens_details") {
-            Some(Object(details)) => {
-              cache_read = int_field(details, "cached_tokens")
-            }
-            _ => ()
-          }
-          let cache_write = int_field(usage, "cache_creation_tokens")
-          if input_tokens is Some(_) ||
-            output_tokens is Some(_) ||
-            cache_read is Some(_) ||
-            cache_write is Some(_) {
-            return UsageDelta(input_tokens, output_tokens, cache_read, cache_write)
-          }
-        }
-        _ => ()
-      }
-      Noop
+      openai_usage_delta(obj)
     }
     _ => Noop
   }
@@ -170,6 +163,10 @@ pub fn anthropic_parse_data(data : String) -> SseDelta {
     return Noop
   }
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
+  anthropic_parse_frame(doc)
+}
+
+fn anthropic_parse_frame(doc : Json) -> SseDelta {
   match doc {
     Object(obj) => {
       if stream_error(obj) is Some(error) {
@@ -404,6 +401,10 @@ pub fn responses_parse_data(data : String) -> SseDelta {
     return Done
   }
   let doc = try @json.parse(trimmed) catch { _ => return Noop }
+  responses_parse_frame(doc)
+}
+
+fn responses_parse_frame(doc : Json) -> SseDelta {
   match doc {
     Object(obj) => {
       if stream_error(obj) is Some(error) {

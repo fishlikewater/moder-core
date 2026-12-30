@@ -526,3 +526,399 @@ async test "background shell carries sandbox policy and cancels process tree" {
     assert_false(@fs.exists(marker))
   }
 }
+
+fn bg_contains_event_error(
+  server : @protocol.Server,
+  session_id : String,
+  job_id : String,
+  prefix : String,
+) -> Bool {
+  let mut found = false
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" &&
+      bg_event_string(event, "id") == job_id &&
+      bg_event_string(event, "error").has_prefix(prefix) {
+      found = true
+    }
+  }
+  found
+}
+
+fn bg_event_has_truncated(
+  server : @protocol.Server,
+  session_id : String,
+  job_id : String,
+) -> Bool {
+  let mut found = false
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" &&
+      bg_event_string(event, "id") == job_id {
+      match event.data {
+        Object(map) =>
+          match map.get("truncated") {
+            Some(True) => found = true
+            _ => ()
+          }
+        _ => ()
+      }
+    }
+  }
+  found
+}
+
+async fn bg_wait_terminal_status(
+  server : @protocol.Server,
+  session_id : String,
+  job_id : String,
+  expected : String,
+  attempts : Int,
+) -> Bool {
+  let mut count = 0
+  while count < attempts {
+    server.poll_background_jobs()
+    let status = bg_background_status(server, session_id, job_id)
+    if status == expected {
+      return true
+    }
+    @async.sleep(15)
+    count += 1
+  }
+  false
+}
+
+fn bg_quote_path(value : String) -> String {
+  "'" + value.replace_all(old="'", new="''") + "'"
+}
+
+async test "ordinary background shell enforces timeout output and cancellation limits" {
+  let root = @fs.tmpdir(prefix="moder-bg-limits-root-")
+  let workspace = @fs.tmpdir(prefix="moder-bg-limits-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, bg_init_line(workspace_norm))
+  let _ = run_line(server, bg_provider_line(1))
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_bg_limits\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let session_id = "sess_bg_limits"
+  let generation = match server.session_generations.get(session_id) {
+    Some(value) => value
+    None => fail("missing session generation")
+  }
+  let spec = @platform.resolve_shell()
+  let lower = spec.program.to_lower()
+  let is_ps = lower.contains("powershell") || lower.contains("pwsh")
+
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"none\",\"network\":\"approval\",\"process\":\"restricted\",\"environment\":\"inherited\",\"maxOutputBytes\":128,\"maxDurationMs\":900,\"maxProcesses\":16}}}",
+  )
+  assert_eq(
+    json_field(json_field(configured, "result"), "applied"),
+    Json::boolean(true),
+  )
+  assert_eq(
+    json_string_field(
+      json_field(json_field(configured, "result"), "executionEnforcement"),
+      "mode",
+    ),
+    "ordinary",
+  )
+
+  let ok_command = if is_ps {
+    "Write-Output 'bg-limit-ok'"
+  } else {
+    "printf 'bg-limit-ok\\n'"
+  }
+  let (ok_started, ok_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    ok_command,
+  )
+  assert_eq(ok_error, None)
+  assert_true(ok_started is Some(_))
+  let ok_id = bg_job_id_for_summary(server, ok_command)
+  assert_true(bg_wait_terminal_status(server, session_id, ok_id, "completed", 200))
+  let ok_job = match server.background_jobs.get(ok_id) {
+    Some(_) => fail("completed background job must be removed")
+    None => ()
+  }
+  let _ = ok_job
+  let mut ok_artifact = ""
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" && bg_event_string(event, "id") == ok_id {
+      ok_artifact = bg_event_string(event, "status")
+    }
+  }
+  assert_eq(ok_artifact, "completed")
+
+  let noisy_command = if is_ps {
+    "$out='A'*64; $err='B'*64; for ($i=0; $i -lt 120; $i++) { [Console]::Out.Write($out); [Console]::Error.Write($err) }; Start-Sleep -Milliseconds 1200"
+  } else {
+    "i=0; while [ $i -lt 120 ]; do printf '%064d' 0; printf '%064d' 1 >&2; i=$((i+1)); done; sleep 1.2"
+  }
+  let (noisy_started, noisy_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    noisy_command,
+  )
+  assert_eq(noisy_error, None)
+  assert_true(noisy_started is Some(_))
+  let noisy_id = bg_job_id_for_summary(server, noisy_command)
+  let noisy_artifact_path = match server.background_jobs.get(noisy_id) {
+    Some(job) => job.artifact_path
+    None => fail("missing noisy background job")
+  }
+  assert_true(bg_wait_terminal_status(server, session_id, noisy_id, "failed", 300))
+  assert_true(bg_contains_event_error(server, session_id, noisy_id, "output_limit:"))
+  assert_true(bg_event_has_truncated(server, session_id, noisy_id))
+  assert_false(server.background_jobs.contains(noisy_id))
+  let noisy_bytes = try @fs.read_binary(@platform.to_os_path(noisy_artifact_path)) catch {
+    _ => Bytes::from_array([])
+  }
+  assert_true(noisy_bytes.length() <= 128)
+
+  let timeout_cfg = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxOutputBytes\":4096,\"maxDurationMs\":450}}}",
+  )
+  assert_eq(
+    json_field(json_field(timeout_cfg, "result"), "applied"),
+    Json::boolean(true),
+  )
+  let sleep_command = if is_ps { "Start-Sleep -Seconds 5" } else { "sleep 5" }
+  let (timeout_started, timeout_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    sleep_command,
+  )
+  assert_eq(timeout_error, None)
+  assert_true(timeout_started is Some(_))
+  let timeout_id = bg_job_id_for_summary(server, sleep_command)
+  assert_true(bg_wait_terminal_status(server, session_id, timeout_id, "failed", 300))
+  assert_true(bg_contains_event_error(server, session_id, timeout_id, "timeout:"))
+  assert_false(server.background_jobs.contains(timeout_id))
+
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxDurationMs\":5000}}}",
+  )
+  let started_marker = @platform.path_join(workspace, "bg-cancel-started.txt")
+  let late_marker = @platform.path_join(workspace, "bg-cancel-late.txt")
+  let cancel_command = if is_ps {
+    "Set-Content -Path " +
+    bg_quote_path(@platform.to_os_path(started_marker)) +
+    " -Value 'started' -Encoding UTF8; Start-Sleep -Seconds 2; Set-Content -Path " +
+    bg_quote_path(@platform.to_os_path(late_marker)) +
+    " -Value 'late' -Encoding UTF8"
+  } else {
+    "printf started > " +
+    bg_quote_path(@platform.to_os_path(started_marker)) +
+    "; sleep 2; printf late > " +
+    bg_quote_path(@platform.to_os_path(late_marker))
+  }
+  let (cancel_started, cancel_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    cancel_command,
+  )
+  assert_eq(cancel_error, None)
+  assert_true(cancel_started is Some(_))
+  let cancel_id = bg_job_id_for_summary(server, cancel_command)
+  let mut waited = 0
+  while !@fs.exists(@platform.to_os_path(started_marker)) && waited < 100 {
+    @async.sleep(20)
+    waited += 1
+  }
+  assert_true(server.cancel_background_job(cancel_id, "test_cancel"))
+  assert_eq(bg_background_status(server, session_id, cancel_id), "cancelled")
+  @async.sleep(2100)
+  assert_false(@fs.exists(@platform.to_os_path(late_marker)))
+
+  let original = @env.get_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP")
+  @env.set_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP", "1")
+  defer {
+    match original {
+      Some(value) =>
+        @env.set_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP", value)
+      None => @env.unset_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP")
+    }
+  }
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxDurationMs\":350}}}",
+  )
+  let (cleanup_started, cleanup_start_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    sleep_command,
+  )
+  assert_eq(cleanup_start_error, None)
+  assert_true(cleanup_started is Some(_))
+  let cleanup_id = bg_job_id_for_summary(server, sleep_command)
+  assert_true(bg_wait_terminal_status(server, session_id, cleanup_id, "failed", 300))
+  assert_true(
+    bg_contains_event_error(
+      server,
+      session_id,
+      cleanup_id,
+      "timeout:",
+    ),
+  )
+  let mut saw_cleanup_failure = false
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" &&
+      bg_event_string(event, "id") == cleanup_id &&
+      bg_event_string(event, "error").contains("process_tree_cleanup_failed") {
+      saw_cleanup_failure = true
+    }
+  }
+  assert_true(saw_cleanup_failure)
+}
+
+async test "sandbox background shell enforces output timeout and cleanup reporting" {
+  if !@platform.sandbox_available() {
+    return
+  }
+  let root = @fs.tmpdir(prefix="moder-bg-sandbox-limits-root-")
+  let workspace = @fs.tmpdir(prefix="moder-bg-sandbox-limits-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, bg_init_line(workspace_norm))
+  let _ = run_line(server, bg_provider_line(1))
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_bg\",\"sessionId\":\"sess_bg_sandbox_limits\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let session_id = "sess_bg_sandbox_limits"
+  let generation = match server.session_generations.get(session_id) {
+    Some(value) => value
+    None => fail("missing sandbox limits session generation")
+  }
+  let spec = @platform.resolve_sandbox_shell()
+  let lower = spec.program.to_lower()
+  let is_ps = lower.contains("powershell") || lower.contains("pwsh")
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"sandbox\":\"platform\",\"filesystem\":\"workspace\",\"network\":\"deny\",\"process\":\"restricted\",\"environment\":\"stripped\",\"maxOutputBytes\":128,\"maxDurationMs\":900,\"maxProcesses\":4}}}",
+  )
+  assert_eq(
+    json_field(json_field(configured, "result"), "applied"),
+    Json::boolean(true),
+  )
+
+  let noisy_command = if is_ps {
+    "for ($i=0; $i -lt 100; $i++) { Write-Output 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }"
+  } else {
+    "i=0; while [ $i -lt 100 ]; do printf '%064d\\n' 0; i=$((i+1)); done"
+  }
+  let (noisy_started, noisy_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    noisy_command,
+  )
+  assert_eq(noisy_error, None)
+  assert_true(noisy_started is Some(_))
+  let noisy_id = bg_job_id_for_summary(server, noisy_command)
+  let noisy_artifact_path = match server.background_jobs.get(noisy_id) {
+    Some(job) => job.artifact_path
+    None => fail("missing sandbox noisy job")
+  }
+  let noisy_terminal = bg_wait_terminal_status(
+    server,
+    session_id,
+    noisy_id,
+    "failed",
+    400,
+  )
+  if !noisy_terminal {
+    let artifact = try @fs.read_text(@platform.to_os_path(noisy_artifact_path)) catch {
+      _ => ""
+    }
+    fail(
+      "sandbox noisy job did not fail: status=" +
+      bg_background_status(server, session_id, noisy_id) +
+      " artifact=" +
+      artifact,
+    )
+  }
+  assert_true(bg_contains_event_error(server, session_id, noisy_id, "output_limit:"))
+  assert_true(bg_event_has_truncated(server, session_id, noisy_id))
+  let noisy_bytes = try @fs.read_binary(@platform.to_os_path(noisy_artifact_path)) catch {
+    _ => Bytes::from_array([])
+  }
+  assert_true(noisy_bytes.length() <= 128)
+
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxOutputBytes\":4096,\"maxDurationMs\":450}}}",
+  )
+  let sleep_command = if is_ps { "Start-Sleep -Seconds 5" } else { "sleep 5" }
+  let (timeout_started, timeout_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    sleep_command,
+  )
+  assert_eq(timeout_error, None)
+  assert_true(timeout_started is Some(_))
+  let timeout_id = bg_job_id_for_summary(server, sleep_command)
+  assert_true(bg_wait_terminal_status(server, session_id, timeout_id, "failed", 400))
+  assert_true(bg_contains_event_error(server, session_id, timeout_id, "timeout:"))
+
+  let original = @env.get_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP")
+  @env.set_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP", "1")
+  defer {
+    match original {
+      Some(value) =>
+        @env.set_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP", value)
+      None => @env.unset_env_var("MODER_TEST_FAIL_PROCESS_TREE_CLEANUP")
+    }
+  }
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"workspace/configure\",\"params\":{\"executionPolicy\":{\"maxDurationMs\":5000}}}",
+  )
+  let (cleanup_started, cleanup_error) = server.start_background_shell(
+    session_id,
+    generation,
+    "",
+    sleep_command,
+  )
+  assert_eq(cleanup_error, None)
+  assert_true(cleanup_started is Some(_))
+  let cleanup_id = bg_job_id_for_summary(server, sleep_command)
+  @async.sleep(200)
+  assert_true(server.cancel_background_job(cleanup_id, "cleanup_test"))
+  assert_eq(bg_background_status(server, session_id, cleanup_id), "cancelled")
+  let mut saw_cleanup_failure = false
+  for event in server.events(session_id) {
+    if event.method_name == "background/updated" &&
+      bg_event_string(event, "id") == cleanup_id &&
+      bg_event_string(event, "error").contains("process_tree_cleanup_failed") {
+      saw_cleanup_failure = true
+    }
+  }
+  assert_true(saw_cleanup_failure)
+}

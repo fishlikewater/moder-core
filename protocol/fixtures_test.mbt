@@ -95,6 +95,7 @@ fn normalize_capability_response(response : Json) -> Json {
               let capabilities = capability_fields.copy()
               capabilities.remove("sandboxInfo")
               capabilities.remove("sandbox")
+              capabilities.remove("runtimeInfo")
               result.set("capabilities", Json::object(capabilities))
               outer.set("result", Json::object(result))
             }
@@ -115,6 +116,7 @@ fn normalize_capabilities(value : Json) -> Json {
       let capabilities = fields.copy()
       capabilities.remove("sandboxInfo")
       capabilities.remove("sandbox")
+      capabilities.remove("runtimeInfo")
       Json::object(capabilities)
     }
     _ => value
@@ -191,7 +193,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 114)
+  @test.assert_eq(total_cases, 115)
 }
 
 async test "golden fixtures include job recovery and calibrated context budgets" {
@@ -487,10 +489,12 @@ async test "protocol-level fixtures match Core responses" {
     json_field(info_result, "serverInfo"),
     json_field(expected_info_result, "serverInfo"),
   )
-  @test.assert_eq(
-    normalize_capabilities(json_field(info_result, "capabilities")),
-    normalize_capabilities(json_field(expected_info_result, "capabilities")),
-  )
+  let advertised = json_field(info_result, "capabilities")
+  @test.assert_eq(advertised, json_field(json_field(actual_init, "result"), "capabilities"))
+  let legacy = normalize_capabilities(json_field(expected_info_result, "capabilities"))
+  for key, value in must_object(legacy, "legacy capabilities") {
+    @test.assert_eq(json_field(advertised, key), value)
+  }
   @test.assert_eq(
     json_field(
       json_field(info_result, "capabilities"),
@@ -613,5 +617,127 @@ async test "protocol-level fixtures match Core responses" {
   @test.assert_eq(
     run_frame(media_server, json_field(media_missing_case, "frame")),
     json_field(media_missing_case, "response"),
+  )
+}
+
+async test "runtime capability extensions keep old fixtures valid and reject invalid contracts" {
+  let root = @json.parse(@fs.read_text(schema_test_locate()))
+  let defs = schema_test_field(root, "$defs")
+  let caps_schema = schema_test_field(
+    schema_test_field(schema_test_field(defs, "server"), "properties"),
+    "capabilities",
+  )
+  let fixtures_root_path = fixtures_root()
+  let init_doc = load_fixture(fixtures_root_path, "initialize.json")
+  let init_ok = find_case(init_doc, "initialize_ok")
+  let server = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    "C:/Users/<user>/.moder/sessions",
+    true,
+  )
+  let init_response = run_frame(server, json_field(init_ok, "frame"))
+  let capabilities = json_field(
+    json_field(init_response, "result"),
+    "capabilities",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, caps_schema, capabilities, "capabilities"),
+    true,
+  )
+  for field in [
+    "completionDetails",
+    "idempotency",
+  ] {
+    @test.assert_eq(
+      json_field(json_field(capabilities, "turnInfo"), field),
+      Json::boolean(true),
+    )
+  }
+  for field in ["historyRevision", "rewindPreview"] {
+    @test.assert_eq(
+      json_field(json_field(capabilities, "sessionInfo"), field),
+      Json::boolean(true),
+    )
+  }
+  for field in [
+    "requestTimeouts",
+    "shellLimits",
+    "runBudget",
+    "goalUpdate",
+    "goalComplete",
+  ] {
+    @test.assert_eq(
+      json_field(json_field(capabilities, "runtimeInfo"), field),
+      Json::boolean(true),
+    )
+  }
+  let server_doc = load_fixture(fixtures_root_path, "server.json")
+  let legacy_info = find_case(server_doc, "server_info")
+  let legacy_caps = json_field(
+    json_field(json_field(legacy_info, "response"), "result"),
+    "capabilities",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, caps_schema, legacy_caps, "legacy capabilities"),
+    true,
+  )
+  @test.assert_eq(
+    schema_test_valid(
+      root,
+      schema_test_field(schema_test_field(root, "$defs"), "request"),
+      json_field(init_ok, "frame"),
+      "legacy initialize request",
+    ),
+    true,
+  )
+  for key, value in must_object(legacy_caps, "legacy capabilities") {
+    if key != "sandbox" && key != "sandboxInfo" {
+      @test.assert_eq(json_field(capabilities, key), value)
+    }
+  }
+  let invalid_caps = @json.parse(
+    "{\"agentProfile\":true,\"runtimeInfo\":{\"shellLimits\":\"yes\"}}",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, caps_schema, invalid_caps, "invalid capabilities"),
+    false,
+  )
+  let request_schema = schema_test_field(defs, "request")
+  let valid_goal_update = @json.parse(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"goal/update\",\"params\":{\"sessionId\":\"s1\",\"limits\":{\"maxModelRequests\":2}}}",
+  )
+  let missing_limits = @json.parse(
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"goal/update\",\"params\":{\"sessionId\":\"s1\"}}",
+  )
+  let missing_session = @json.parse(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"input\":{\"text\":\"hi\"}}}",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, request_schema, valid_goal_update, "goal/update"),
+    true,
+  )
+  @test.assert_eq(
+    schema_test_valid(root, request_schema, missing_limits, "goal/update missing limits"),
+    false,
+  )
+  @test.assert_eq(
+    schema_test_valid(root, request_schema, missing_session, "turn/start missing session"),
+    false,
+  )
+  let bad_error_code = @json.parse(
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32099,\"message\":\"bad\",\"data\":{}}}",
+  )
+  let bad_provider_data = @json.parse(
+    "{\"jsonrpc\":\"2.0\",\"id\":\"m-1\",\"error\":{\"code\":-32005,\"message\":\"provider_error: quota\",\"data\":{\"status\":429}}}",
+  )
+  @test.assert_eq(
+    schema_test_valid(root, root, bad_error_code, "invalid error enum"),
+    false,
+  )
+  @test.assert_eq(
+    schema_test_valid(root, root, bad_provider_data, "provider error missing retryable"),
+    false,
   )
 }

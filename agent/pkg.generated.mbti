@@ -5,6 +5,7 @@ import {
   "moder/core/context",
   "moder/core/model",
   "moder/core/protocol",
+  "moder/core/session",
   "moonbitlang/core/json",
 }
 
@@ -19,11 +20,15 @@ pub async fn handle_subagent_task(@protocol.Server, @protocol.TurnJob, String, @
 
 pub fn prompt_plan_for_turn(Bool, String, String) -> @context.PromptPlan
 
+pub fn provider_usage_to_session_usage(@model.ProviderUsage) -> @session.Usage
+
 pub async fn run_turn(@protocol.Server, @protocol.TurnJob) -> Unit
 
 pub async fn run_turn_chain(@protocol.Server, @protocol.TurnJob) -> Bool
 
 pub fn tool_policy_allows(String, Array[String], Array[String]) -> Bool
+
+pub fn turn_usage_payload(@protocol.Server, String, String, @session.Usage, Bool, @context.ContextBudget?, Array[@json.Json]) -> @json.Json?
 
 // Errors
 

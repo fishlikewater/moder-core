@@ -132,3 +132,93 @@ async test "an empty or HTML response is not a successful chat" {
     @test.assert_eq(failure.message.contains("internal trace"), false)
   }
 }
+
+async test "stream timeout phases are explicit and do not retry" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let mut requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        let _ = conn.text.read_all()
+        requests += 1
+        if requests == 1 {
+          conn.send_response(200, "OK")
+          conn.text.write(":\n\n")
+          conn.flush_partial_data()
+          @async.sleep(180)
+          conn.text.write("data: {\"choices\":[{\"delta\":{\"content\":\"late\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+        } else {
+          conn.send_response(200, "OK")
+          conn.text.write("data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+          conn.flush_partial_data()
+          @async.sleep(180)
+          conn.text.write("data: [DONE]\n\n")
+        }
+        conn.end_response()
+      })
+    })
+    let config = retry_test_config(upstream.local_addr().port)
+    let options : Json = {
+      "timeouts": { "connectMs": 40, "firstContentMs": 40, "idleMs": 40, "totalMs": 300 },
+    }
+    match config.compile_agent_request("m1", [], Some(options)) {
+      Ok(request) => @test.assert_eq(request.options.timeouts.unwrap_or(@model.RequestTimeouts::default()).first_content_ms, 40)
+      Err(error) => fail("timeout options rejected: " + error.provider_code.unwrap_or("none"))
+    }
+    let first_started = @env.now()
+    let first = @model.stream_chat_with_options(
+      config, "m1", "hello", "", Some(options),
+      async fn(_channel, _delta) { @async.sleep(0) },
+      () => false,
+    )
+    guard first is Failed(failure) else {
+      match first {
+        Ok(result) => fail("first content timeout returned success after " + (@env.now() - first_started).to_string() + "ms: " + result.telemetry.duration_ms.to_string() + "ms: " + result.text)
+        Cancelled => fail("first content timeout returned cancellation")
+        CancelledWithUsage(_) => fail("first content timeout returned cancellation with usage")
+        Failed(_) => fail("unexpected failure")
+        FailedWithUsage(_, _) => fail("unexpected failure with usage")
+      }
+    }
+    @test.assert_eq(failure.provider_code, Some("first_content_timeout"))
+    @test.assert_eq(failure.retryable, false)
+    @test.assert_eq(requests, 1)
+    let second = @model.stream_chat_with_options(
+      config, "m1", "hello", "", Some(options),
+      async fn(_channel, _delta) { @async.sleep(0) },
+      () => false,
+    )
+    guard second is Failed(failure) else { fail("idle timeout must fail") }
+    @test.assert_eq(failure.provider_code, Some("idle_timeout"))
+    @test.assert_eq(failure.retryable, false)
+    @test.assert_eq(requests, 2)
+  })
+}
+
+async test "total timeout includes retry backoff" {
+  @async.with_task_group(group => {
+    let upstream = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let mut requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      upstream.run_forever(async fn(_request, conn) {
+        requests += 1
+        let headers : Map[@http.CaseInsensitiveString, String] = Map([])
+        headers.set(@http.CaseInsensitiveString("Retry-After"), "5")
+        conn.send_response(429, "Too Many Requests", extra_headers=headers)
+        conn.end_response()
+      })
+    })
+    let config = retry_test_config(upstream.local_addr().port)
+    let options : Json = {
+      "timeouts": { "connectMs": 40, "firstContentMs": 40, "idleMs": 40, "totalMs": 80 },
+    }
+    let outcome = @model.stream_chat_with_options(
+      config, "m1", "hello", "", Some(options),
+      async fn(_channel, _delta) { @async.sleep(0) },
+      () => false,
+    )
+    guard outcome is Failed(failure) else { fail("expected total timeout") }
+    @test.assert_eq(failure.provider_code, Some("total_timeout"))
+    @test.assert_eq(requests, 1)
+  })
+}

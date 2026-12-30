@@ -1199,3 +1199,96 @@ async test "default allow-always decisions do not survive session generations" {
   @test.assert_eq(json_field(json_field(recreated, "result"), "session") is Object(_), true)
   @test.assert_eq(server.is_allow_always("sess_reused_allow", "shell"), false)
 }
+async test "turn idempotency replays before checking busy and rejects changed input" {
+  let root = @fs.tmpdir(prefix="moder-turn-receipt-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, init_request(1))
+  let _ = run_line(server, configure_provider_line(2))
+  let _ = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws\",\"sessionId\":\"sess_receipt\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}")
+  let request = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_receipt\",\"input\":{\"text\":\"hello\"},\"idempotencyKey\":\"key-1\"}}"
+  let first = run_line(server, request)
+  let turn_id = json_string_field(json_field(first, "result"), "turnId")
+  let state = @fs.read_text(root + "/sess_receipt/history-state.json")
+  @test.assert_eq(state.contains("3190387796.1769530227.2657971624.1548478963.885928671.731894966.4279981504.3581844804"), true)
+  @test.assert_eq(state.contains("key-1"), false)
+  @test.assert_eq(state.contains("hello"), false)
+  let repeated = run_line(server, request)
+  @test.assert_eq(json_string_field(json_field(repeated, "result"), "turnId"), turn_id)
+  @test.assert_eq(json_field(json_field(repeated, "result"), "replayed"), Json::boolean(true))
+  let _ = server.take_pending_turn()
+  @test.assert_eq(server.take_pending_turn() is None, true)
+  let changed = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_receipt\",\"input\":{\"text\":\"different\"},\"idempotencyKey\":\"key-1\"}}")
+  @test.assert_eq(json_error_code(changed), -32602)
+  let restarted = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(restarted, init_request(6))
+  let replayed = run_line(restarted, request)
+  @test.assert_eq(json_string_field(json_field(replayed, "result"), "turnId"), turn_id)
+  @test.assert_eq(json_field(json_field(replayed, "result"), "replayed"), Json::boolean(true))
+  @test.assert_eq(restarted.take_pending_turn() is None, true)
+  let _ = run_line(restarted, configure_provider_line(7))
+  let _ = run_line(restarted, "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/delete\",\"params\":{\"sessionId\":\"sess_receipt\"}}")
+  let _ = run_line(restarted, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws\",\"sessionId\":\"sess_receipt\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}")
+  let recreated = run_line(restarted, request)
+  @test.assert_eq(json_string_field(json_field(recreated, "result"), "turnId") == turn_id, false)
+}
+
+async test "concurrent identical turn requests enqueue exactly once" {
+  let (server, root) = temp_session_server("moder-turn-concurrent-")
+  defer { @async.protect_from_cancel(async fn() { cleanup_root(root) }) }
+  let _ = run_line(server, init_request(1))
+  let _ = run_line(server, configure_provider_line(2))
+  let _ = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws\",\"sessionId\":\"sess_parallel\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}")
+  let request = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_parallel\",\"input\":{\"text\":\"hello\"},\"idempotencyKey\":\"parallel\"}}"
+  @async.with_task_group(group => {
+    let first = group.spawn(async fn() { run_line(server, request) })
+    let second = group.spawn(async fn() { run_line(server, request) })
+    let first_result = json_field(first.wait(), "result")
+    let second_result = json_field(second.wait(), "result")
+    @test.assert_eq(json_string_field(first_result, "turnId"), json_string_field(second_result, "turnId"))
+  })
+  @test.assert_eq(server.take_pending_turn() is Some(_), true)
+  @test.assert_eq(server.take_pending_turn() is None, true)
+}
+
+async test "edited history revisions reject stale cursors and replay removed targets" {
+  let (server, root) = temp_session_server("moder-turn-revision-")
+  defer { @async.protect_from_cancel(async fn() { cleanup_root(root) }) }
+  let _ = run_line(server, init_request(1))
+  let _ = run_line(server, configure_provider_line(2))
+  let _ = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws\",\"sessionId\":\"sess_revision\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}")
+  let started = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_revision\",\"input\":{\"text\":\"original\"}}}")
+  let original = json_string_field(json_field(started, "result"), "turnId")
+  guard server.take_pending_turn() is Some(job) else { fail("missing job") }
+  server.emit_event("sess_revision", job.session_generation, "turn/started", Json::object(Map([
+    ("turnId", Json::string(original)), ("inputText", Json::string("original")),
+  ])))
+  server.finish_turn(job, "end_turn")
+  let edit = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/edit\",\"params\":{\"sessionId\":\"sess_revision\",\"turnId\":\"" + original + "\",\"newText\":\"edited\",\"idempotencyKey\":\"edit-1\"}}"
+  let edited = run_line(server, edit)
+  let replacement = json_string_field(json_field(edited, "result"), "turnId")
+  guard server.take_pending_turn() is Some(next_job) else { fail("missing replacement") }
+  server.finish_turn(next_job, "end_turn")
+  let replayed = run_line(server, edit)
+  @test.assert_eq(json_string_field(json_field(replayed, "result"), "turnId"), replacement)
+  @test.assert_eq(server.take_pending_turn() is None, true)
+  let stale = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_revision\",\"fromSeq\":1,\"historyRevision\":0}}")
+  let page = json_field(stale, "result")
+  @test.assert_eq(json_field(page, "resyncRequired"), Json::boolean(true))
+  @test.assert_eq(json_field(page, "historyRevision"), @protocol.json_int(1))
+  @test.assert_eq(json_field(page, "events"), Json::array([]))
+  let conflict = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"turn/retry\",\"params\":{\"sessionId\":\"sess_revision\",\"turnId\":\"" + original + "\",\"idempotencyKey\":\"edit-1\"}}")
+  @test.assert_eq(json_error_code(conflict), -32602)
+  let restarted = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(restarted, init_request(8))
+  let after_restart = run_line(restarted, edit)
+  @test.assert_eq(json_string_field(json_field(after_restart, "result"), "turnId"), replacement)
+  let forked = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/fork\",\"params\":{\"sessionId\":\"sess_revision\"}}")
+  let fork_id = json_string_field(json_field(json_field(forked, "result"), "session"), "sessionId")
+  let fork_start = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"" + fork_id + "\",\"input\":{\"text\":\"fork\"},\"idempotencyKey\":\"edit-1\"}}")
+  @test.assert_eq(json_field(json_field(fork_start, "result"), "accepted"), Json::boolean(true))
+  let fork_state = run_line(server, "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"session/get\",\"params\":{\"sessionId\":\"" + fork_id + "\"}}")
+  @test.assert_eq(json_field(json_field(fork_state, "result"), "historyRevision"), @protocol.json_int(0))
+}

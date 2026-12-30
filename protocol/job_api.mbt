@@ -115,6 +115,24 @@ fn job_snapshot_id(snapshot : Json) -> String? {
   }
 }
 
+fn Server::job_with_persistence_status(self : Server, snapshot : Json) -> Json {
+  guard snapshot is Object(fields) &&
+    fields.get("sessionId") is Some(String(session_id)) &&
+    fields.get("kind") == Some(Json::string("turn")) &&
+    self.store.turn_commit_blocked(session_id) else { return snapshot }
+  let result = fields.copy()
+  if fields.get("status") != Some(Json::string("cancelled")) {
+    result.set("status", Json::string("running"))
+    result.remove("error")
+  }
+  result.set("persistenceError", make_object([
+    ("code", Json::string("persistence_failed")),
+    ("message", Json::string("回合终态尚未持久化，会话暂不可调度。")),
+    ("retryable", Json::boolean(true)),
+  ]))
+  Json::object(result)
+}
+
 fn Server::find_job_snapshot(self : Server, job_id : String) -> Json? {
   match self.store.find_job_snapshot(job_id) {
     Some(snapshot) if job_json_is_terminal(snapshot) => return Some(snapshot)
@@ -166,7 +184,7 @@ async fn Server::handle_job_api(
 ) -> Json? {
   self.store.ensure_loaded()
   if method_name == "job/list" {
-    let jobs = self.job_snapshots(job_filter_session(params))
+    let jobs = self.job_snapshots(job_filter_session(params)).map(snapshot => self.job_with_persistence_status(snapshot))
     return Some(success_response(id, make_object([
       ("jobs", Json::array(jobs)),
     ])))
@@ -182,7 +200,7 @@ async fn Server::handle_job_api(
   }
   if method_name == "job/status" {
     let response = match self.find_job_snapshot(job_id) {
-      Some(snapshot) => success_response(id, snapshot)
+      Some(snapshot) => success_response(id, self.job_with_persistence_status(snapshot))
       None => error_response(
         id,
         err_job_not_found,

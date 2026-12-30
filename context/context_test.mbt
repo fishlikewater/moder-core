@@ -87,9 +87,9 @@ test "summary is an assistant context message and replaces older events" {
   assert_true(system_prompt.contains("extra"))
   assert_eq(system_prompt.contains("已讨论旧问题"), false)
   let (prompt, dropped) = @context.compact_prompt(events, 2)
-  assert_eq(dropped, 3)
-  assert_true(prompt.contains("旧问题"))
-  assert_true(prompt.contains("旧回答"))
+  assert_eq(dropped, 4)
+  assert_eq(prompt.contains("User: 旧问题"), false)
+  assert_eq(prompt.contains("Assistant: 旧回答"), false)
   assert_true(prompt.contains("Previous summary: 已讨论旧问题"))
   assert_true(@context.estimate_tokens("abcdefgh") > 0)
 }
@@ -124,6 +124,87 @@ test "summary cutoff preserves post-summary tool call pairing" {
   assert_true(messages[2].stringify().contains("call_2"))
   assert_true(messages[3].stringify().contains("\"tool_call_id\":\"call_2\""))
   assert_true(messages[3].stringify().contains("tool output"))
+}
+
+test "incremental compaction excludes summarized history and the active turn" {
+  let events = [
+    make_event(1, "turn/started", @json.parse("{\"turnId\":\"old\",\"inputText\":\"old raw input\"}")),
+    make_event(2, "message/completed", @json.parse("{\"message\":{\"parts\":[{\"type\":\"text\",\"text\":\"old raw answer\"}]}}")),
+    make_event(3, "summary", @json.parse("{\"summary\":\"remembered facts\",\"droppedBeforeSeq\":4}")),
+    make_event(4, "turn/started", @json.parse("{\"turnId\":\"middle\",\"inputText\":\"new history\"}")),
+    make_event(5, "message/completed", @json.parse("{\"message\":{\"parts\":[{\"type\":\"text\",\"text\":\"new answer\"}]}}")),
+    make_event(6, "turn/completed", @json.parse("{\"turnId\":\"middle\"}")),
+    make_event(9, "turn/started", @json.parse("{\"turnId\":\"current\",\"inputText\":\"current input\",\"attachments\":[{\"mime\":\"image/png\",\"path\":\"current.png\"}]}")),
+  ]
+  guard @context.plan_compaction(events, 0, 8192, true) is Some((prompt, cutoff)) else { fail("missing plan") }
+  assert_eq(cutoff, 9)
+  assert_true(prompt.contains("remembered facts"))
+  assert_true(prompt.contains("new history"))
+  assert_eq(prompt.contains("old raw input"), false)
+  assert_eq(prompt.contains("current input"), false)
+  assert_eq(prompt.contains("current.png"), false)
+  assert_eq(@context.plan_compaction([events[6]], 0, 8192, false) is None, true)
+  assert_eq(@context.plan_compaction(events, 0, 1, true) is None, true)
+}
+
+test "successive compactions advance only over closed turns and bound tool output" {
+  let events : Array[@session.SessionEvent] = []
+  for index = 0; index < 8; index = index + 1 {
+    let seq = index * 10 + 1
+    events.push(make_event(seq, "turn/started", Json::object(Map([
+      ("inputText", Json::string("input-" + index.to_string())),
+    ]))))
+    events.push(make_event(seq + 2, "turn/completed", Json::null()))
+  }
+  events.push(make_event(81, "turn/started", @json.parse("{\"inputText\":\"active\"}")))
+  assert_eq(@context.plan_compaction([], 0, 8192, true) is None, true)
+  assert_eq(@context.plan_compaction([events[8]], 0, 8192, true) is None, true)
+  guard @context.plan_compaction(events, 0, 8192, true) is Some((first, cutoff)) else { fail("missing first plan") }
+  assert_eq(cutoff, 81)
+  assert_true(first.contains("input-0"))
+  assert_eq(first.contains("active"), false)
+  events.push(make_event(82, "summary", Json::object(Map([
+    ("summary", Json::string("first digest")),
+    ("droppedBeforeSeq", Json::number(81.0)),
+  ]))))
+  events.push(make_event(84, "tool/completed", Json::object(Map([
+    ("tool", Json::string("shell")),
+    ("output", Json::string("z".repeat(5000))),
+  ]))))
+  events.push(make_event(85, "turn/completed", Json::null()))
+  events.push(make_event(90, "turn/started", @json.parse("{\"inputText\":\"next\"}")))
+  guard @context.plan_compaction(events, 0, 8192, true) is Some((second, second_cutoff)) else { fail("missing second plan") }
+  assert_eq(second_cutoff, 90)
+  assert_true(second.contains("first digest"))
+  assert_true(second.contains("active"))
+  assert_true(second.contains("[tool output truncated]"))
+  assert_eq(second.contains("input-0"), false)
+  assert_eq(second.contains("z".repeat(2049)), false)
+  assert_eq(second.contains("next"), false)
+  events.push(make_event(91, "summary", Json::object(Map([
+    ("summary", Json::string("second digest")),
+    ("droppedBeforeSeq", Json::number(90.0)),
+  ]))))
+  events.push(make_event(95, "turn/completed", Json::null()))
+  events.push(make_event(100, "turn/started", @json.parse("{\"inputText\":\"latest\"}")))
+  guard @context.plan_compaction(events, 0, 8192, true) is Some((third, third_cutoff)) else { fail("missing third plan") }
+  assert_eq(third_cutoff, 100)
+  assert_true(third.contains("second digest"))
+  assert_true(third.contains("next"))
+  assert_eq(third.contains("first digest"), false)
+  assert_eq(third.contains("input-0"), false)
+  assert_eq(third.contains("latest"), false)
+}
+
+test "oversized indivisible history does not exceed the compaction prompt budget" {
+  let events = [
+    make_event(1, "turn/started", Json::object(Map([
+      ("inputText", Json::string("x".repeat(20000))),
+    ]))),
+    make_event(4, "turn/completed", Json::null()),
+    make_event(10, "turn/started", @json.parse("{\"inputText\":\"current\"}")),
+  ]
+  assert_eq(@context.plan_compaction(events, 0, 100, true) is None, true)
 }
 
 test "build_messages completes missing tool results from legacy interrupted turns" {

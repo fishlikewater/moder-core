@@ -16,6 +16,10 @@ pub let build_time : String
 
 pub let build_version : String
 
+pub fn effective_timeout_ms(Int32, Int32) -> Int32
+
+pub async fn file_exceeds_limit(String, Int32) -> Bool
+
 pub fn is_absolute_path(String) -> Bool
 
 pub fn is_linux_host() -> Bool
@@ -32,6 +36,8 @@ pub fn normalize_path(String) -> String
 
 pub fn normalize_slashes(String) -> String
 
+pub fn now_ms() -> UInt64
+
 pub fn parent_dir(String) -> String
 
 pub fn path_join(String, String) -> String
@@ -45,6 +51,8 @@ pub async fn resolve_sandbox_shell() -> ShellSpec
 pub async fn resolve_shell() -> ShellSpec
 
 pub fn resolve_workspace_path(String, String) -> String
+
+pub async fn run_bounded_shell(String, Array[String], String, Int32, Int32, () -> Bool) -> BoundedShellResult
 
 pub fn sandbox_available() -> Bool
 
@@ -72,13 +80,27 @@ pub fn sandbox_unavailable_reason() -> String
 
 pub async fn terminate_process_tree(Int32, Int32) -> Unit
 
+pub async fn terminate_process_tree_checked(Int32, Int32) -> String?
+
 pub fn to_os_path(String) -> String
+
+pub async fn truncate_file_to_limit(String, Int32) -> Bool
 
 pub fn user_agent() -> String
 
 // Errors
 
 // Types and methods
+pub(all) struct BoundedShellResult {
+  output : String
+  exit_code : Int32
+  cancelled : Bool
+  timed_out : Bool
+  output_truncated : Bool
+  start_error : String?
+  cleanup_error : String?
+}
+
 pub(all) struct SandboxCapability {
   available : Bool
   kind : String

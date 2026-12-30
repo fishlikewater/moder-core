@@ -58,6 +58,9 @@
             "executionPolicy": true,
             "contextControl": true,
             "parallelReadOnlyTools": true,
+            "turnInfo": { "completionDetails": true, "idempotency": true },
+            "sessionInfo": { "historyRevision": true, "rewindPreview": true },
+            "runtimeInfo": { "requestTimeouts": true, "shellLimits": true, "runBudget": true, "goalUpdate": true, "goalComplete": true },
             "sandbox": false,
             "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
           },
@@ -120,6 +123,9 @@
             "executionPolicy": true,
             "contextControl": true,
             "parallelReadOnlyTools": true,
+            "turnInfo": { "completionDetails": true, "idempotency": true },
+            "sessionInfo": { "historyRevision": true, "rewindPreview": true },
+            "runtimeInfo": { "requestTimeouts": true, "shellLimits": true, "runBudget": true, "goalUpdate": true, "goalComplete": true },
             "sandbox": false,
             "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
           },

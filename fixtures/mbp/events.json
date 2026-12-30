@@ -273,6 +273,7 @@
           "ts": 1765760001000,
           "turnId": "turn_01HZY0000000002",
           "stopReason": "end_turn",
+          "completionDetails": { "reason": "end_turn", "providerReason": "stop", "partial": false, "canContinue": false },
           "messageId": "msg_02"
         }
       }

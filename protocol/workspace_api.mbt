@@ -304,6 +304,16 @@ pub fn Server::handle_workspace_configure(
       }
     None => ()
   }
+  match @permissions.execution_policy_unsupported_ordinary_reason(execution_policy) {
+    Some(reason) =>
+      return invalid_params_response(
+        id,
+        "executionPolicy",
+        "execution policy cannot be enforced without platform sandbox",
+        reason,
+      )
+    None => ()
+  }
 
   match read_optional_string_field(id, params, "workspaceId") {
     (Some(value), None) => {
@@ -527,6 +537,10 @@ pub fn Server::handle_workspace_configure(
     make_object([
       ("applied", Json::boolean(true)),
       ("executionPolicy", self.execution_policy.to_json()),
+      (
+        "executionEnforcement",
+        @permissions.execution_policy_enforcement_json(self.execution_policy),
+      ),
     ]),
   )
 }

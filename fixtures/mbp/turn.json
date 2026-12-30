@@ -50,6 +50,45 @@
       }
     },
     {
+      "name": "turn_start_request_options",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "已配置并支持 reasoning 与 structuredOutput 的 Responses 模型。受理后监听 turn/completed；响应格式只约束单次模型请求。",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "model": { "providerId": "p3", "modelId": "m3" },
+          "input": { "text": "以 JSON 对象返回一句问候。" },
+          "requestOptions": {
+            "maxOutputTokens": 512,
+            "reasoningEffort": "low",
+            "toolChoice": "none",
+            "responseFormat": {
+              "type": "json_schema",
+              "json_schema": {
+                "name": "greeting",
+                "strict": true,
+                "schema": {
+                  "type": "object",
+                  "properties": { "message": { "type": "string" } },
+                  "required": ["message"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": { "turnId": "turn_01HZY0000000006", "sessionId": "sess_01HZY0000000001", "accepted": true }
+      }
+    },
+    {
       "name": "turn_interrupt",
       "direction": "bridge->core",
       "method": "turn/interrupt",

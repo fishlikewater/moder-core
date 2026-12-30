@@ -749,14 +749,41 @@ async test "slow goal continuation hook with pause does not overwrite paused goa
   })
 }
 
-async test "goal does not queue on provider error or max steps" {
+async test "goal does not queue on provider error or no progress" {
   @async.with_task_group(group => {
     let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
     let port = http_server.local_addr().port
+    let mut budget_requests = 0
+    let mut retry_budget_requests = 0
+    let mut compact_budget_requests = 0
     group.spawn_bg(no_wait=true, async fn() {
       http_server.run_forever(async fn(_request, conn) {
         let body = conn.text.read_all()
-        if body.contains("trigger-provider-error") {
+        if body.contains("trigger-request-budget") {
+          budget_requests = budget_requests + 1
+          conn.send_response(200, "OK")
+          conn.text.write(
+            agent_goal_tool_delta(
+              "call_budget",
+              "read_file",
+              "{\"path\":\"missing-budget.txt\"}",
+            ),
+          )
+          conn.text.write("data: [DONE]\n\n")
+          conn.end_response()
+        } else if body.contains("trigger-retry-budget") {
+          retry_budget_requests = retry_budget_requests + 1
+          conn.send_response(500, "Internal Server Error")
+          conn.end_response()
+        } else if body.contains("trigger-compact-budget") {
+          compact_budget_requests = compact_budget_requests + 1
+          conn.send_response(200, "OK")
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+          )
+          conn.text.write("data: [DONE]\n\n")
+          conn.end_response()
+        } else if body.contains("trigger-provider-error") {
           conn.send_response(400, "Bad Request")
           conn.end_response()
         } else if body.contains("trigger-max-steps") {
@@ -863,7 +890,7 @@ async test "goal does not queue on provider error or max steps" {
         "sess_goal_max",
         "turn/completed",
         "stopReason",
-        "max_steps",
+        "error",
       ),
       1,
     )
@@ -876,8 +903,81 @@ async test "goal does not queue on provider error or max steps" {
       agent_goal_json_field(max_get, "result"),
       "goal",
     )
-    assert_eq(agent_goal_string_field(max_goal, "status"), "active")
-    assert_eq(agent_goal_number_field(max_goal, "updatedAt") == max_before, true)
+    assert_eq(agent_goal_string_field(max_goal, "status"), "paused")
+    assert_eq(agent_goal_number_field(max_goal, "updatedAt") > max_before, true)
+
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_goal\",\"sessionId\":\"sess_goal_budget\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+    )
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"goal/set\",\"params\":{\"sessionId\":\"sess_goal_budget\",\"objective\":\"请求预算\",\"limits\":{\"maxModelRequests\":1}}}",
+    )
+    let budget_job = agent_goal_run_turn_until_end(server, "sess_goal_budget", "trigger-request-budget")
+    @agent.run_turn(server, budget_job)
+    assert_eq(budget_requests, 1)
+    assert_eq(
+      agent_goal_event_count(server, "sess_goal_budget", "turn/completed", "stopReason", "error"),
+      1,
+    )
+    let budget_get = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_goal_budget\"}}",
+    )
+    let budget_goal = agent_goal_json_field(agent_goal_json_field(budget_get, "result"), "goal")
+    assert_eq(agent_goal_string_field(budget_goal, "status"), "paused")
+
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_goal\",\"sessionId\":\"sess_goal_retry_budget\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+    )
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"goal/set\",\"params\":{\"sessionId\":\"sess_goal_retry_budget\",\"objective\":\"重试请求预算\",\"limits\":{\"maxModelRequests\":1}}}",
+    )
+    let retry_job = agent_goal_run_turn_until_end(server, "sess_goal_retry_budget", "trigger-retry-budget")
+    @agent.run_turn(server, retry_job)
+    assert_eq(retry_budget_requests, 1)
+    assert_eq(
+      agent_goal_event_count(server, "sess_goal_retry_budget", "turn/completed", "stopReason", "error"),
+      1,
+    )
+    let retry_get = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_goal_retry_budget\"}}",
+    )
+    let retry_goal = agent_goal_json_field(agent_goal_json_field(retry_get, "result"), "goal")
+    assert_eq(agent_goal_string_field(retry_goal, "status"), "paused")
+    assert_eq(
+      agent_goal_string_field(agent_goal_json_field(retry_goal, "budget"), "limit"),
+      "maxModelRequests",
+    )
+
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_goal\",\"sessionId\":\"sess_goal_compact_budget\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+    )
+    let _ = agent_goal_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"goal/set\",\"params\":{\"sessionId\":\"sess_goal_compact_budget\",\"objective\":\"压缩请求预算\",\"limits\":{\"maxModelRequests\":1}}}",
+    )
+    let compact_job = agent_goal_run_turn_until_end(server, "sess_goal_compact_budget", "trigger-compact-budget")
+    @agent.run_turn(server, compact_job)
+    assert_eq(compact_budget_requests, 1)
+    assert_eq(server.take_pending_turn() is None, true)
+    let compact_response = match server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"session/compact\",\"params\":{\"sessionId\":\"sess_goal_compact_budget\"}}",
+    ) {
+      Some(text) => agent_goal_parse(text)
+      None =>
+        match server.take_pending_compact() {
+          Some(job) => server.complete_compact_job(job)
+          None => fail("expected pending compact job")
+        }
+    }
+    assert_eq(compact_response.stringify().contains("-32005"), true)
+    assert_eq(compact_budget_requests, 1)
   })
 }
 

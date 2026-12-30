@@ -1198,6 +1198,13 @@ async fn Server::handle_session_create(
       )
     None => "root"
   }
+  let run_limits = match params.get("limits") {
+    None => @session.RunLimits::empty()
+    Some(value) => match @session.RunLimits::parse(value, true) {
+      Ok(limits) => limits
+      Err(field) => return invalid_params_response(id, field, "expected a supported positive integer limit", "invalid_params: " + field)
+    }
+  }
   let max_steps = match params.get("limits") {
     None => 64
     Some(Object(limits)) =>
@@ -1365,6 +1372,8 @@ async fn Server::handle_session_create(
     last_seq: 0,
     last_durable_seq: Some(0),
     max_steps: max_steps,
+    run_limits: run_limits,
+    run_budget: @session.RunBudget::empty(),
     goal: None,
     tool_allowlist: tool_allowlist,
     tool_denylist: tool_denylist,
@@ -1405,7 +1414,11 @@ async fn Server::handle_session_load(
         ("lastSeq", json_int(replay.last_seq)),
         ("lastDurableSeq", json_int(replay.last_durable_seq)),
         ("status", Json::string(replay.status)),
+        ("historyRevision", json_int(self.store.history_revision(session_id))),
       ]
+      if self.store.rewritten_from_seq(session_id) is Some(seq) {
+        info.push(("rewrittenFromSeq", json_int(seq)))
+      }
       if replay.recovery is Some(recovery) { info.push(("recovery", recovery)) }
       success_response(
         id,
@@ -1488,13 +1501,17 @@ async fn Server::handle_session_get(
       let result_map : Map[String, Json] = Map([
         ("session", replay.meta.to_json()),
         ("usage", usage.to_json()),
+        ("historyRevision", json_int(self.store.history_revision(session_id))),
       ])
+      if self.store.rewritten_from_seq(session_id) is Some(seq) {
+        result_map.set("rewrittenFromSeq", json_int(seq))
+      }
       match self.store.latest_context(session_id) {
         Some(context) => result_map.set("context", context)
         None => ()
       }
       match replay.meta.goal {
-        Some(goal) => result_map.set("goal", goal.to_json())
+        Some(goal) => result_map.set("goal", replay.meta.goal_json(goal))
         None => ()
       }
       success_response(id, Json::object(result_map))
@@ -1573,6 +1590,8 @@ async fn Server::handle_session_fork(
     last_seq: 0,
     last_durable_seq: Some(0),
     max_steps: replay.meta.max_steps,
+    run_limits: replay.meta.run_limits,
+    run_budget: @session.RunBudget::empty(),
     goal: None,
     tool_allowlist: if self.is_custom_agent() {
       replay.meta.tool_allowlist.copy()
@@ -1619,7 +1638,11 @@ async fn Server::handle_session_fork(
   )
 }
 
-fn durable_page(replay : @session.ReplayResult, from_seq : Int, limit : Int) -> Json {
+fn durable_page(
+  replay : @session.ReplayResult, from_seq : Int, limit : Int, revision : Int,
+  rewritten_from : Int?, requested_revision : Int?,
+) -> Json {
+  let stale = requested_revision is Some(previous) && previous != revision
   let events = replay.events
   let mut low = 0
   let mut high = events.length()
@@ -1633,19 +1656,22 @@ fn durable_page(replay : @session.ReplayResult, from_seq : Int, limit : Int) -> 
   }
   let items : Array[Json] = []
   let mut next_seq = replay.last_durable_seq + 1
-  while low < events.length() && items.length() < limit {
+  while !stale && low < events.length() && items.length() < limit {
     items.push(events[low].to_json())
     next_seq = events[low].seq + 1
     low += 1
   }
-  make_object([
+  let fields : Array[(String, Json)] = [
     ("events", Json::array(items)),
-    ("nextSeq", json_int(next_seq)),
+    ("nextSeq", json_int(if stale { 1 } else { next_seq })),
     ("lastSeq", json_int(replay.last_seq)),
     ("lastDurableSeq", json_int(replay.last_durable_seq)),
-    ("hasMore", Json::boolean(low < events.length())),
-    ("resyncRequired", Json::boolean(from_seq > replay.last_seq + 1)),
-  ])
+    ("historyRevision", json_int(revision)),
+    ("hasMore", Json::boolean(!stale && low < events.length())),
+    ("resyncRequired", Json::boolean(stale || from_seq > replay.last_seq + 1)),
+  ]
+  if rewritten_from is Some(seq) { fields.push(("rewrittenFromSeq", json_int(seq))) }
+  make_object(fields)
 }
 
 async fn Server::handle_session_events(
@@ -1660,6 +1686,17 @@ async fn Server::handle_session_events(
   let session_id = match params.get("sessionId") {
     Some(String(value)) => value
     _ => ""
+  }
+  let requested_revision = match params.get("historyRevision") {
+    None => None
+    Some(value) =>
+      match parse_integer(value) {
+        Some(number) if number >= 0 => Some(number)
+        _ => return invalid_params_response(
+          id, "historyRevision", "expected non-negative integer",
+          "invalid_params: historyRevision must be a non-negative integer",
+        )
+      }
   }
   let from_seq = match params.get("fromSeq") {
     Some(value) =>
@@ -1713,7 +1750,10 @@ async fn Server::handle_session_events(
   }
   match self.store.load(session_id) {
     None => session_not_found_response(id, session_id)
-    Some(replay) => success_response(id, durable_page(replay, from_seq, limit))
+    Some(replay) => success_response(id, durable_page(
+      replay, from_seq, limit, self.store.history_revision(session_id),
+      self.store.rewritten_from_seq(session_id), requested_revision,
+    ))
   }
 }
 

@@ -11,15 +11,25 @@ pub(all) struct BackgroundJob {
   sandbox_handle : Int32
   actor_session_id : String
   actor_turn_id : String
+  started_at : UInt64
+  max_output_bytes : Int
+  max_duration_ms : Int
   mut status : String
 }
 
 pub(all) struct BackgroundExit {
   code : Int?
   cleanup_error : String?
+  timed_out : Bool
+  output_truncated : Bool
 }
 
-pub fn background_event_data(job : BackgroundJob, status : String) -> Json {
+pub fn background_event_data(
+  job : BackgroundJob,
+  status : String,
+  error? : String = "",
+  truncated? : Bool = false,
+) -> Json {
   let entries : Array[(String, Json)] = [
     ("kind", Json::string(job.kind)),
     ("id", Json::string(job.id)),
@@ -30,6 +40,12 @@ pub fn background_event_data(job : BackgroundJob, status : String) -> Json {
   }
   if !job.summary.is_empty() {
     entries.push(("summary", Json::string(job.summary)))
+  }
+  if !error.is_empty() {
+    entries.push(("error", Json::string(error)))
+  }
+  if truncated {
+    entries.push(("truncated", Json::boolean(true)))
   }
   make_json_object(entries)
 }
@@ -193,6 +209,7 @@ pub async fn start_bash_job(
   generation : UInt64,
   parent_turn_id : String,
   policy : @permissions.ExecutionPolicy,
+  timeout_ms? : Int = 120000,
 ) -> (BackgroundJob?, String?) {
   let _ = try @fs.mkdir(@platform.to_os_path(artifacts_dir), recursive=true, allow_existing=true) catch {
     _ => ()
@@ -200,6 +217,7 @@ pub async fn start_bash_job(
   let stem = background_safe_stem(job_id)
   let artifact_path = @platform.path_join(artifacts_dir, stem + ".log")
   let marker_path = @platform.path_join(artifacts_dir, stem + ".exit")
+  let _ = try @fs.remove(@platform.to_os_path(artifact_path), allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(@platform.to_os_path(marker_path), allow_missing=true) catch { _ => () }
   let spec = if policy.sandbox == "platform" {
     @platform.resolve_sandbox_shell()
@@ -207,6 +225,11 @@ pub async fn start_bash_job(
     @platform.resolve_shell()
   }
   if policy.sandbox == "platform" {
+    let effective_timeout = @platform.effective_timeout_ms(
+      timeout_ms,
+      policy.max_duration_ms,
+    )
+    let started_at = @platform.now_ms()
     let (request_opt, request_error) = policy.to_sandbox_request(
       spec.program,
       background_shell_kind(spec),
@@ -214,7 +237,7 @@ pub async fn start_bash_job(
       workspace_root,
       artifact_path,
       marker_path,
-      policy.max_duration_ms,
+      effective_timeout,
     )
     let request = match request_opt {
       Some(value) => value
@@ -242,6 +265,9 @@ pub async fn start_bash_job(
             sandbox_handle: process.handle,
             actor_session_id: "",
             actor_turn_id: "",
+            started_at: started_at,
+            max_output_bytes: policy.max_output_bytes,
+            max_duration_ms: effective_timeout,
             status: "running",
           }),
           None,
@@ -264,6 +290,11 @@ pub async fn start_bash_job(
       }
     }
   }
+  let effective_timeout = @platform.effective_timeout_ms(
+    timeout_ms,
+    policy.max_duration_ms,
+  )
+  let started_at = @platform.now_ms()
   let args : Array[String] = []
   for arg in spec.args_prefix {
     args.push(arg)
@@ -308,6 +339,9 @@ pub async fn start_bash_job(
           sandbox_handle: 0,
           actor_session_id: "",
           actor_turn_id: "",
+          started_at: started_at,
+          max_output_bytes: policy.max_output_bytes,
+          max_duration_ms: effective_timeout,
           status: "running",
         }),
         None,
@@ -360,20 +394,40 @@ pub async fn job_exit(job : BackgroundJob) -> BackgroundExit {
     }
     let status = @platform.sandbox_poll(process)
     if !status.finished {
-      return { code: None, cleanup_error: None }
+      return {
+        code: None,
+        cleanup_error: None,
+        timed_out: status.timed_out,
+        output_truncated: status.output_truncated,
+      }
     }
     let code = match status.exit_code {
       Some(value) => value
       None => 1
     }
     let cleanup_error = @platform.sandbox_cleanup_checked(process)
-    return { code: Some(code), cleanup_error }
+    return {
+      code: Some(code),
+      cleanup_error,
+      timed_out: status.timed_out,
+      output_truncated: status.output_truncated,
+    }
   }
   let text_opt : String? = try Some(@fs.read_text(@platform.to_os_path(job.marker_path))) catch {
     _ => None
   }
   match text_opt {
-    Some(text) => { code: parse_exit_code(text), cleanup_error: None }
-    None => { code: None, cleanup_error: None }
+    Some(text) => {
+      code: parse_exit_code(text),
+      cleanup_error: None,
+      timed_out: false,
+      output_truncated: false,
+    }
+    None => {
+      code: None,
+      cleanup_error: None,
+      timed_out: false,
+      output_truncated: false,
+    }
   }
 }

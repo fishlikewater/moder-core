@@ -177,6 +177,16 @@ async test "session rewindFiles restores and deletes checkpointed files" {
     @platform.normalize_path(root),
     "sess_rew",
   )
+  let _ = server.store.append_event(
+    "sess_rew",
+    "turn/started",
+    @json.parse("{\"turnId\":\"turn_rew\"}"),
+  )
+  let _ = server.store.append_event(
+    "sess_rew",
+    "turn/started",
+    @json.parse("{\"turnId\":\"turn_none\"}"),
+  )
   let ctx : @tools.ToolContext = {
     session_id: "sess_rew",
     turn_id: "turn_rew",
@@ -186,10 +196,48 @@ async test "session rewindFiles restores and deletes checkpointed files" {
     skills_dirs: [],
     execution_policy: @permissions.ExecutionPolicy::default(),
   }
-  @tools.snapshot_file(ctx, existing)
-  @fs.write_text(existing, "changed-content")
-  @tools.snapshot_file(ctx, created)
-  @fs.write_text(created, "new-file-content")
+  let existing_write = @tools.write_file_checked(
+    ctx,
+    existing,
+    "changed-content",
+    Some(@tools.file_content_hash("original-content")),
+  )
+  @test.assert_eq(existing_write is Ok(_), true)
+  let created_write = @tools.write_file_checked(
+    ctx,
+    created,
+    "new-file-content",
+    None,
+  )
+  @test.assert_eq(created_write is Ok(_), true)
+  let before_preview = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rew\",\"fromSeq\":1,\"limit\":50}}",
+  )
+  let preview = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_rew\",\"dryRun\":true}}",
+  )
+  let preview_result = json_field(preview, "result")
+  @test.assert_eq(json_field(preview_result, "dryRun"), Json::boolean(true))
+  @test.assert_eq(
+    json_field(preview_result, "wouldRestore").stringify().contains("a.txt"),
+    true,
+  )
+  @test.assert_eq(
+    json_field(preview_result, "wouldRestore").stringify().contains("new.txt"),
+    true,
+  )
+  @test.assert_eq(@fs.read_text(existing), "changed-content")
+  @test.assert_eq(@fs.read_text(created), "new-file-content")
+  let after_preview = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":33,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rew\",\"fromSeq\":1,\"limit\":50}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(before_preview, "result"), "events").stringify(),
+    json_field(json_field(after_preview, "result"), "events").stringify(),
+  )
   let rewind = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_rew\"}}",
@@ -222,6 +270,21 @@ async test "session rewindFiles restores and deletes checkpointed files" {
     "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_none\",\"turnId\":\"turn_x\"}}",
   )
   @test.assert_eq(json_error_code(missing), -32001)
+  let unknown_turn = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":71,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_unknown\"}}",
+  )
+  @test.assert_eq(json_error_code(unknown_turn), -32602)
+  let unsafe_turn = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":72,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"..\\\\escape\"}}",
+  )
+  @test.assert_eq(json_error_code(unsafe_turn), -32602)
+  let bad_dry_run = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":73,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_rew\",\"dryRun\":\"yes\"}}",
+  )
+  @test.assert_eq(json_error_code(bad_dry_run), -32602)
   let empty = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_none\"}}",
@@ -229,6 +292,56 @@ async test "session rewindFiles restores and deletes checkpointed files" {
   @test.assert_eq(
     json_field(json_field(empty, "result"), "restored").stringify(),
     "[]",
+  )
+  let before_conflict = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rew\",\"fromSeq\":1,\"limit\":50}}",
+  )
+  @fs.write_text(existing, "external-after-rewind")
+  let conflict_preview = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_rew\",\"dryRun\":true}}",
+  )
+  let conflict_preview_result = json_field(conflict_preview, "result")
+  @test.assert_eq(json_field(conflict_preview_result, "dryRun"), Json::boolean(true))
+  @test.assert_eq(
+    json_field(conflict_preview_result, "wouldRestore").stringify(),
+    "[]",
+  )
+  @test.assert_eq(
+    json_field(conflict_preview_result, "failed").stringify().contains("a.txt"),
+    true,
+  )
+  @test.assert_eq(
+    json_field(conflict_preview_result, "conflicts").stringify().contains("external_modified"),
+    true,
+  )
+  @test.assert_eq(@fs.read_text(existing), "external-after-rewind")
+  let conflict_actual = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":83,\"method\":\"session/rewindFiles\",\"params\":{\"sessionId\":\"sess_rew\",\"turnId\":\"turn_rew\"}}",
+  )
+  let conflict_actual_result = json_field(conflict_actual, "result")
+  @test.assert_eq(
+    json_field(conflict_actual_result, "restored").stringify(),
+    "[]",
+  )
+  @test.assert_eq(
+    json_field(conflict_actual_result, "failed").stringify().contains("a.txt"),
+    true,
+  )
+  @test.assert_eq(
+    json_field(conflict_actual_result, "conflicts").stringify().contains("external_modified"),
+    true,
+  )
+  @test.assert_eq(@fs.read_text(existing), "external-after-rewind")
+  let after_conflict = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":84,\"method\":\"session/events\",\"params\":{\"sessionId\":\"sess_rew\",\"fromSeq\":1,\"limit\":50}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(before_conflict, "result"), "events").stringify(),
+    json_field(json_field(after_conflict, "result"), "events").stringify(),
   )
   let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
   let _ = try @fs.remove(workspace, recursive=true, allow_missing=true) catch { _ => () }
@@ -257,11 +370,24 @@ async test "session compact runs outside the protocol lock and supports request 
           }
         } else if current == 2 {
           second_started = true
-          let mut waited = 0
-          while !release_second && waited < 1500 {
-            @async.sleep(20)
-            waited = waited + 20
+          let _ = try {
+            conn.send_response(200, "OK")
+            conn.text.write(
+              "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":6,\"completion_tokens\":2}}\n\n",
+            )
+            conn.flush_partial_data()
+            let mut waited = 0
+            while !release_second && waited < 1500 {
+              @async.sleep(20)
+              waited = waited + 20
+            }
+            conn.text.write("data: [DONE]\n\n")
+            conn.end_response()
+            true
+          } catch {
+            _ => false
           }
+          return
         }
         let _ = try {
           conn.send_response(200, "OK")
@@ -346,6 +472,25 @@ async test "session compact runs outside the protocol lock and supports request 
       }
       None => fail("compact did not produce a response")
     }
+    let generation = server.session_generation("sess_async")
+    let _ = server.emit_event(
+      "sess_async",
+      generation,
+      "turn/started",
+      @json.parse("{\"turnId\":\"new\",\"inputText\":\"new history\"}"),
+    )
+    let _ = server.emit_event(
+      "sess_async",
+      generation,
+      "message/completed",
+      @json.parse("{\"message\":{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"text\":\"new answer\"}]}}"),
+    )
+    let _ = server.emit_event(
+      "sess_async",
+      generation,
+      "turn/completed",
+      @json.parse("{\"turnId\":\"new\"}"),
+    )
     match server.handle_line(
       "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/compact\",\"params\":{\"sessionId\":\"sess_async\"}}",
     ) {
@@ -368,6 +513,7 @@ async test "session compact runs outside the protocol lock and supports request 
       waited = waited + 10
     }
     assert_eq(second_started, true)
+    @async.sleep(100)
     let cancel_started = @env.now()
     match server.handle_line(
       "{\"jsonrpc\":\"2.0\",\"method\":\"request/cancel\",\"params\":{\"id\":8,\"reason\":\"user_cancel\"}}",
@@ -391,5 +537,9 @@ async test "session compact runs outside the protocol lock and supports request 
       }
       None => fail("cancelled compact did not produce a response")
     }
+    let usage_events = server.events("sess_async").filter(event => event.method_name == "usage/updated")
+    assert_eq(usage_events.length(), 2)
+    let cancelled_usage = usage_events[1].data
+    assert_eq(json_field(cancelled_usage, "usageComplete"), Json::boolean(false))
   })
 }

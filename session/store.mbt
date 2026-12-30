@@ -9,6 +9,9 @@ pub(all) struct SessionStore {
   reservations : Map[String, Int]
   recoveries : Map[String, Json]
   drafts : Map[String, StreamDraft]
+  blocked_turns : Map[String, Bool]
+  pending_turns : Map[String, String]
+  history_states : Map[String, Json]
   lock : @async.Mutex
 }
 
@@ -24,6 +27,9 @@ pub fn SessionStore::new(root : String) -> SessionStore {
     reservations: Map([]),
     recoveries: Map([]),
     drafts: Map([]),
+    blocked_turns: Map([]),
+    pending_turns: Map([]),
+    history_states: Map([]),
     lock: @async.Mutex(),
   }
 }
@@ -173,6 +179,7 @@ fn recovered_job_snapshot(snapshot : Json, previous_status : String) -> Json? {
 }
 
 async fn SessionStore::load_job_history(self : SessionStore, session_id : String) -> Unit {
+  let pending_turn = self.pending_turn_id(session_id)
   let path = self.jobs_path(session_id)
   let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
   if !exists {
@@ -210,8 +217,10 @@ async fn SessionStore::load_job_history(self : SessionStore, session_id : String
             _ => ()
           }
         }
+        let previous_history = self.job_history.copy()
         let mut replacements = false
         for job_id in loaded_ids {
+          if pending_turn == Some(job_id) { continue }
           match self.job_history.get(job_id) {
             Some(snapshot) =>
               match job_snapshot_status(snapshot) {
@@ -239,10 +248,13 @@ async fn SessionStore::load_job_history(self : SessionStore, session_id : String
           }
         }
         if replacements {
-          let _ = write_atomic(
+          if !write_atomic(
             self.jobs_path(session_id),
             self.job_history_text(session_id),
-          )
+          ) {
+            self.job_history = previous_history
+            self.blocked_turns.set(session_id, true)
+          }
         }
       }
       _ => ()
@@ -305,6 +317,9 @@ async fn SessionStore::save_meta_file(
     _ => ()
   }
   let disk = meta.to_json()
+  if disk is Object(fields) && (meta.goal is Some(_) || !meta.run_limits.values.is_empty()) {
+    fields.set("runBudget", meta.run_budget.storage_json())
+  }
   if self.reservations.get(meta.session_id) is Some(bound) && disk is Object(fields) {
     fields.set("reservedThrough", json_int(bound))
   }
@@ -350,10 +365,56 @@ async fn SessionStore::ensure_loaded_unlocked(self : SessionStore) -> Unit {
       match parse_session_meta(text) {
         Some(meta) if meta.session_id == entry && is_safe_session_id(entry) => {
           self.sessions.set(meta.session_id, meta)
+          if meta.run_budget.active_since is Some(_) || meta.run_budget.reserved_tokens > 0 ||
+            meta.run_budget.concurrent_subagents > 0 {
+            let had_reserved = meta.run_budget.reserved_tokens > 0
+            let prior_complete = meta.run_budget.usage_complete
+            let active_goal = meta.goal is Some(goal) && goal.status == "active"
+            meta.run_budget = {
+              ..meta.run_budget, active_since: None, reserved_tokens: 0, concurrent_subagents: 0,
+              usage_complete: prior_complete && !had_reserved,
+            }
+            if active_goal {
+              meta.run_budget = { ..meta.run_budget, reason: Some("runtime_interrupted"), limit: None }
+              if meta.goal is Some(goal) && goal.status == "active" {
+                meta.goal = Some({ ..goal, status: "paused", updated_at: @env.now() })
+              }
+            }
+            if !self.save_meta_file(meta) {
+              self.blocked_turns.set(entry, true)
+              continue
+            }
+            repaired = true
+          }
           self.load_job_history(entry)
+          if self.blocked_turns.contains(entry) { continue }
+          if !self.load_history_state(entry) || !self.recover_turn_acceptance(meta) {
+            self.blocked_turns.set(entry, true)
+            continue
+          }
+          if self.has_turn_decision(entry) {
+            if self.pending_turn_id(entry) is Some(turn_id) {
+              self.pending_turns.set(entry, turn_id)
+            }
+            if self.restore_history(meta) is None || !self.replay_turn_decision(meta) {
+              self.blocked_turns.set(entry, true)
+              meta.status = "busy"
+              continue
+            }
+          }
+          if !self.recover_cancelled_turn(meta) {
+            self.blocked_turns.set(entry, true)
+            continue
+          }
           if meta.status == "busy" || meta.status == "running" {
-            if self.restore_history(meta) is Some(events) && self.recover_turn(meta, events) {
-              repaired = true
+            if self.restore_history(meta) is Some(events) {
+              if self.recover_turn(meta, events) {
+                repaired = true
+              } else {
+                self.blocked_turns.set(entry, true)
+              }
+            } else {
+              self.blocked_turns.set(entry, true)
             }
           }
         }
@@ -392,6 +453,9 @@ async fn SessionStore::record_job_snapshots_impl(
       None => return JobRecordFailed
     }
     if !self.sessions.contains(session_id) {
+      return JobRecordFailed
+    }
+    if self.blocked_turns.contains(session_id) && job_snapshot_field(update.snapshot, "kind") == Some("turn") {
       return JobRecordFailed
     }
   }
@@ -589,9 +653,28 @@ pub fn SessionStore::events(
   session_id : String,
 ) -> Array[SessionEvent] {
   match self.events_cache.get(session_id) {
-    Some(events) => events
+    Some(events) => self.visible_events(session_id, events)
     None => []
   }
+}
+
+fn SessionStore::visible_meta(self : SessionStore, meta : SessionMeta) -> SessionMeta {
+  if !self.pending_turns.contains(meta.session_id) { return meta }
+  let visible = self.events(meta.session_id)
+  { ..meta, status: "busy", last_durable_seq: Some(durable_tail(visible)) }
+}
+
+fn SessionStore::visible_events(self : SessionStore, session_id : String, events : Array[SessionEvent]) -> Array[SessionEvent] {
+  guard self.pending_turns.get(session_id) is Some(turn_id) else { return events }
+  let visible : Array[SessionEvent] = []
+  for event in events {
+    if (event.method_name == "usage/updated" || event.method_name == "turn/completed") &&
+      event.data is Object(fields) && string_field(fields, "turnId") == Some(turn_id) {
+      continue
+    }
+    visible.push(event)
+  }
+  visible
 }
 
 pub fn SessionStore::usage(self : SessionStore, session_id : String) -> Usage {
@@ -707,11 +790,12 @@ pub async fn SessionStore::load(
   }
   guard self.restore_history(meta) is Some(events) else { return None }
   let recovery = self.recoveries.get(session_id)
+  let visible = self.visible_events(session_id, events)
   Some({
-    meta, events, recovery,
+    meta: self.visible_meta(meta), events: visible, recovery,
     status: if recovery is Some(_) { "repaired" } else { "ok" },
     last_seq: meta.last_seq,
-    last_durable_seq: durable_tail(events),
+    last_durable_seq: durable_tail(visible),
   })
 }
 
@@ -745,6 +829,7 @@ pub async fn SessionStore::create(
   }
   self.sessions.set(meta.session_id, meta)
   self.events_cache.set(meta.session_id, [])
+  self.history_states.set(meta.session_id, empty_history_state())
   self.save_index()
   true
 }
@@ -897,6 +982,7 @@ pub async fn SessionStore::fork(
     })
   }
   self.sessions.set(new_meta.session_id, new_meta)
+  self.history_states.set(new_meta.session_id, empty_history_state())
   self.events_cache.set(new_meta.session_id, stored)
   self.save_index()
   true
@@ -1029,7 +1115,7 @@ pub async fn SessionStore::list(
       None => true
     }
     if keep {
-      collected.push(meta)
+      collected.push(self.visible_meta(meta))
     }
   }
   let mut i = 1
@@ -1073,6 +1159,9 @@ pub async fn SessionStore::delete(
     return false
   }
   self.sessions.remove(session_id)
+  self.blocked_turns.remove(session_id)
+  self.pending_turns.remove(session_id)
+  self.history_states.remove(session_id)
   self.events_cache.remove(session_id)
   let job_ids : Array[String] = []
   for job_id, snapshot in self.job_history {

@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+运行时可靠性与执行合同专项（R01–R10），保持 `mbp/1` 与 v0.1.9 会话可读性；以下能力先随开发版提供，尚未发布新版本。
+
+### Added
+
+- 请求选项与流式终止合同：Chat、Responses、Anthropic 八个显式 `requestOptions` 均有出站映射或发包前拒绝；区分长度截断、过滤、拒绝、上下文超限、incomplete、错误与提前断流，不执行残缺工具调用，保留可展示部分正文但不回填为完成消息。
+- 超时、取消与用量结算：`requestOptions.timeouts` 支持连接、首内容、流空闲、总时限（总时限跨重试与退避）；取消覆盖退避和手动/自动压缩；成功、失败、取消、超步数只结算一次已确认用量，`usageComplete=false` 明确标记未知量。
+- 增量压缩与预算：摘要只合并上次水位后的新增历史，保护当前请求、附件和工具配对；Goal 支持 `goal/complete`、`goal/update`、Session/Goal 分层覆盖、`effectiveLimits`/`limitSources`/`budget` 查询与运行中调额，暂停原因与消费跨重启保留。
+- 可靠检查点与恢复：内置写入/编辑先持久化原始字节再原子替换；`session/rewindFiles` 支持 `dryRun` 预检、逐路径冲突与部分失败报告，写后外部修改不会静默覆盖。回合首次终态先落盘，事件/Job/元数据故障与重启后查询一致。
+- 幂等与历史版本：`turn/start|edit|retry` 支持 `idempotencyKey` 去重与响应丢失/重启重放；`sessionInfo.historyRevision`、旧游标 `resyncRequired` 与 fork/重建隔离。
+- 普通与平台沙箱前后台 shell 统一时长和输出上限合同；`workspace/configure` 返回 `executionEnforcement`，普通模式明确不宣称 OS 隔离或硬进程配额并拒绝无法兑现的强策略，平台沙箱不降级。`runtimeInfo` 增加 `requestTimeouts`、`shellLimits`、`runBudget`、`goalUpdate`、`goalComplete` 能力声明。
+
+### Changed
+
+- Schema 与 fixtures 显式记录可选扩展字段及真实输出帧校验；`fixtures/mbp/server.json` 保留旧版能力形状，验证新 Host 对旧 Core 能力字段的兼容读取。
+- README 与文档站点补充超时、用量完整性、Goal 调整、幂等恢复、终态持久化、Shell 限额和真实强制执行边界说明。
+
 ## [v0.1.9] - 2026-12-29
 
 前台和后台 shell 可按执行策略启用操作系统沙箱。Host 应以运行时探测和 `sandboxInfo.processLimitMode` 为准，不应仅根据平台或版本推断隔离能力。

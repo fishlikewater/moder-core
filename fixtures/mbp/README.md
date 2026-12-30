@@ -13,7 +13,7 @@
 | `server.json` | `server/ping`、`server/info`、`server/shutdown` |
 | `config.json` | `config/providers/set`、`config/mcp/set`、`mcp/status`、`mcp/resources/list`、`mcp/resources/read`（含 `server` 路由与歧义拒绝）、`mcp/prompts/list`、`mcp/prompts/get`（含 `server` 路由）、`workspace/configure` |
 | `session.json` | `session/*`、`job/list`、`job/status`（含 Core 重启恢复快照）、`job/cancel` |
-| `turn.json` | `turn/start`、`turn/interrupt`、`turn/retry`、`turn/edit` |
+| `turn.json` | `turn/start`（含 `turn_start_request_options` 结构化输出示例）、`turn/interrupt`、`turn/retry`、`turn/edit` |
 | `goal.json` | `goal/set`、`goal/pause`、`goal/resume`、`goal/clear` |
 | `reverse-requests.json` | `host/tool/list`、`host/tool/invoke`（成功与 `ok:false` 失败）、`host/interaction/request`（单次 `allow`、兼容模式 `allow_always` 与 userInput） |
 | `events.json` | 15 类通用通知/取消：会话/回合/工具事件（含校准后的上下文预算字段）、`interaction/requested`、`interaction/resolved`、`hook/audited` 与双向 `request/cancel` |
@@ -50,6 +50,7 @@
 - **方向**：`bridge->core` 表示 Bridge 发起；`core->bridge` 表示 Core 发起的反向请求或通知。
 - 所有样例中的 `apiKey` 均为占位符（`<redacted-api-key>`），不是真实凭据；路径、ID、时间戳为示例值。
 - 一致性基线：`session` 对象字段与 01 §4.2 一致；`Usage` 为会话累计（`totalTokens = inputTokens + outputTokens`）；`Goal` 统一为 `{status, objective, createdAt, updatedAt}`；持久化 `Event` 统一为 `{seq, ts, sessionId, method, data}`。
+ - **扩展协商基线**：`initialize.json` 的默认与自定义 Profile 响应示例包含可选的 `turnInfo`、`sessionInfo`、`runtimeInfo` 扩展；`server.json` 的 `server_info` 保留旧版能力形状，用作新 Host 忽略未知或缺失可选键的兼容样例。旧 Host 请求不要求任何新字段，Schema 仍拒绝错误枚举、缺失必填字段与非法扩展类型。
 
 ## 覆盖校验
 

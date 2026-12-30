@@ -60,20 +60,123 @@ pub fn Usage::to_json(self : Usage) -> Json {
   ])
 }
 
+pub(all) struct RunLimits {
+  values : Map[String, Int]
+}
+
+pub fn RunLimits::empty() -> RunLimits {
+  { values: Map([]) }
+}
+
+pub fn RunLimits::to_json(self : RunLimits) -> Json {
+  let fields : Map[String, Json] = Map([])
+  for name, value in self.values { fields.set(name, json_int(value)) }
+  Json::object(fields)
+}
+
+pub fn run_limit_names() -> Array[String] {
+  ["maxTurns", "maxModelRequests", "maxToolCalls", "maxDurationMs", "maxConcurrentSubagents", "maxTotalTokens"]
+}
+
+pub fn RunLimits::parse(value : Json, session : Bool) -> Result[RunLimits, String] {
+  guard value is Object(fields) else { return Err("limits") }
+  let values : Map[String, Int] = Map([])
+  for name, item in fields {
+    if session && name == "maxSteps" { continue }
+    if !run_limit_names().contains(name) { return Err("limits." + name) }
+    guard item is Number(number, ..) && number >= 1.0 && number <= 2147483647.0 &&
+      number == number.to_int().to_double() else { return Err("limits." + name) }
+    let limit = number.to_int()
+    if name == "maxConcurrentSubagents" && limit > 256 { return Err("limits." + name) }
+    values.set(name, limit)
+  }
+  Ok({ values: values })
+}
+
+pub(all) struct RunBudget {
+  turns : Int
+  model_requests : Int
+  tool_calls : Int
+  total_tokens : Int
+  reserved_tokens : Int
+  elapsed_ms : Int
+  active_since : UInt64?
+  concurrent_subagents : Int
+  usage_complete : Bool
+  reason : String?
+  limit : String?
+  last_failure_hash : String?
+  repeated_failures : Int
+}
+
+pub fn RunBudget::empty() -> RunBudget {
+  {
+    turns: 0, model_requests: 0, tool_calls: 0, total_tokens: 0,
+    reserved_tokens: 0, elapsed_ms: 0, active_since: None, concurrent_subagents: 0,
+    usage_complete: true, reason: None, limit: None, last_failure_hash: None, repeated_failures: 0,
+  }
+}
+
+pub fn RunBudget::to_json(self : RunBudget) -> Json {
+  let fields : Array[(String, Json)] = [
+    ("turns", json_int(self.turns)), ("modelRequests", json_int(self.model_requests)),
+    ("toolCalls", json_int(self.tool_calls)), ("totalTokens", json_int(self.total_tokens)),
+    ("reservedTokens", json_int(self.reserved_tokens)),
+    ("elapsedMs", json_int(self.elapsed_ms)), ("concurrentSubagents", json_int(self.concurrent_subagents)),
+    ("usageComplete", Json::boolean(self.usage_complete)),
+  ]
+  if self.active_since is Some(value) { fields.push(("activeSince", json_uint(value))) }
+  if self.reason is Some(value) { fields.push(("reason", Json::string(value))) }
+  if self.limit is Some(value) { fields.push(("limit", Json::string(value))) }
+  fields.push(("repeatedFailures", json_int(self.repeated_failures)))
+  make_json_object(fields)
+}
+
+pub fn RunBudget::storage_json(self : RunBudget) -> Json {
+  let result = self.to_json()
+  if result is Object(fields) && self.last_failure_hash is Some(value) {
+    fields.set("lastFailureHash", Json::string(value))
+  }
+  result
+}
+
+fn parse_run_budget(value : Json) -> RunBudget {
+  let empty = RunBudget::empty()
+  guard value is Object(fields) else { return empty }
+  let count = fn(name : String) {
+    match int_field(fields, name) { Some(number) if number >= 0 => number; _ => 0 }
+  }
+  {
+    turns: count("turns"), model_requests: count("modelRequests"),
+    tool_calls: count("toolCalls"), total_tokens: count("totalTokens"), reserved_tokens: count("reservedTokens"),
+    elapsed_ms: count("elapsedMs"), concurrent_subagents: count("concurrentSubagents"),
+    active_since: match fields.get("activeSince") {
+      Some(Number(number, ..)) if number > 0.0 => Some(number.to_int64().reinterpret_as_uint64())
+      _ => None
+    },
+    usage_complete: match fields.get("usageComplete") { Some(False) => false; _ => true },
+    reason: string_field(fields, "reason"), limit: string_field(fields, "limit"),
+    last_failure_hash: string_field(fields, "lastFailureHash"), repeated_failures: count("repeatedFailures"),
+  }
+}
+
 pub(all) struct Goal {
   status : String
   objective : String
   created_at : UInt64
   updated_at : UInt64
+  limits : RunLimits
 }
 
 pub fn Goal::to_json(self : Goal) -> Json {
-  make_json_object([
+  let fields : Array[(String, Json)] = [
     ("status", Json::string(self.status)),
     ("objective", Json::string(self.objective)),
     ("createdAt", json_uint(self.created_at)),
     ("updatedAt", json_uint(self.updated_at)),
-  ])
+  ]
+  if !self.limits.values.is_empty() { fields.push(("limits", self.limits.to_json())) }
+  make_json_object(fields)
 }
 
 pub(all) struct Attachment {
@@ -145,6 +248,10 @@ pub fn parse_goal(value : Json) -> Goal? {
             objective: objective,
             created_at: created_at,
             updated_at: updated_at,
+            limits: match obj.get("limits") {
+              Some(value) => match RunLimits::parse(value, false) { Ok(limits) => limits; Err(_) => RunLimits::empty() }
+              None => RunLimits::empty()
+            },
           })
         _ => None
       }
@@ -170,10 +277,62 @@ pub(all) struct SessionMeta {
   mut last_seq : Int
   mut last_durable_seq : Int?
   max_steps : Int
+  run_limits : RunLimits
+  mut run_budget : RunBudget
   mut goal : Goal?
   tool_allowlist : Array[String]
   tool_denylist : Array[String]
   tool_sources : Array[String]?
+}
+
+fn SessionMeta::template_limits(self : SessionMeta) -> (Map[String, Int], Map[String, String]) {
+  let values : Map[String, Int] = Map([
+    ("maxTurns", 20), ("maxModelRequests", 100), ("maxToolCalls", 200),
+    ("maxDurationMs", 1800000), ("maxConcurrentSubagents", 4),
+  ])
+  let sources : Map[String, String] = Map([])
+  for name in values.keys() { sources.set(name, "core") }
+  for name, value in self.run_limits.values {
+    values.set(name, value)
+    sources.set(name, "session")
+  }
+  (values, sources)
+}
+
+pub fn SessionMeta::effective_limits(self : SessionMeta) -> (Map[String, Int], Map[String, String]) {
+  match self.goal {
+    Some(goal) if goal.status == "active" || goal.status == "paused" =>
+      self.effective_limits_for_goal(goal)
+    _ => self.template_limits()
+  }
+}
+
+pub fn SessionMeta::effective_limits_for_goal(
+  self : SessionMeta,
+  goal : Goal,
+) -> (Map[String, Int], Map[String, String]) {
+  let (values, sources) = self.template_limits()
+  for name, value in goal.limits.values {
+    values.set(name, value)
+    sources.set(name, "goal")
+  }
+  (values, sources)
+}
+
+pub fn SessionMeta::goal_json(self : SessionMeta, goal : Goal) -> Json {
+  let result = goal.to_json()
+  let (limits, sources) = self.effective_limits_for_goal(goal)
+  let limit_json : Map[String, Json] = Map([])
+  let source_json : Map[String, Json] = Map([])
+  for name, value in limits { limit_json.set(name, json_int(value)) }
+  for name, value in sources { source_json.set(name, Json::string(value)) }
+  if result is Object(fields) {
+    fields.set("effectiveLimits", Json::object(limit_json))
+    fields.set("limitSources", Json::object(source_json))
+    fields.set("budget", self.run_budget.to_json())
+    if self.run_budget.reason is Some(reason) { fields.set("reason", Json::string(reason)) }
+  }
+  result
 }
 
 pub fn SessionMeta::to_json(self : SessionMeta) -> Json {
@@ -210,12 +369,17 @@ pub fn SessionMeta::to_json(self : SessionMeta) -> Json {
   if self.last_durable_seq is Some(seq) {
     entries.push(("lastDurableSeq", json_int(seq)))
   }
-  if self.max_steps != 64 {
-    entries.push(("limits", make_json_object([( "maxSteps", json_int(self.max_steps) )])))
+  if self.max_steps != 64 || !self.run_limits.values.is_empty() {
+    let limits = self.run_limits.to_json()
+    if limits is Object(fields) && self.max_steps != 64 { fields.set("maxSteps", json_int(self.max_steps)) }
+    entries.push(("limits", limits))
   }
   match self.goal {
-    Some(goal) => entries.push(("goal", goal.to_json()))
+    Some(goal) => entries.push(("goal", self.goal_json(goal)))
     None => ()
+  }
+  if self.goal is Some(_) || self.run_budget.turns > 0 || self.run_budget.model_requests > 0 {
+    entries.push(("runBudget", self.run_budget.to_json()))
   }
   if self.tool_allowlist.length() > 0 || self.tool_denylist.length() > 0 {
     entries.push((
@@ -465,6 +629,11 @@ pub fn parse_session_meta(text : String) -> SessionMeta? {
             last_seq: if reserved > last_seq { reserved } else { last_seq },
             last_durable_seq: int_field(obj, "lastDurableSeq"),
             max_steps: max_steps,
+            run_limits: match obj.get("limits") {
+              Some(value) => match RunLimits::parse(value, true) { Ok(limits) => limits; Err(_) => RunLimits::empty() }
+              None => RunLimits::empty()
+            },
+            run_budget: match obj.get("runBudget") { Some(value) => parse_run_budget(value); None => RunBudget::empty() },
             goal: goal,
             tool_allowlist: tool_allowlist,
             tool_denylist: tool_denylist,

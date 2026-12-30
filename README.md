@@ -92,6 +92,27 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 
 当前源码契约覆盖 45 个方法与反向请求、17 个通知/取消、19 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
 
+### Host 接入：先看能力，再发请求
+
+启动 `moder-core serve --stdio`，依次发送以下两帧，每行一个 JSON，等第一帧成功再发第二帧。探测不需要模型或 API Key。
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"mbp/1"}}
+{"jsonrpc":"2.0","id":2,"method":"server/info","params":{}}
+```
+
+首帧的 `result.capabilities` 已足够判断 Core 的可选能力，`server/info` 只用于复查。Host 在首帧 `params.capabilities` 声明的是自己能响应的反向调用，不是 Core 的能力清单。需要工作区或 Host 交互时，从首次握手就带上相应配置，见[握手示例](fixtures/mbp/initialize.json)。
+
+| 要接入什么 | 先检查什么 | 调用与结果 | 请求样例 |
+| --- | --- | --- | --- |
+| 最小对话 | 需要增量显示时查 `streaming` | `config/providers/set` → `session/create` → `turn/start`。`accepted` 只是受理，按 `turnId` 等待 `turn/completed` | [配置](fixtures/mbp/config.json) · [会话](fixtures/mbp/session.json) · [回合](fixtures/mbp/turn.json) · [事件](fixtures/mbp/events.json) |
+| 目标管理 | 查 `runtimeInfo.runBudget`、`goalUpdate`、`goalComplete`；基础 Goal 方法不假设有独立开关 | `goal/set`、`goal/pause`、`goal/resume`、`goal/update`、`goal/complete`、`goal/clear`；监听 `goal/updated`，重连查 `session/get` | [目标](fixtures/mbp/goal.json) |
+| 图片生成 | `media` 仅表示有媒体接口；配置模型后用 `media/capabilities` 确认操作、参数和限制 | `media/generate` → 按 `jobId` 查 `media/status` 或等待 `media/completed` | [媒体](fixtures/mbp/media.json) |
+| 执行隔离 | 检查 `executionPolicy`、`runtimeInfo.shellLimits`、`sandboxInfo.available` 及 `processLimitMode` | `workspace/configure`；读取 `executionEnforcement` 区分实际强制的边界；隔离是必需条件时，不可用就停止，不改为普通执行 | [工作区](fixtures/mbp/config.json) |
+| Host 工具与审批 | 只有实现了对应反向请求才声明 `pluginTools`、`hostInteractions` | 持续读取 stdout，按 Core 发来的请求 id 回应 `host/tool/*` 或 `host/interaction/request` | [反向调用](fixtures/mbp/reverse-requests.json) |
+
+**能力缺失时**，不要按版本号猜测支持，也不要在操作有副作用时靠试调用探测。可选功能可以隐藏；必需条件无法满足时明确提示原因。Schema 描述帧格式，不等同于本次运行的平台、权限或上游模型承诺。
+
 **协议演进规则**
 
 - 请求、响应和取消帧的 `id` 接受整数或非空字符串；空字符串和非整数数字返回 `-32600`。Core 发起的 `host/*` 反向请求仍使用 `m-<n>`，便于与 Host 的响应关联。
@@ -116,10 +137,32 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 - macOS 使用系统 `sandbox-exec`、`/bin/bash` 和 `libproc` 探测能力。沙箱中的 `sh` 和 `/bin/sh` 使用系统 Bash 的 POSIX 模式；另支持系统 `/bin/bash` 和 `/bin/zsh`。其他 shell 或启动确认失败时拒绝执行。
 - macOS 的只读运行时例外包括系统程序、库及必要的系统配置。`dyld` 启动还需要读取根目录 `/` 本身，因此可能看到根目录的一级名称。这不是对子路径的递归授权，不能据此列出用户目录、工作区父目录或读取相邻文件。
 - **进度与待办**：工具统一发送 `tool/started`、`tool/progress` 和 `tool/completed`；`todo_write` 发送结构化 `todo/updated`，Host 不需要从自然语言推断执行状态。
-- **Provider 请求合同**：`turn/start.requestOptions` 支持 `temperature`、`topP`、`maxOutputTokens`、`reasoningEffort`、`toolChoice`、`responseFormat`、`promptCache` 和 `parallelToolCalls`。Core 会先校验模型能力；不支持的显式能力返回稳定的 `provider_capability` 错误，不静默丢弃参数。Anthropic 会把 `toolChoice` 的 `auto`、`required` 和指定工具映射到原生格式；当前协议无法等价表达的 `reasoningEffort`、`responseFormat`、`promptCache` 和 `parallelToolCalls` 会在发请求前返回 `invalid_request`。
+- **Provider 请求合同**：见 [turn_start_request_options](fixtures/mbp/turn.json) 和 [Schema](schema/mbp-v1.schema.json) 的 `providerRequestOptions`。模型声明不支持时返回 `provider_capability`，参数不合法或适配器无法表达时返回 `invalid_request`。旧配置缺省或留空模型能力时保持兼容，不代表上游已验证支持。回合已受理的错误从 `turn/completed.error` 读取。
+
+| `requestOptions` | OpenAI Chat 兼容 | OpenAI Responses | Anthropic 适配器 |
+| --- | --- | --- | --- |
+| `temperature` | `temperature`（0–2） | `temperature`（0–2） | `temperature`（0–1） |
+| `topP` | `top_p` | `top_p` | `top_p` |
+| `maxOutputTokens` | `max_tokens` | `max_output_tokens` | `max_tokens` |
+| `reasoningEffort` | `reasoning_effort` | `reasoning.effort` | 发包前拒绝 |
+| `toolChoice` 指定工具 | `tool_choice.function.name` | `tool_choice.name` | `tool_choice.name`（`type: "tool"`） |
+| `responseFormat` | `response_format` | `text.format`（展开 `json_schema`） | 发包前拒绝 |
+| `promptCache` | `auto` 发送 `prompt_cache_key` | 同左 | 发包前拒绝 |
+| `parallelToolCalls` | `parallel_tool_calls` | `parallel_tool_calls` | 发包前拒绝 |
+
+requestOptions.timeouts 可选设置 connectMs、firstContentMs、idleMs、totalMs（正整数毫秒）。totalMs 跨重试和退避计算；取消优先于超时。超时失败使用 category=timeout，并以 providerCode 区分 connect_timeout、first_content_timeout、idle_timeout、total_timeout；已输出正文后不会自动重试。
+
+- 显式输出上限同时用于上下文预留，不得超过已知模型上限。`toolChoice` 支持 `auto`、`none`、`required` 或 `{"name":"工具名"}`；指定工具须在当前工具目录内。兼容 Chat 的嵌套 `function.name`。
+- `responseFormat` 支持 `text`、`json_object` 或带 `json_schema` 的定义，只约束单次模型请求，不保证多步 Agent 的最终输出。`promptCache: "disabled"` 不发送 Core 缓存键，不承诺关闭供应商自动缓存。`parallelToolCalls` 控制模型请求，不授予工具权限。
+- `usage/updated.usageComplete=false` 表示本次回合可能仍有未收到的服务商用量；失败、取消或超时也会尽力写出已经确认的用量。此时数值是已确认量或兼容性占位，不代表最终消费为 0，Host 不应把它当作完整账单。
 - **Provider telemetry**：`usage/updated.providerTelemetry` 记录脱敏的 `requestId`、请求耗时、首 token 延迟和重试次数。Core 不计算价格、余额或账单。
 - **MCP 与生命周期**：`mcp/status` 附带协商到的 `tools`、`resources`、`prompts` 等 capability。握手后客户端只调用服务端实际声明的 `tools/list`、`resources/list`、`prompts/list`，因此 resources-only 或 prompts-only 服务器也能连接。协商成功后，Host 可用 `mcp/resources/list`、`mcp/resources/read`、`mcp/prompts/list` 和 `mcp/prompts/get` 调用对应 MCP 方法；同名资源或模板存在多个服务器时必须传入 `server`，未指定且存在歧义返回 `-32602`，未协商能力稳定返回 `-32008 unsupported_capability`，超时、取消和传输断开不会伪造成功。`mcp/resources/read` 与 `mcp/prompts/get` 只返回有界文本和元数据（单段文本最多 64 KiB、完整结果最多 256 KiB、最多 128 项），二进制 `blob`、Base64/data URI、图片或音频提示内容以及签名 URL 会返回明确错误，不会进入 MBP 帧或事件。Hooks 支持 `SessionStart/End`、`TurnStart/End`、工具、后台、子代理、压缩和 `ProviderError` 生命周期名。
-- **检查点恢复**：`session/rewindFiles` 返回 `restored`、`failed` 和 `notRestored:["external_side_effects"]`。文件快照可以恢复，外部网络、进程和服务端副作用不会被误报为已回滚。
+- **检查点恢复**：内置 `write_file`/`edit_file` 先在会话检查点持久化原始字节，再通过同目录临时文件和原子替换更新目标。`session/rewindFiles` 返回 `restored`、`failed`、`conflicts` 和 `notRestored:["external_side_effects"]`；可选 `dryRun:true` 只预检并返回 `wouldRestore`，不修改文件或会话。写后外部修改、未知旧版本、损坏备份或清单会按路径报告冲突并保留文件，不会静默覆盖或删除。文件快照可以恢复，外部网络、进程和服务端副作用不会被误报为已回滚。
+
+- **Goal 预算分层**：`session/create.limits` 可设置 Session 模板及父限，`goal/set.limits` 按字段覆盖，未给出的字段继承；`session/get` 的目标结果返回 `effectiveLimits`、`limitSources` 和当前 `budget`。`goal/update` 只在运行中调整绝对上限，不更换目标、不清零消费、不自动恢复；跨越父限或非法值在落盘前拒绝。回合、实际 Provider 请求、Token、活动时长、工具调用与子任务并发共享同一预算，耗尽、Token 未知或连续无进展时暂停并给出 `reason`/`limit`，重启后保留计数。`goal/complete` 显式完成目标，旧 Host 不依赖新字段也可继续使用基础方法。
+- **回合幂等与历史版本**：`turn/start`、`turn/edit`、`turn/retry` 的 `idempotencyKey` 在受理落盘时记录摘要与结果，响应丢失或 Core 重启后重发同一请求返回原 `turnId` 和 `replayed:true`；不同请求复用同一键返回 `-32602`，fork 与同名重建互不污染。改写历史会提升 `historyRevision`，`session/events` 对旧游标返回 `resyncRequired:true` 和空页；`session/rewindFiles` 支持 `rewindPreview`，预检不修改文件或会话。
+- **首次终态持久化**：回合正常完成、错误和已确认取消共享同一首次终态决定；`turn/completed`、Job 快照与元数据投影失败都不会确认成功或允许迟到的成功覆盖取消。重启后查询与重放恢复同一终态，不重复调用模型、工具或执行外部副作用。
+- **执行边界与 Shell 限额**：`workspace/configure` 返回 `executionEnforcement`，明确当前是 `ordinary` 还是 `platform-sandbox`，以及文件、网络、环境、进程、时长、输出限制的实际执行方式。普通模式不宣称 OS 隔离或硬进程配额，并拒绝无法兑现的 `network=allowlist`、`environment=allowlist|stripped`。前后台 shell 统一执行有效时长与 stdout/stderr 合计字节上限；超时、超限、取消或清理失败都会回收可追踪进程树并报告 `timeout`、`output_limit`、`cancelled`、`cleanup_failed` 等明确结果。平台沙箱路径保留 hard/supervised 进程限制并继续 fail-closed，不降级为普通执行。
 
 ### 断点续读与中断恢复
 
@@ -132,6 +175,8 @@ Host 用 `session/events` 的 `fromSeq`（含下界，默认 1）读取持久事
 ```
 
 `resyncRequired=true` 表示 `fromSeq` 已超过 `lastSeq + 1`。此时重新 `session/load` 并核对本地历史。`replay.status=repaired` 不一定丢失历史：看 `replay.recovery.historyTruncated` 判断日志是否损坏或缺失。重试或编辑会改写历史，Host 应移除被替换的本地分支，不能靠序号连续性判断。`session/fork` 只复制指定上界以内的持久事件，保留原序号。
+
+当 `capabilities.turnInfo.completionDetails` 为 `true` 时，`turn/completed` 可额外返回 `completionDetails`。旧 Host 继续按 `stopReason` 判断；`length`（输出截断）、`content_filter`、`refusal`、`context_overflow`、`incomplete` 和 `stream_interrupted` 都是 `stopReason=error`，不会执行该步工具。`providerReason` 只返回已知标识，`partial` 表示附带正文，`canContinue` 只用于提示用户另发请求，不能据此自动重放。完整的工具交接是中间步骤，不结束回合。
 
 取消或模型失败时，`turn/completed` 可携带 `partialMessage: {"status":"cancelled","text":"已生成的部分正文"}`，失败时状态为 `failed`。用它**替换**该 `turnId` 当前步骤的流式草稿，不要再次拼接。它不是 `message/completed`，不会作为助手消息发送给模型。没有正文时不返回该字段。
 
@@ -216,7 +261,7 @@ node scripts/build.mjs --json
 node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs
 ```
 
-完整单测为 `moon test --target native`；当前未纳入 CI 发布门禁，现有 goal 时序用例偶发失败。构建脚本会在本地生成 `dist/`、`manifest.json` 与平台归档，流程见[文档站点](https://fishlikewater.github.io/moder-core/#build)。
+完整单测为 `moon test --target native --no-parallelize`；三平台 CI 均执行同一原生回归、真实沙箱测试、构建与发行契约检查。构建脚本会在本地生成 `dist/`、`manifest.json` 与平台归档，流程见[文档站点](https://fishlikewater.github.io/moder-core/#build)。
 
 主要目录：`agent/`、`protocol/`、`model/`、`context/`、`tools/`、`permissions/`、`session/`、`mcp/`、`skills/`、`hooks/`、`platform/`；契约位于 `schema/` 与 `fixtures/mbp/`。
 
