@@ -9,7 +9,7 @@
 
 [文档站点](https://fishlikewater.github.io/moder-core/) · [Releases](https://github.com/fishlikewater/moder-core/releases) · [MBP Schema](schema/mbp-v1.schema.json) · [Golden Fixtures](fixtures/mbp/README.md) · [CHANGELOG](CHANGELOG.md) · [Issues](https://github.com/fishlikewater/moder-core/issues)
 
-当前版本 `v0.1.9`（2026-12-29），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
+当前版本 `v0.1.10`（2026-12-30），Apache-2.0，官方归档覆盖 Windows x64、Linux x64 与 macOS arm64。
 
 ## 包含什么
 
@@ -27,15 +27,15 @@
 
 | 平台 | 架构 | 下载 |
 | --- | --- | --- |
-| Windows | x64 | [`moder-core-0.1.9-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.9/moder-core-0.1.9-win32-x64.tar.gz) |
-| Linux | x64 | [`moder-core-0.1.9-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.9/moder-core-0.1.9-linux-x64.tar.gz) |
-| macOS | arm64 | [`moder-core-0.1.9-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.9/moder-core-0.1.9-darwin-arm64.tar.gz) |
+| Windows | x64 | [`moder-core-0.1.10-win32-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.10/moder-core-0.1.10-win32-x64.tar.gz) |
+| Linux | x64 | [`moder-core-0.1.10-linux-x64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.10/moder-core-0.1.10-linux-x64.tar.gz) |
+| macOS | arm64 | [`moder-core-0.1.10-darwin-arm64.tar.gz`](https://github.com/fishlikewater/moder-core/releases/download/v0.1.10/moder-core-0.1.10-darwin-arm64.tar.gz) |
 
 **Windows（PowerShell）**
 
 ```powershell
 New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
-tar -xzf moder-core-0.1.9-win32-x64.tar.gz -C moder-core-win32-x64
+tar -xzf moder-core-0.1.10-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
 .\moder-core-win32-x64\moder-core.exe doctor
 ```
@@ -44,7 +44,7 @@ tar -xzf moder-core-0.1.9-win32-x64.tar.gz -C moder-core-win32-x64
 
 ```bash
 mkdir -p moder-core-linux-x64
-tar -xzf moder-core-0.1.9-linux-x64.tar.gz -C moder-core-linux-x64
+tar -xzf moder-core-0.1.10-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
 ./moder-core-linux-x64/moder-core doctor
 ```
@@ -53,7 +53,7 @@ tar -xzf moder-core-0.1.9-linux-x64.tar.gz -C moder-core-linux-x64
 
 ```bash
 mkdir -p moder-core-darwin-arm64
-tar -xzf moder-core-0.1.9-darwin-arm64.tar.gz -C moder-core-darwin-arm64
+tar -xzf moder-core-0.1.10-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
 ./moder-core-darwin-arm64/moder-core doctor
 ```
@@ -71,7 +71,7 @@ shasum -a 256 -c SHA256SUMS
 ```
 
 ```powershell
-Get-FileHash .\moder-core-0.1.9-win32-x64.tar.gz -Algorithm SHA256
+Get-FileHash .\moder-core-0.1.10-win32-x64.tar.gz -Algorithm SHA256
 ```
 
 ```text
