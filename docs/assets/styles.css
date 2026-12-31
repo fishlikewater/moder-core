@@ -916,7 +916,7 @@ pre[data-copy]:focus-visible {
   line-height: 1.68;
 }
 
-.quickstart-grid {
+.install-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
   align-items: start;
@@ -938,7 +938,7 @@ pre[data-copy]:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
-.step-index {
+.steps > li > .step-index {
   padding-top: 2px;
   color: var(--accent);
   font-family: var(--font-mono);
@@ -1427,7 +1427,7 @@ pre[data-copy]:focus-visible {
 @media (max-width: 1040px) {
   .overview-grid,
   .architecture-grid,
-  .quickstart-grid,
+  .install-grid,
   .protocol-grid,
   .build-grid,
   .release-grid {
@@ -1558,6 +1558,14 @@ pre[data-copy]:focus-visible {
 
   .code-bar {
     padding: 6px 8px 6px 12px;
+  }
+
+  .install-grid .tab-list {
+    flex-wrap: wrap;
+  }
+
+  .install-grid .tab {
+    padding-inline: 5px;
   }
 
   pre[data-copy] {
@@ -1763,6 +1771,49 @@ pre[data-copy]:focus-visible {
   font-size: 0.88rem;
 }
 
+.integration-guide {
+  display: grid;
+  gap: 1.65rem;
+  max-width: 76ch;
+}
+
+.integration-step {
+  display: grid;
+  gap: 0.7rem;
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 1.15rem;
+  color: var(--text-soft);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.integration-step h3,
+.quickstart-examples-heading {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.1rem;
+}
+
+.integration-step p,
+.integration-step ul {
+  margin: 0;
+}
+
+.integration-step ul {
+  display: grid;
+  gap: 0.6rem;
+  padding-left: 1.2rem;
+}
+
+.integration-step pre {
+  overflow-wrap: normal;
+}
+
+.quickstart-examples-heading {
+  margin: 2rem 0 0.85rem;
+}
+
 .quickstart-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1824,7 +1875,7 @@ pre[data-copy]:focus-visible {
   color: var(--accent-strong);
 }
 
-.step-index {
+.quickstart-card > .step-index {
   position: absolute;
   top: 1.15rem;
   left: 1.25rem;

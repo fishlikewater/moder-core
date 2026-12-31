@@ -7,7 +7,7 @@
     <title>MBP v1 开发者中心 · moder-core</title>
     <meta
       name="description"
-      content="moder-core MBP v1 的能力地图、API 参考、无密钥接入路径和兼容回退说明。"
+      content="从无密钥握手接入 moder-core：启动 Host 连接、发起首个回合、处理取消和断线恢复。"
     >
     <link rel="stylesheet" href="assets/styles.css">
     <script src="assets/app.js" defer></script>
@@ -27,8 +27,8 @@
           <span class="brand-name">moder<span>-core</span></span>
         </a>
         <nav class="site-nav" id="site-nav" aria-label="开发者中心导航">
+          <a href="#quickstarts">接入指南</a>
           <a href="#capabilities">能力地图</a>
-          <a href="#quickstarts">最小路径</a>
           <a href="#playground">离线演练</a>
           <a href="#reference">API 参考</a>
           <a href="index.html">项目首页</a>
@@ -64,9 +64,13 @@
           <div>
             <h1><span>开发者中心</span> <span>· MBP v1</span></h1>
             <p class="hero-summary">
-              从同一份协议注册表生成能力地图、API 参考和无密钥接入路径。
-              页面不连接模型、不读取凭证，只展示可验证的协议合同。
+              把 Moder Core 接入自己的应用：先在本地验证握手，再配置模型、驱动会话并处理断线。
+              需要查字段时，用下面同源生成的能力地图和 API 参考。
             </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#quickstarts">开始接入</a>
+              <a class="btn btn-secondary" href="#playground">先离线演练</a>
+            </div>
             <div class="developer-meta" id="reference-meta" aria-live="polite">
               正在加载协议快照…
             </div>
@@ -82,6 +86,89 @@
         </div>
       </section>
 
+      <section class="section section-alt" id="quickstarts">
+        <div class="container">
+          <div class="section-heading">
+            <h2>无密钥最小路径</h2>
+            <p class="section-lead">
+              前两步不需要 API Key。示例是发送给 Core 的请求帧，不是终端命令；浏览器不会执行它们。
+            </p>
+          </div>
+          <div class="integration-guide">
+            <div class="integration-step">
+              <h3>1. 选择接入方式</h3>
+              <p>
+                <strong>Node.js 24+ / TypeScript：</strong>从仓库内的 <code>sdk/typescript</code> 使用 <code>ModerClient</code>。
+                这是仓库内 SDK，不是已发布的 npm 包；<code>examples/quickstart.ts</code> 是 SDK 目录内的握手示例。
+                先 <code>start()</code>，再 <code>initialize({ protocolVersion: "mbp/1" })</code>，退出时 <code>close()</code>。
+              </p>
+              <p>
+                <strong>其他语言或自定义传输：</strong>由 Host 启动 <code>moder-core serve --stdio</code>；
+                stdin 写入 UTF-8 NDJSON（每行一个 JSON 帧，最长 8 MiB），持续读 stdout 并按 <code>id</code> 关联响应。
+                通知没有请求 <code>id</code>，含 <code>method</code> 和 <code>id</code> 的反向请求另行处理；stderr 仅作诊断日志，不参与协议解析。
+              </p>
+            </div>
+            <div class="integration-step">
+              <h3>2. 完成无密钥握手</h3>
+              <p>
+                <code>initialize</code> 必须是首帧。等待 <code>id: 1</code> 的成功响应，检查
+                <code>result.protocolVersion</code> 和 <code>result.capabilities</code>，再发可选的 <code>server/info</code>。
+                忽略不认识的可选能力；不要用版本号猜测功能是否可用。
+              </p>
+              <div class="code-panel">
+                <div class="code-bar">
+                  <span>stdin · 每行一帧</span>
+                  <button class="copy-button" type="button" data-copy-target="copy-handshake" aria-label="复制握手请求">复制</button>
+                </div>
+                <pre id="copy-handshake" data-copy tabindex="0"><code>{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"mbp/1"}}
+{"jsonrpc":"2.0","id":2,"method":"server/info","params":{}}</code></pre>
+              </div>
+              <p>
+                只有 Host 已实现对应反向处理器，才在首帧声明 <code>params.capabilities</code> 中的
+                <code>pluginTools</code> 或 <code>hostInteractions</code>；这和 Core 返回的能力不是同一份数据。
+                使用 SDK 时，发送这些可选握手字段需要 <code>initialize(params, { sendOptional: true })</code>。
+              </p>
+            </div>
+            <div class="integration-step">
+              <h3>3. 配置工作区，发起首个回合</h3>
+              <p>
+                将 <code>/path/to/workspace</code> 换成实际存在的绝对路径；Provider 类型应与供应商协议匹配，
+                把 <code>PROVIDER_BASE_URL</code> 和 <code>MODEL_ID</code> 换成实际值（模型 ID 两处一致）。
+                <code>HOST_SECRET</code> 由 Host 从安全存储注入，不写入仓库、日志或遥测；Core 不将 API Key 持久化。
+              </p>
+              <div class="code-panel">
+                <div class="code-bar">
+                  <span>stdin · 依次发送，上一条成功后再发下一条</span>
+                  <button class="copy-button" type="button" data-copy-target="copy-first-turn" aria-label="复制首个回合请求">复制</button>
+                </div>
+                <pre id="copy-first-turn" data-copy tabindex="0"><code>{"jsonrpc":"2.0","id":3,"method":"workspace/configure","params":{"workspaceId":"ws_demo","root":"/path/to/workspace","permissionMode":"plan"}}
+{"jsonrpc":"2.0","id":4,"method":"config/providers/set","params":{"providers":[{"id":"p_demo","kind":"openai-responses","baseUrl":"PROVIDER_BASE_URL","apiKey":"HOST_SECRET","models":[{"id":"MODEL_ID"}]}]}}
+{"jsonrpc":"2.0","id":5,"method":"session/create","params":{"workspaceId":"ws_demo","sessionId":"sess_demo","model":{"providerId":"p_demo","modelId":"MODEL_ID"},"mode":"plan"}}
+{"jsonrpc":"2.0","id":6,"method":"turn/start","params":{"sessionId":"sess_demo","input":{"text":"用一句话介绍你能做什么。"},"idempotencyKey":"first-turn-demo"}}</code></pre>
+              </div>
+              <p>
+                在发送 <code>turn/start</code> 前开始消费通知。<code>accepted: true</code> 只表示受理；
+                用返回的 <code>sessionId</code> / <code>turnId</code> 对齐实时输出 <code>message/delta</code>，以
+                <code>turn/completed</code> 的 <code>stopReason</code> 判断结果。失败时展示 <code>params.error.message</code>，
+                并保留错误码、<code>category</code> 和 <code>retryable</code>（有这些字段时），不要从 stderr 反推原因。
+              </p>
+            </div>
+            <div class="integration-step">
+              <h3>4. 取消、重连和恢复</h3>
+              <ul>
+                <li><strong>取消回合：</strong>用 <code>turn/interrupt</code> 加 <code>sessionId</code> 与 <code>turnId</code>，再等待回合终态。<code>request/cancel</code> 针对仍挂起的 JSON-RPC 请求，用请求 <code>id</code>，不是 <code>turnId</code>。</li>
+                <li><strong>断线后查状态：</strong>重新握手；若 Core 进程重启，重新下发 Host 管理的配置。调用 <code>session/load</code> 核对 <code>replay</code>，再用保存的 <code>nextSeq</code> 作为 <code>session/events</code> 的 <code>fromSeq</code>。应用完一页再保存新游标，只在 <code>hasMore</code> 时立即翻页。</li>
+                <li><strong>不要把空页当丢失：</strong>实时增量不推进持久游标，序号可能有间隔。若 <code>resyncRequired</code> 为真，重新加载并核对历史；若回放带 <code>recovery</code> 或中断正文，展示中断状态，不误标为完整回答。</li>
+                <li><strong>不要盲重发：</strong>SDK 报 <code>OutcomeUnknownError</code> 时，先查结果；<code>turn/start</code> 支持用同一 <code>idempotencyKey</code> 重放原请求。只读查询的 <code>RequestTimeoutError</code> 与副作用结果未知分别处理。</li>
+              </ul>
+            </div>
+          </div>
+          <h3 class="quickstart-examples-heading">继续用 fixtures 演练</h3>
+          <p class="section-lead">所有样例都可以离线阅读。用它们核对握手、最小对话和取消恢复的帧顺序。</p>
+          <div class="quickstart-grid" id="quickstart-list"></div>
+        </div>
+      </section>
+
       <section class="section" id="capabilities">
         <div class="container">
           <div class="section-heading">
@@ -92,19 +179,6 @@
             </p>
           </div>
           <div class="developer-grid" id="capability-list" aria-live="polite"></div>
-        </div>
-      </section>
-
-      <section class="section section-alt" id="quickstarts">
-        <div class="container">
-          <div class="section-heading">
-            <h2>无密钥最小路径</h2>
-            <p class="section-lead">
-              先用 fixtures 演练握手、最小对话、取消与恢复的帧顺序和失败分支，再接入真实 Core。
-              所有样例都可以离线阅读。
-            </p>
-          </div>
-          <div class="quickstart-grid" id="quickstart-list"></div>
         </div>
       </section>
 

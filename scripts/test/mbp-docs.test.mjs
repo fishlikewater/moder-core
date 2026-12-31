@@ -256,12 +256,55 @@ test("developer entry is reachable from the public documentation home", () => {
     encoding: "utf8",
   });
   assert.match(page, /developers\.html/);
+  const nav = page.match(/<nav\b[^>]*\bid="site-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  assert.ok(nav);
+  const links = [...nav.matchAll(/<a href="([^"]+)"/g)].map(([, href]) => href);
+  assert.equal(links.filter((href) => href === "developers.html").length, 1);
+  assert.equal(links.at(-1), "developers.html");
   assert.match(readme, /developers\.html|开发者中心/);
   assert.match(readme, /\]\(docs\/mbp-sdk-playground\.md\)/);
   assert.equal(
     existsSync(path.join(REPOSITORY_ROOT, "docs", "mbp-sdk-playground.md")),
     true,
   );
+});
+
+test("home install guides keep all platforms and do not inherit developer card layout", () => {
+  const page = readFileSync(path.join(REPOSITORY_ROOT, "docs", "index.html"), "utf8");
+  const styles = readFileSync(path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"), "utf8");
+  const section = page.match(/<section\b[^>]*\bid="quickstart"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(section);
+  assert.match(section, /class="install-grid"/);
+  assert.doesNotMatch(section, /class="quickstart-grid"/);
+  assert.doesNotMatch(styles, /(?:^|\n)\s*\.step-index\s*\{/);
+  for (const [platform, archiveSuffix] of [["win", "win32-x64"], ["linux", "linux-x64"], ["macos", "darwin-arm64"]]) {
+    const panel = section.match(new RegExp(`data-panel="${platform}"[^>]*>([\\s\\S]*?)<\\/pre>`))?.[1];
+    assert.ok(panel, platform);
+    assert.match(panel, new RegExp(`href="[^"]*-${archiveSuffix}\\.tar\\.gz"`));
+    assert.match(panel, new RegExp(`data-copy-target="copy-${platform}"[\\s\\S]*<pre id="copy-${platform}"`));
+    assert.match(panel, /\bversion\n[^\n]*\bdoctor --offline\n[^\n]*\bserve --stdio/);
+  }
+});
+
+test("developer guide shows a coherent Host request sequence before the reference", () => {
+  const page = readFileSync(path.join(REPOSITORY_ROOT, "docs", "developers.html"), "utf8");
+  const guide = page.match(/<section\b[^>]*\bid="quickstarts"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(guide);
+  assert.ok(page.indexOf('id="quickstarts"') < page.indexOf('id="reference"'));
+  const requests = [...guide.matchAll(/<pre\b[^>]*\bdata-copy\b[^>]*><code>([\s\S]+?)<\/code><\/pre>/g)]
+    .flatMap(([, frames]) => frames.trim().split("\n").map((frame) => JSON.parse(frame)));
+  assert.deepEqual(requests.map(({ method }) => method), [
+    "initialize", "server/info", "workspace/configure", "config/providers/set", "session/create", "turn/start",
+  ]);
+  assert.equal(new Set(requests.map(({ id }) => id)).size, requests.length);
+  assert.deepEqual(requests[0].params, { protocolVersion: "mbp/1" });
+  const [, , workspace, config, session, turn] = requests;
+  const [provider] = config.params.providers;
+  assert.equal(provider.apiKey, "HOST_SECRET");
+  assert.equal(workspace.params.workspaceId, session.params.workspaceId);
+  assert.deepEqual(session.params.model, { providerId: provider.id, modelId: provider.models[0].id });
+  assert.equal(turn.params.sessionId, session.params.sessionId);
+  assert.ok(turn.params.input.text);
 });
 
 test("shared documentation controls keep touch targets and focus affordances", () => {

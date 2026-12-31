@@ -49,9 +49,9 @@
           <a href="#architecture">架构</a>
           <a href="#quickstart">快速开始</a>
           <a href="#protocol">协议</a>
-          <a href="developers.html">开发者接入</a>
           <a href="#build">构建</a>
           <a href="#releases">版本</a>
+          <a href="developers.html">开发者接入</a>
         </nav>
 
         <div class="nav-actions">
@@ -330,21 +330,19 @@
           <div class="section-heading">
             <h2>快速开始</h2>
             <p class="section-lead">
-              预构建归档不依赖 Node.js 或 MoonBit。每个包只包含对应平台二进制和
-              <code>manifest.json</code>。
+              选择平台，下载并解压归档，再做离线自检。运行预构建二进制不需要安装 Node.js 或 MoonBit。
             </p>
           </div>
 
-          <div class="quickstart-grid">
+          <div class="install-grid">
             <div>
               <ol class="steps">
                 <li>
                   <span class="step-index">1</span>
                   <div>
-                    <h3>下载对应平台归档</h3>
+                    <h3>下载并校验</h3>
                     <p>
-                      从 <a href="https://github.com/fishlikewater/moder-core/releases/tag/v0.1.11">v0.1.11 Release</a>
-                      取 Windows x64、Linux x64 或 macOS arm64 包，并保存同页的 <code>SHA256SUMS</code>。
+                      从命令面板下载当前平台归档，和 <a href="#releases">版本区</a>的 <code>SHA256SUMS</code> 核对。
                     </p>
                   </div>
                 </li>
@@ -353,7 +351,8 @@
                   <div>
                     <h3>解压并运行自检</h3>
                     <p>
-                      执行 <code>version</code> 和 <code>doctor</code>，确认版本、MBP 版本、构建平台与会话目录。
+                      在归档所在目录运行对应命令。确认 <code>version</code> 显示 <code>0.1.11</code>，
+                      再用 <code>doctor --offline</code> 查看本地诊断，无须模型密钥。
                     </p>
                   </div>
                 </li>
@@ -362,22 +361,12 @@
                   <div>
                     <h3>以 stdio 接入 Host</h3>
                     <p>
-                      启动 <code>serve --stdio</code>，向 stdin 发送 NDJSON，在 stdout 读取响应与通知，
-                      stderr 记录诊断日志。
+                      <code>serve --stdio</code> 启动后会等待输入，不会打开界面。
+                      前往<a href="developers.html#quickstarts">开发者接入指南</a>发送第一条握手帧。
                     </p>
                   </div>
                 </li>
               </ol>
-
-              <div class="verify-note">
-                <strong>校验摘要</strong>
-                <p>
-                  Linux 使用 <code>sha256sum -c SHA256SUMS</code>，macOS 使用
-                  <code>shasum -a 256 -c SHA256SUMS</code>；Windows 可用 <code>Get-FileHash</code>
-                  与 <code>SHA256SUMS</code> 逐项比对。压缩包内的 <code>manifest.json</code> 也记录二进制与
-                  Schema/fixtures 的 SHA-256。
-                </p>
-              </div>
             </div>
 
             <div class="tabs" data-tabs>
@@ -445,7 +434,7 @@
                   <pre id="copy-win" data-copy tabindex="0"><code>New-Item -ItemType Directory -Force moder-core-win32-x64 | Out-Null
 tar -xzf moder-core-0.1.11-win32-x64.tar.gz -C moder-core-win32-x64
 .\moder-core-win32-x64\moder-core.exe version
-.\moder-core-win32-x64\moder-core.exe doctor
+.\moder-core-win32-x64\moder-core.exe doctor --offline
 .\moder-core-win32-x64\moder-core.exe serve --stdio</code></pre>
                 </div>
                 <div
@@ -474,7 +463,7 @@ tar -xzf moder-core-0.1.11-win32-x64.tar.gz -C moder-core-win32-x64
                   <pre id="copy-linux" data-copy tabindex="0"><code>mkdir -p moder-core-linux-x64
 tar -xzf moder-core-0.1.11-linux-x64.tar.gz -C moder-core-linux-x64
 ./moder-core-linux-x64/moder-core version
-./moder-core-linux-x64/moder-core doctor
+./moder-core-linux-x64/moder-core doctor --offline
 ./moder-core-linux-x64/moder-core serve --stdio</code></pre>
                 </div>
                 <div
@@ -503,11 +492,19 @@ tar -xzf moder-core-0.1.11-linux-x64.tar.gz -C moder-core-linux-x64
                   <pre id="copy-macos" data-copy tabindex="0"><code>mkdir -p moder-core-darwin-arm64
 tar -xzf moder-core-0.1.11-darwin-arm64.tar.gz -C moder-core-darwin-arm64
 ./moder-core-darwin-arm64/moder-core version
-./moder-core-darwin-arm64/moder-core doctor
+./moder-core-darwin-arm64/moder-core doctor --offline
 ./moder-core-darwin-arm64/moder-core serve --stdio</code></pre>
                 </div>
               </div>
             </div>
+          </div>
+
+          <div class="verify-note">
+            <strong>校验摘要</strong>
+            <p>
+              Windows 用 <code>Get-FileHash</code>，Linux 用 <code>sha256sum</code>，macOS 用
+              <code>shasum -a 256</code> 计算已下载归档的摘要，再比对清单中同名文件的那一行。
+            </p>
           </div>
         </div>
       </section>
