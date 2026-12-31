@@ -1989,6 +1989,84 @@ kbd {
   font-size: 0.82rem;
 }
 
+.capability-group {
+  margin-top: 0.85rem;
+}
+
+.capability-group h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin: 0 0 0.35rem;
+}
+
+.capability-count {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.doc-fold-body ul.capability-members {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.4rem;
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.capability-members li {
+  min-width: 0;
+}
+
+.capability-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.45rem 0.6rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.capability-member:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.capability-member code {
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.capability-member span {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.capability-member:hover span {
+  color: var(--accent-strong);
+}
+
+.capability-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
 .doc-fold-body ul,
 .doc-fold-body ol,
 .reference-detail ul {

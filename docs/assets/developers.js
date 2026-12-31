@@ -9,6 +9,7 @@
   const capabilityList = document.getElementById("capability-list");
   const quickstartList = document.getElementById("quickstart-list");
   const fallbackList = document.getElementById("fallback-list");
+  const referenceSection = document.getElementById("reference");
   let reference = null;
   let selectedKey = null;
 
@@ -57,6 +58,28 @@
     status.classList.toggle("is-error", error);
   };
 
+  const capabilityMembers = (title, kind, members, emptyText) => {
+    const names = members || [];
+    const items = names
+      .map(
+        (name) => `
+          <li>
+            <button class="capability-member" type="button" data-capability-entry="${kind}:${escapeHtml(name)}">
+              <code>${escapeHtml(name)}</code>
+              <span aria-hidden="true">↗</span>
+            </button>
+          </li>
+        `,
+      )
+      .join("");
+    return `
+      <section class="capability-group">
+        <h4>${title}<span class="capability-count">${names.length} 项</span></h4>
+        ${items ? `<ul class="capability-members">${items}</ul>` : `<p class="capability-empty">${emptyText}</p>`}
+      </section>
+    `;
+  };
+
   const renderCapabilities = () => {
     capabilityList.innerHTML = reference.capabilities
       .map(
@@ -68,6 +91,8 @@
             </summary>
             <div class="doc-fold-body">
               <p>${escapeHtml(capability.description)}</p>
+              ${capabilityMembers("方法", "method", capability.methods, "不含协议方法")}
+              ${capabilityMembers("事件", "event", capability.events, "不含协议事件")}
               <h4>前置与约束</h4>
               <ul>${listItems(capability.prerequisites.concat(capability.constraints))}</ul>
               <p class="fallback-note"><strong>回退：</strong>${escapeHtml(capability.fallback)}</p>
@@ -476,6 +501,24 @@
     renderDetail(selected);
     setStatus(`显示 ${visible.length} 个协议条目`);
   };
+
+  capabilityList.addEventListener("click", (event) => {
+    const button = event.target && typeof event.target.closest === "function"
+      ? event.target.closest("[data-capability-entry]")
+      : null;
+    const entryKey = button && button.dataset ? button.dataset.capabilityEntry : null;
+    const record = records().find((item) => item.key === entryKey);
+    if (!record) {
+      return;
+    }
+    selectedKey = record.key;
+    search.value = record.entry.name;
+    kind.value = "all";
+    renderReference(true);
+    if (referenceSection && typeof referenceSection.scrollIntoView === "function") {
+      referenceSection.scrollIntoView({ block: "start" });
+    }
+  });
 
   list.addEventListener("click", (event) => {
     const button = event.target && typeof event.target.closest === "function"

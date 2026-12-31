@@ -112,8 +112,13 @@ function normalizeEvent(event) {
 function createDeveloperButton(attributes, owner) {
   const classes = new Set(String(attributes.get("class") || "").split(/\s+/).filter(Boolean));
   const dataset = {};
-  if (attributes.has("data-reference-key")) {
-    dataset.referenceKey = attributes.get("data-reference-key");
+  for (const [name, value] of attributes) {
+    if (name.startsWith("data-")) {
+      const property = name
+        .slice(5)
+        .replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+      dataset[property] = value;
+    }
   }
   const button = {
     tagName: "BUTTON",
@@ -138,8 +143,15 @@ function createDeveloperButton(attributes, owner) {
       attributes.delete(name);
     },
     getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
-    closest: (selector) =>
-      selector === "[data-reference-key]" && dataset.referenceKey ? button : null,
+    closest: (selector) => {
+      if (selector === "[data-reference-key]" && dataset.referenceKey) {
+        return button;
+      }
+      if (selector === "[data-capability-entry]" && dataset.capabilityEntry) {
+        return button;
+      }
+      return null;
+    },
     focus: () => {
       button.focused = true;
       owner.ownerDocument.activeElement = button;
@@ -183,6 +195,7 @@ function createDeveloperHarness(fetchImpl) {
       focused: false,
       selected: false,
       selectCalls: 0,
+      scrollIntoViewCalls: [],
       buttons: [],
       ownerDocument: document,
       classList: {
@@ -221,15 +234,25 @@ function createDeveloperHarness(fetchImpl) {
       select: () => {
         element.selectCalls += 1;
       },
-      querySelectorAll: (selector) =>
-        selector === "[data-reference-key]" ? element.buttons : [],
+      querySelectorAll: (selector) => {
+        if (selector === "[data-reference-key]") {
+          return element.buttons.filter((button) => button.dataset.referenceKey);
+        }
+        if (selector === "[data-capability-entry]") {
+          return element.buttons.filter((button) => button.dataset.capabilityEntry);
+        }
+        return [];
+      },
+      scrollIntoView: (options) => {
+        element.scrollIntoViewCalls.push(options ?? null);
+      },
     };
     const innerHtml = {
       get: () => element._innerHTML,
       set: (value) => {
         element._innerHTML = String(value);
         element.buttons = [];
-        if (id !== "reference-list") {
+        if (id !== "reference-list" && id !== "capability-list") {
           return;
         }
         for (const match of element._innerHTML.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
@@ -254,6 +277,7 @@ function createDeveloperHarness(fetchImpl) {
     "capability-list",
     "quickstart-list",
     "fallback-list",
+    "reference",
   ]) {
     elements.set(id, createElement(id));
   }
@@ -816,6 +840,75 @@ test("developer reference script renders, filters, selects, and navigates by key
   assert.equal(status.textContent, `显示 ${totalEntries} 个协议条目`);
   assert.equal(status.classList.contains("is-error"), false);
   assert.equal(list.querySelectorAll("[data-reference-key]").length, totalEntries);
+});
+
+test("developer reference capability map lists every member and jumps to its reference entry", async () => {
+  const harness = createDeveloperHarness(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => JSON.parse(JSON.stringify(DEVELOPER_REFERENCE)),
+  }));
+  await harness.ready;
+
+  const capabilityList = harness.byId("capability-list");
+  const blocks = [...capabilityList.innerHTML.matchAll(/<details class="doc-fold">([\s\S]*?)<\/details>/g)].map(
+    ([, body]) => body,
+  );
+  assert.equal(blocks.length, DEVELOPER_REFERENCE.capabilities.length);
+  let methodCount = 0;
+  let eventCount = 0;
+  DEVELOPER_REFERENCE.capabilities.forEach((capability, index) => {
+    const block = blocks[index];
+    const title = decodeHtml(block.match(/<span class="doc-fold-title">([\s\S]*?)<\/span>/)[1]);
+    assert.equal(title, capability.title);
+    const members = [...block.matchAll(/<button\b[^>]*data-capability-entry="([^"]*)"/g)].map(
+      (match) => decodeHtml(match[1]),
+    );
+    const expected = [
+      ...capability.methods.map((name) => `method:${name}`),
+      ...capability.events.map((name) => `event:${name}`),
+    ];
+    assert.deepEqual(members, expected, capability.title);
+    if (capability.events.length === 0) {
+      assert.match(block, /不含协议事件/, capability.title);
+    }
+    methodCount += capability.methods.length;
+    eventCount += capability.events.length;
+  });
+  assert.equal(methodCount, DEVELOPER_REFERENCE.methods.length);
+  assert.equal(eventCount, DEVELOPER_REFERENCE.events.length);
+  assert.equal(methodCount, 49);
+  assert.equal(eventCount, 20);
+
+  const buttons = capabilityList.querySelectorAll("[data-capability-entry]");
+  assert.equal(buttons.length, methodCount + eventCount);
+  const search = harness.byId("reference-search");
+  const kind = harness.byId("reference-kind");
+  const referenceList = harness.byId("reference-list");
+  const detail = harness.byId("reference-detail");
+  const referenceSection = harness.byId("reference");
+  const expectJump = (entryKey, query) => {
+    const button = buttons.find((entry) => entry.dataset.capabilityEntry === entryKey);
+    assert.ok(button, entryKey);
+    button.click();
+    assert.equal(search.value, query, entryKey);
+    assert.equal(kind.value, "all", entryKey);
+    const current = referenceList
+      .querySelectorAll("[data-reference-key]")
+      .filter((entry) => entry.getAttribute("aria-current") === "true");
+    assert.equal(current.length, 1, entryKey);
+    assert.equal(current[0].dataset.referenceKey, entryKey);
+    const entry = entryKey.startsWith("method:")
+      ? DEVELOPER_REFERENCE.methods.find((item) => item.name === query)
+      : DEVELOPER_REFERENCE.events.find((item) => item.name === query);
+    assert.ok(detail.innerHTML.includes(entry.title), entryKey);
+    assert.equal(referenceSection.scrollIntoViewCalls.at(-1)?.block, "start", entryKey);
+  };
+
+  kind.value = "errors";
+  kind.dispatchEvent({ type: "change" });
+  expectJump("method:turn/start", "turn/start");
+  expectJump("event:message/delta", "message/delta");
 });
 
 test("developer reference script expands composed, empty, branch, and true schemas with fixtures", async () => {
