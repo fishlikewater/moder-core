@@ -211,30 +211,6 @@
     setStatus(`显示 ${visible.length} 个协议条目`);
   };
 
-  const applyTheme = () => {
-    const root = document.documentElement;
-    const saved = (() => {
-      try {
-        return localStorage.getItem("moder-theme");
-      } catch {
-        return null;
-      }
-    })();
-    if (saved === "light" || saved === "dark") {
-      root.dataset.theme = saved;
-    }
-    document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const next = root.dataset.theme === "dark" ? "light" : "dark";
-        root.dataset.theme = next;
-        try {
-          localStorage.setItem("moder-theme", next);
-        } catch {}
-      });
-    });
-  };
-
-  applyTheme();
   search.addEventListener("input", renderReference);
   kind.addEventListener("change", renderReference);
 

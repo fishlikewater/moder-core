@@ -415,7 +415,7 @@
     };
   };
 
-  const loadReference = async () => {
+  const fetchReference = async () => {
     const response = await fetch(referenceUrl, { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`协议快照加载失败（HTTP ${response.status}）`);
@@ -425,17 +425,20 @@
     return reference;
   };
 
+  let referencePromise;
+  const loadReference = () => {
+    referencePromise ??= fetchReference().catch((error) => {
+      referencePromise = undefined;
+      throw error;
+    });
+    return referencePromise;
+  };
+
   const renderScenarioOptions = (reference) => {
-    if (!scenarioSelect) {
-      return;
-    }
-    scenarioSelect.innerHTML = [
-      '<option value="">选择离线场景</option>',
-      ...(reference.scenarios || []).map(
-        (scenario) =>
-          `<option value="${String(scenario.id).replaceAll('"', "&quot;")}">${String(scenario.title).replaceAll("<", "&lt;")}</option>`,
-      ),
-    ].join("");
+    scenarioSelect?.replaceChildren(
+      new Option("选择离线场景", ""),
+      ...(reference.scenarios || []).map((scenario) => new Option(scenario.title, scenario.id)),
+    );
   };
 
   globalThis.ModerPlayground = {
@@ -475,11 +478,12 @@
 
   scenarioButton?.addEventListener("click", async () => {
     try {
-      if (!scenarioSelect?.value) {
+      const scenarioId = scenarioSelect?.value;
+      const reference = await loadReference();
+      if (!scenarioId) {
         throw new Error("请先选择离线场景");
       }
-      const reference = await loadReference();
-      const result = runScenario(reference, scenarioSelect.value);
+      const result = runScenario(reference, scenarioId);
       show(
         [
           `离线场景通过：${result.title}`,
@@ -500,6 +504,8 @@
   });
 
   if (scenarioSelect && typeof fetch === "function") {
-    void loadReference().catch(() => {});
+    void loadReference().catch((error) => {
+      show(`本地协议快照不可用：${error instanceof Error ? error.message : "未知错误"}。可点击“运行场景”重试加载。`, true);
+    });
   }
 })();

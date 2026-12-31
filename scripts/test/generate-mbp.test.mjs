@@ -47,18 +47,12 @@ function copySources(root) {
       path.join(root, "docs", name),
     );
   }
-  cpSync(
-    path.join(REPOSITORY_ROOT, "docs", "assets", "developers.js"),
-    path.join(root, "docs", "assets", "developers.js"),
-  );
-  cpSync(
-    path.join(REPOSITORY_ROOT, "docs", "assets", "playground.js"),
-    path.join(root, "docs", "assets", "playground.js"),
-  );
-  cpSync(
-    path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"),
-    path.join(root, "docs", "assets", "styles.css"),
-  );
+  for (const name of ["app.js", "developers.js", "playground.js", "styles.css"]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "docs", "assets", name),
+      path.join(root, "docs", "assets", name),
+    );
+  }
   for (const name of [
     "config.json",
     "envelopes.json",

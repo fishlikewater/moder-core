@@ -70,6 +70,14 @@
   syncHeader();
   window.addEventListener("scroll", syncHeader, { passive: true });
 
+  if (!root.dataset.theme) {
+    try {
+      const savedTheme = localStorage.getItem("moder-theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        root.dataset.theme = savedTheme;
+      }
+    } catch {}
+  }
   const systemLight = window.matchMedia("(prefers-color-scheme: light)");
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   const currentTheme = () =>

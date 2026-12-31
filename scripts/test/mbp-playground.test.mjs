@@ -7,24 +7,56 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-function loadPlayground() {
+function loadPlayground(fetchReference) {
   const script = readFileSync(path.join(ROOT, "docs", "assets", "playground.js"), {
     encoding: "utf8",
   });
+  const scenarioSelect = {
+    value: "",
+    set innerHTML(markup) {
+      this.value = "";
+      this.options = [...markup.matchAll(/<option value="([^"]*)">/g)].map(
+        (option) => option[1],
+      );
+    },
+    replaceChildren(...options) {
+      this.value = options[0]?.value ?? "";
+      this.options = options.map((option) => option.value);
+    },
+  };
   const elements = new Map([
     ["playground-input", { value: "" }],
     ["playground-output", { textContent: "", classList: { toggle() {} } }],
-    ["playground-scenario", { value: "", innerHTML: "" }],
+    ["playground-scenario", scenarioSelect],
   ]);
+  const clicks = new Map();
   const context = {
     document: {
       getElementById: (id) => elements.get(id) ?? null,
-      querySelector: () => ({ addEventListener() {} }),
+      querySelector: (selector) => ({
+        addEventListener(event, callback) {
+          if (event === "click") {
+            clicks.set(selector, callback);
+          }
+        },
+      }),
+    },
+    fetch: fetchReference,
+    Option: class {
+      constructor(title, value) {
+        this.text = title;
+        this.value = value;
+      }
     },
   };
   context.globalThis = context;
   vm.runInNewContext(script, context);
-  return context.ModerPlayground;
+  return {
+    ...context.ModerPlayground,
+    scenarioSelect,
+    output: elements.get("playground-output"),
+    click: (action) => clicks.get(`[data-playground-${action}]`)(),
+  };
 }
 
 function loadReference() {
@@ -40,6 +72,54 @@ function findExample(reference, fixture, caseName) {
     .flatMap((entry) => entry.examples || [])
     .find((example) => example.fixture === fixture && example.case === caseName);
 }
+
+test("Playground buttons run selected scenarios without resetting the choice", async () => {
+  const reference = loadReference();
+  let fetchCount = 0;
+  const playground = loadPlayground(async (url) => {
+    assert.equal(url, "assets/mbp-reference.generated.json");
+    fetchCount += 1;
+    return { ok: true, json: async () => reference };
+  });
+  await playground.click("load");
+  assert.match(playground.output.textContent, /已加载本地 fixture/);
+  assert.deepEqual(playground.scenarioSelect.options, [
+    "", ...reference.scenarios.map((scenario) => scenario.id),
+  ]);
+
+  for (const scenario of reference.scenarios) {
+    playground.scenarioSelect.value = scenario.id;
+    await playground.click("scenario");
+    assert.ok(playground.output.textContent.startsWith(`离线场景通过：${scenario.title}\n`));
+    assert.match(playground.output.textContent, /\[1\] request/);
+    assert.equal(playground.scenarioSelect.value, scenario.id);
+  }
+  const selection = playground.scenarioSelect.value;
+  await playground.click("run");
+  assert.match(playground.output.textContent, /离线协议校验通过/);
+  assert.equal(playground.scenarioSelect.value, selection);
+  assert.equal(fetchCount, 1);
+});
+
+test("Playground can recover if the local snapshot fails to load", async () => {
+  const reference = loadReference();
+  let fetchCount = 0;
+  const playground = loadPlayground(async () => {
+    fetchCount += 1;
+    return fetchCount === 1
+      ? { ok: false, status: 503 }
+      : { ok: true, json: async () => reference };
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(playground.output.textContent, /协议快照加载失败（HTTP 503）/);
+  await playground.click("scenario");
+  assert.match(playground.output.textContent, /请先选择离线场景/);
+  assert.ok(playground.scenarioSelect.options.includes("handshake"));
+  playground.scenarioSelect.value = "handshake";
+  await playground.click("scenario");
+  assert.match(playground.output.textContent, /离线场景通过/);
+  assert.equal(fetchCount, 2);
+});
 
 test("offline playground runs success, notification, cancel, recovery and fallback scenarios", () => {
   const playground = loadPlayground();

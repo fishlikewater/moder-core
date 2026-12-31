@@ -162,7 +162,6 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -300,6 +299,7 @@ main:focus {
   display: inline-flex;
   align-items: center;
   gap: 9px;
+  min-height: 44px;
   flex-shrink: 0;
   font-size: 1rem;
   font-weight: 650;
@@ -338,6 +338,9 @@ main:focus {
 }
 
 .site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 6px 9px;
   border-radius: 6px;
   color: var(--text-soft);
@@ -359,6 +362,9 @@ main:focus {
 }
 
 .version-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 4px 6px;
   color: var(--accent);
   font-family: var(--font-mono);
@@ -375,8 +381,8 @@ main:focus {
 .nav-toggle {
   display: inline-grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -516,7 +522,7 @@ main:focus {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 0 16px;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -652,7 +658,7 @@ main:focus {
 
 .copy-button {
   flex: 0 0 auto;
-  min-height: 30px;
+  min-height: 44px;
   padding: 4px 10px;
   border: 1px solid #415147;
   border-radius: 6px;
@@ -718,6 +724,10 @@ pre[data-copy]:focus-visible {
 .section {
   padding: 78px 0;
   border-bottom: 1px solid var(--border);
+}
+
+.section-alt {
+  background: var(--bg-alt);
 }
 
 .section-heading {
@@ -989,7 +999,7 @@ pre[data-copy]:focus-visible {
 }
 
 .tab {
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 11px;
   border: 0;
   border-radius: 6px;
@@ -1629,20 +1639,14 @@ pre[data-copy]:focus-visible {
 }
 
 .developer-hero h1 {
-  max-width: 12ch;
   margin: 0.25rem 0 1rem;
   font-size: clamp(2.6rem, 6vw, 5.5rem);
-  letter-spacing: -0.06em;
+  line-height: 1.16;
+  letter-spacing: -0.03em;
 }
 
-.eyebrow {
-  margin: 0;
-  color: var(--accent-strong);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+.developer-hero h1 span {
+  white-space: nowrap;
 }
 
 .developer-meta {
@@ -1770,6 +1774,56 @@ pre[data-copy]:focus-visible {
   padding-top: 3.2rem;
 }
 
+.playground-card {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.playground-card textarea {
+  width: 100%;
+  min-height: 12rem;
+  padding: 0.85rem 0.95rem;
+  resize: vertical;
+  color: var(--code-text);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 0.5rem;
+  font: 0.82rem/1.68 var(--font-mono);
+  tab-size: 2;
+}
+
+.playground-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.65rem;
+}
+
+.playground-actions button {
+  cursor: pointer;
+}
+
+.playground-output {
+  min-height: 5rem;
+  padding: 0.9rem 1rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font: 0.8rem/1.65 var(--font-mono);
+}
+
+.playground-output.is-error {
+  color: var(--accent-strong);
+}
+
 .step-index {
   position: absolute;
   top: 1.15rem;
@@ -1802,7 +1856,7 @@ pre[data-copy]:focus-visible {
 
 .search-field input,
 .select-field select {
-  min-height: 2.7rem;
+  min-height: 44px;
   padding: 0.6rem 0.75rem;
   color: var(--text);
   background: var(--surface);
@@ -1830,6 +1884,7 @@ pre[data-copy]:focus-visible {
   display: grid;
   gap: 0.25rem;
   width: 100%;
+  min-height: 44px;
   padding: 0.8rem 0.9rem;
   color: var(--text);
   text-align: left;

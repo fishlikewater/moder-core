@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 import {
   buildCatalog,
@@ -47,7 +48,7 @@ function copySources(root) {
       path.join(root, "docs", name),
     );
   }
-  for (const name of ["developers.js", "playground.js", "styles.css"]) {
+  for (const name of ["app.js", "developers.js", "playground.js", "styles.css"]) {
     cpSync(
       path.join(REPOSITORY_ROOT, "docs", "assets", name),
       path.join(root, "docs", "assets", name),
@@ -155,10 +156,17 @@ test("developer page is offline, linked to the generated reference, and exposes 
   assert.match(page, /能力地图/);
   assert.match(page, /最小对话/);
   assert.match(page, /回退/);
+  assert.match(page, /<script src="assets\/app\.js" defer><\/script>/);
+  assert.match(page, /<nav class="site-nav" id="site-nav"/);
+  assert.match(page, /class="nav-toggle"/);
   const hero = page.match(/<section class="developer-hero">([\s\S]*?)<\/section>/)?.[1];
   assert.ok(hero);
-  assert.match(hero, /<h1>开发者中心 · MBP v1<\/h1>/);
+  assert.match(hero, /<h1><span>开发者中心<\/span> <span>· MBP v1<\/span><\/h1>/);
   assert.doesNotMatch(hero, /class="eyebrow"/);
+  assert.doesNotMatch(page, /class="eyebrow"/);
+  for (const title of ["能力地图", "无密钥最小路径", "离线协议演练", "API 参考", "回退与兼容"]) {
+    assert.match(page, new RegExp(`<h2>${title}</h2>`));
+  }
   assert.doesNotMatch(page, /https?:\/\//);
   const referenceUrlMatch = script.match(/const referenceUrl = "([^"]+)";/);
   assert.ok(referenceUrlMatch);
@@ -254,4 +262,69 @@ test("developer entry is reachable from the public documentation home", () => {
     existsSync(path.join(REPOSITORY_ROOT, "docs", "mbp-sdk-playground.md")),
     true,
   );
+});
+
+test("shared documentation controls keep touch targets and focus affordances", () => {
+  const styles = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"),
+    { encoding: "utf8" },
+  );
+  for (const selector of [
+    ".site-nav a", ".brand", ".version-link", ".btn", ".copy-button", ".tab",
+    ".reference-item", ".select-field select",
+  ]) {
+    assert.match(
+      styles,
+      new RegExp(`^${RegExp.escape(selector)} \\{[^{}]*\\bmin-height: 44px;`, "m"),
+      `${selector} must have its own touch height declaration`,
+    );
+  }
+  assert.match(styles, /^\.icon-button,\s*\.nav-toggle \{[^{}]*\bwidth: 44px;[^{}]*\bheight: 44px;/m);
+  assert.match(styles, /^:focus-visible \{[^{}]*\boutline: 2px solid var\(--accent\);/m);
+});
+
+test("developer page switches the saved theme once per click", () => {
+  const page = readFileSync(path.join(REPOSITORY_ROOT, "docs", "developers.html"), "utf8");
+  const storage = new Map([["moder-theme", "dark"]]);
+  const openPage = () => {
+    const root = { dataset: {} };
+    const button = new EventTarget();
+    const attributes = new Map();
+    button.setAttribute = (name, value) => attributes.set(name, value);
+    const context = vm.createContext({
+      document: {
+        documentElement: root,
+        querySelector: () => null,
+        querySelectorAll: (selector) => selector === "[data-theme-toggle]" ? [button] : [],
+        getElementById: (id) => id === "site-nav" ? null : Object.assign(new EventTarget(), {
+          classList: { toggle() {} },
+        }),
+        createElement: () => ({ setAttribute() {} }),
+        body: { appendChild() {} },
+      },
+      window: { addEventListener() {}, matchMedia: () => ({ matches: true }) },
+      localStorage: {
+        getItem: (key) => storage.get(key),
+        setItem: (key, value) => storage.set(key, value),
+      },
+      fetch: async () => ({ ok: false, status: 503 }),
+    });
+    for (const [, asset] of page.matchAll(/<script src="(assets\/(?:app|developers)\.js)" defer><\/script>/g)) {
+      vm.runInContext(readFileSync(path.join(REPOSITORY_ROOT, "docs", asset), "utf8"), context);
+    }
+    return { root, button, attributes };
+  };
+  const first = openPage();
+  assert.equal(first.root.dataset.theme, "dark");
+  first.button.dispatchEvent(new Event("click"));
+  assert.equal(first.root.dataset.theme, "light");
+  assert.equal(storage.get("moder-theme"), "light");
+  assert.equal(first.attributes.get("aria-label"), "切换到深色主题");
+
+  const reopened = openPage();
+  assert.equal(reopened.root.dataset.theme, "light");
+  assert.equal(reopened.attributes.get("aria-label"), "切换到深色主题");
+  reopened.button.dispatchEvent(new Event("click"));
+  assert.equal(reopened.root.dataset.theme, "dark");
+  assert.equal(storage.get("moder-theme"), "dark");
 });
