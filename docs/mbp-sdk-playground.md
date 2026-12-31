@@ -6,11 +6,19 @@
 ## SDK 连接代际
 
 - `NdjsonTransport` 的每个 child 都是独立连接代际。
+- transport 必须公开当前实际 child 的连接代际；直接对同一 transport 执行
+  `close()` 后再 `start()` 也会产生新代际，不能依赖客户端手工递增。
 - stdout、stderr、error 和 exit 回调只有在回调捕获的 child 仍是当前
   child 时才能改变 transport 状态或向上层派发数据。
 - `close()` 先使当前代际失效；旧 child 的迟到事件不能清空、关闭或污染新 child。
 - `ModerClient.reconnect()` 必须清除 `isInitialized`，启动新代际并完成新的
   `initialize` 后才能恢复为已初始化。
+- 反向请求进入时捕获连接代际；handler 兑现或失败时，只有代际仍为原连接且
+  transport 当前有效，SDK 才能发送响应。关闭或重连后完成的旧 handler 不得
+  把结果或错误写入新连接；直接替换 transport child 后同样不得写入。
+- 反向响应序列化或发送失败（包括 `FrameTooLargeError`）必须按受控 transport
+  error 处理：确定性关闭连接、清除 `isInitialized`、按结果未知规则结算待处理
+  请求，并且不得从异步反向处理链路泄漏为未处理的 Promise 拒绝。
 
 ## 超时与结果未知
 
@@ -28,10 +36,21 @@
   生成器从 `fixtures/mbp/*.json` 投影出的已脱敏 `fixture#case`。
 - 场景 runner 按声明顺序校验 `request`、`response` 和 `notification` 阶段；
   取消、恢复、结构化错误和能力降级必须由对应 fixture 示例提供。
+- 生成器必须从权威 MBP Schema 投影请求、响应和通知的帧信封约束，闭合引用并
+  随开发者快照一同做漂移校验；手工校验和场景 runner 使用同一套约束。
+- 帧信封必须拒绝非法 `id` 类型：请求只接受整数或非空字符串，且 `host/*`
+  反向请求使用 `m-<正整数>`；请求不得夹带 `result` 或 `error`，通知不得带
+  `id`、`result` 或 `error`。响应使用独立头约束，保留错误分支合法的
+  `id=null` 以及禁止 `method`、`params` 和同时携带 `result` 与 `error`。
 - 每个阶段结果包含状态、阶段序号、fixture/case 和 JSON 路径；失败必须包含
   可定位的错误码或 Schema 路径。
 - 页面禁止外部网络、Core/子进程命令、环境凭证和 Provider 私有字段。生成器的
   脱敏规则先于页面展示，runner 还必须拒绝再次出现的敏感字段、真实 URL 和凭证模式。
+- 生成器脱敏会移除敏感字段；场景 runner 可因此放行脱敏示例中缺失的敏感必填项，
+  但仍按完整公开 Schema 校验所有保留字段和其他必填项。手工输入的“离线校验”不放宽。
+- 公开 Schema 必须保留权威约束（包括 `dependentRequired`、数组唯一性及数量限制）
+  并递归展开 schema 形式的 `additionalProperties` 等引用，生成结果不得残留悬空
+  `$ref`；Playground 必须执行这些约束，不接受重复元素、非法字典值或缺失的条件必填项。
 - Playground 不代表真实 Provider、平台权限或当前额度；这些只能通过真实
   `initialize`/能力查询获得。
 
@@ -46,6 +65,8 @@
   明确标记为 skip。
 - Build CI 还必须运行 TypeScript SDK、生成器 drift、Playground、诊断、兼容性
   和 release verifier 测试；平台结果必须绑定当前候选 SHA。
+- 发布 manifest 的 contract 必须绑定 `docs/mbp-sdk-playground.md` 的路径和摘要；
+  该文档发生漂移时 release verifier 必须拒绝归档。
 
 ## 保护性验证
 

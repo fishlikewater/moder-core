@@ -33,6 +33,17 @@ function fakeCore(script, options = {}) {
   });
 }
 
+async function waitFor(predicate, message, timeoutMs = 3_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(message);
+}
+
 test("multibyte ndjson frames decode across chunks", async () => {
   const transport = fakeCore(`
     process.stdin.once("data", () => {
@@ -99,11 +110,247 @@ test("client handles reverse request and notification", async () => {
     client.start();
     const result = await client.request("server/info", {});
     assert.deepEqual(result, { ok: true });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const parseReverseReply = () => {
+      try {
+        return JSON.parse(reverseReply);
+      } catch {
+        return null;
+      }
+    };
+    await waitFor(
+      () => seen.length === 1 && parseReverseReply() !== null,
+      `reverse request reply was not captured: ${JSON.stringify(reverseReply)}`,
+    );
     assert.equal(seen.length, 1);
-    assert.deepEqual(JSON.parse(reverseReply), { tools: [] });
+    assert.deepEqual(parseReverseReply(), { tools: [] });
   } finally {
     client.close();
+  }
+});
+
+test("stale reverse handlers cannot reply on a replaced child", async () => {
+  for (const replacement of ["client-reconnect", "transport-restart"]) {
+    for (const mode of ["resolve", "reject"]) {
+      const label = `${replacement}/${mode}`;
+    let release;
+    const released = new Promise((resolve) => {
+      release = resolve;
+    });
+    let markStarted;
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    let reverseCalls = 0;
+    const transport = fakeCore(`
+      let sentReverse = false;
+      process.stdin.on("data", chunk => {
+        for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+          const frame = JSON.parse(line);
+          if (frame.method === "server/info" && !sentReverse) {
+            sentReverse = true;
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{pid:process.pid}}) + "\\n");
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:"reverse-" + process.pid,method:"host/tool/list",params:{sessionId:"s"}}) + "\\n");
+            continue;
+          }
+          if (frame.method === undefined) {
+            process.stderr.write("reply:" + String(frame.id) + "\\n");
+            continue;
+          }
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{pid:process.pid}}) + "\\n");
+        }
+      });
+    `);
+    let stderr = "";
+    transport.on("stderr", (chunk) => {
+      stderr += chunk;
+    });
+    const client = new ModerClient(transport);
+    client.onReverseRequest("host/tool/list", async () => {
+      reverseCalls += 1;
+      if (reverseCalls === 1) {
+        markStarted();
+        await released;
+        if (mode === "reject") {
+          throw new Error("stale reverse failure");
+        }
+        return { source: "old" };
+      }
+      return { source: "new" };
+    });
+    try {
+      client.start();
+      const oldPid = transport.child?.pid;
+      assert.equal(typeof oldPid, "number", `${label}: old child missing`);
+      await client.request("server/info", {});
+      await started;
+      const initializeParams = {
+        protocolVersion: "mbp/1",
+        clientInfo: { name: "reverse-reconnect-test", version: "0.1.10" },
+      };
+      let second;
+      if (replacement === "client-reconnect") {
+        second = await client.reconnect(initializeParams);
+      } else {
+        transport.close();
+        transport.start();
+        second = await client.initialize(initializeParams);
+      }
+      const newPid = transport.child?.pid;
+      assert.equal(typeof newPid, "number", `${label}: new child missing`);
+      assert.notEqual(newPid, oldPid);
+      assert.equal(second.pid, newPid);
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      assert.doesNotMatch(stderr, new RegExp(`reply:reverse-${oldPid}(?:\\r?\\n|$)`));
+      assert.equal(reverseCalls, 1, `${label}: old handler should run once`);
+      assert.equal(client.isInitialized, true);
+      assert.equal(transport.isOpen, true);
+      const current = await client.request("server/info", {});
+      assert.equal(current.pid, newPid);
+      await waitFor(
+        () => reverseCalls === 2 && stderr.includes(`reply:reverse-${newPid}`),
+        `${label}: current connection reverse reply missing: ${JSON.stringify(stderr)}`,
+      );
+    } finally {
+      release();
+      client.close();
+    }
+    }
+  }
+});
+
+test("reverse handlers completing after close do not send or reject", async () => {
+  let release;
+  const released = new Promise((resolve) => {
+    release = resolve;
+  });
+  let markStarted;
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const transport = fakeCore(`
+    let sentReverse = false;
+    process.stdin.on("data", chunk => {
+      for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+        const frame = JSON.parse(line);
+        if (frame.method === "server/info" && !sentReverse) {
+          sentReverse = true;
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{ok:true}}) + "\\n");
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:"closed-reverse",method:"host/tool/list",params:{}}) + "\\n");
+        }
+      }
+    });
+  `);
+  const client = new ModerClient(transport);
+  client.onReverseRequest("host/tool/list", async () => {
+    markStarted();
+    await released;
+    return { late: true };
+  });
+  const unhandled = [];
+  const captureUnhandled = (error) => {
+    unhandled.push(error);
+  };
+  process.on("unhandledRejection", captureUnhandled);
+  const originalSend = transport.send.bind(transport);
+  let closed = false;
+  const attempts = [];
+  transport.send = (frame) => {
+    attempts.push({ closed, id: frame.id });
+    return originalSend(frame);
+  };
+  try {
+    client.start();
+    await client.request("server/info", {});
+    await started;
+    client.close();
+    closed = true;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.deepEqual(
+      attempts.filter((attempt) => attempt.closed),
+      [],
+      "completed reverse handler attempted to send after close",
+    );
+    assert.deepEqual(unhandled, []);
+  } finally {
+    release();
+    client.close();
+    process.off("unhandledRejection", captureUnhandled);
+  }
+});
+
+test("oversized reverse responses fail the transport without unhandled rejections", async () => {
+  for (const mode of ["resolve", "reject"]) {
+    let markStarted;
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    const transport = fakeCore(`
+      process.stdin.on("data", chunk => {
+        for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+          const frame = JSON.parse(line);
+          if (frame.method === "turn/start") {
+            continue;
+          }
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{ok:true}}) + "\\n");
+          if (frame.method === "server/info") {
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:"m-oversized",method:"host/tool/list",params:{}}) + "\\n");
+          }
+        }
+      });
+    `, { maxFrameBytes: 512 });
+    const client = new ModerClient(transport);
+    client.onReverseRequest("host/tool/list", async () => {
+      markStarted();
+      if (mode === "reject") {
+        throw new Error("reverse failure ".repeat(80));
+      }
+      return { payload: "x".repeat(800) };
+    });
+    const errors = [];
+    transport.on("error", (error) => errors.push(error));
+    const unhandled = [];
+    const captureUnhandled = (error) => {
+      unhandled.push(error);
+    };
+    process.on("unhandledRejection", captureUnhandled);
+    let pendingOutcome;
+    try {
+      client.start();
+      await client.initialize({ protocolVersion: "mbp/1" });
+      assert.equal(client.isInitialized, true, `${mode}: initialize did not settle`);
+      const pending = client.request("turn/start", { sessionId: "s", input: "hello" });
+      const pendingResult = pending.then(
+        (value) => ({ status: "fulfilled", value }),
+        (error) => ({ status: "rejected", error }),
+      );
+      await client.request("server/info", {});
+      await started;
+      await waitFor(
+        () => !transport.isOpen && errors.length === 1,
+        `${mode}: oversized reverse response did not close the transport: ${JSON.stringify(errors)}`,
+      );
+      pendingOutcome = await pendingResult;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      assert.equal(pendingOutcome.status, "rejected", `${mode}: pending side effect was not rejected`);
+      assert.ok(
+        pendingOutcome.error instanceof OutcomeUnknownError,
+        `${mode}: expected OutcomeUnknownError, got ${String(pendingOutcome.error)}`,
+      );
+      assert.equal(pendingOutcome.error.method, "turn/start");
+      assert.equal(errors.length, 1, `${mode}: expected one transport error`);
+      assert.ok(
+        errors[0] instanceof FrameTooLargeError,
+        `${mode}: expected FrameTooLargeError, got ${String(errors[0])}`,
+      );
+      assert.equal(client.isInitialized, false, `${mode}: client stayed initialized`);
+      assert.equal(transport.isOpen, false, `${mode}: transport stayed open`);
+      assert.deepEqual(unhandled, [], `${mode}: oversized reverse response leaked a rejection`);
+    } finally {
+      client.close();
+      process.off("unhandledRejection", captureUnhandled);
+    }
   }
 });
 

@@ -35,6 +35,7 @@ export class NdjsonTransport extends EventEmitter {
   private child: ChildProcessWithoutNullStreams | undefined;
   private buffer = Buffer.alloc(0);
   private closed = false;
+  private generation = 0;
 
   public constructor(options: NdjsonTransportOptions) {
     super();
@@ -56,6 +57,10 @@ export class NdjsonTransport extends EventEmitter {
     return this.child !== undefined && !this.closed;
   }
 
+  public get connectionGeneration(): number {
+    return this.generation;
+  }
+
   public onFrame(handler: FrameHandler): () => void {
     this.frameHandlers.add(handler);
     return () => this.frameHandlers.delete(handler);
@@ -73,6 +78,7 @@ export class NdjsonTransport extends EventEmitter {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    this.generation += 1;
     this.child = child;
     child.stdout.on("data", (chunk: Buffer | string) => {
       if (this.child !== child || this.closed) {

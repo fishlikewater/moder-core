@@ -1456,6 +1456,10 @@ pre[data-copy]:focus-visible {
     gap: 2px;
     margin: 0;
     padding: 8px;
+    max-height: calc(100vh - 65px);
+    max-height: calc(100dvh - 65px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--border-strong);
     border-radius: 0 0 var(--radius) var(--radius);
     background: var(--bg);

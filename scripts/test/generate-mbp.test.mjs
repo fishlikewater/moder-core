@@ -134,9 +134,18 @@ test("generated public references redact sensitive fixture keys and URLs", () =>
     { encoding: "utf8" },
   );
   for (const text of [catalog, reference]) {
-    assert.doesNotMatch(text, /"(?:baseUrl|url|objective|providerOptions)"\s*:/i);
     assert.doesNotMatch(text, /https?:\/\//i);
   }
+  const sensitiveKey = /"(?:baseUrl|url|objective|providerOptions)"\s*:/i;
+  assert.doesNotMatch(catalog, sensitiveKey);
+  const publicReference = JSON.parse(reference);
+  const fixtureExamples = [
+    ...publicReference.methods,
+    ...publicReference.events,
+    ...publicReference.errors,
+  ].flatMap((entry) => entry.examples || []);
+  assert.ok(fixtureExamples.length > 0);
+  assert.doesNotMatch(JSON.stringify(fixtureExamples), sensitiveKey);
 });
 
 test("MBP catalog generation detects duplicate schema methods and dangling fixture methods", () => {

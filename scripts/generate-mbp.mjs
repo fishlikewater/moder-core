@@ -504,19 +504,62 @@ function redactFixtureValue(value, key = "") {
   );
 }
 
+function combinePublicSchemas(left, right) {
+  if (left === false || right === false) {
+    return false;
+  }
+  if (left === true) {
+    return right;
+  }
+  if (right === true) {
+    return left;
+  }
+  const merged = {};
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    const leftValue = left[key];
+    const rightValue = right[key];
+    if (leftValue === undefined) {
+      merged[key] = rightValue;
+      continue;
+    }
+    if (rightValue === undefined || deepEqual(leftValue, rightValue)) {
+      merged[key] = leftValue;
+      continue;
+    }
+    if (key === "required" && Array.isArray(leftValue) && Array.isArray(rightValue)) {
+      merged.required = [...new Set([...leftValue, ...rightValue])];
+      continue;
+    }
+    if (
+      key === "properties" &&
+      leftValue &&
+      rightValue &&
+      typeof leftValue === "object" &&
+      typeof rightValue === "object"
+    ) {
+      const properties = {};
+      for (const name of new Set([...Object.keys(leftValue), ...Object.keys(rightValue)])) {
+        properties[name] =
+          leftValue[name] === undefined
+            ? rightValue[name]
+            : rightValue[name] === undefined
+              ? leftValue[name]
+              : combinePublicSchemas(leftValue[name], rightValue[name]);
+      }
+      merged.properties = properties;
+      continue;
+    }
+    return { allOf: [left, right] };
+  }
+  return merged;
+}
+
 function publicSchema(source, defs, seen = new Set()) {
   if (source === true || source === false) {
     return source;
   }
   if (!source || typeof source !== "object") {
     return true;
-  }
-  if (source.$ref) {
-    const name = refName(source.$ref, "public schema");
-    if (seen.has(name)) {
-      return true;
-    }
-    return publicSchema(defs[name], defs, new Set([...seen, name]));
   }
   const result = {};
   for (const key of [
@@ -526,43 +569,80 @@ function publicSchema(source, defs, seen = new Set()) {
     "minLength",
     "maxLength",
     "pattern",
+    "format",
     "minimum",
     "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
     "minItems",
     "maxItems",
-    "maxProperties",
     "uniqueItems",
-    "additionalProperties",
+    "minContains",
+    "maxContains",
+    "minProperties",
+    "maxProperties",
   ]) {
     if (source[key] !== undefined) {
       result[key] = source[key];
     }
   }
   if (Array.isArray(source.required)) {
-    result.required = source.required.filter((key) => !shouldOmitFixtureKey(key));
+    result.required = [...source.required];
   }
-  let omittedProperty = false;
-  if (source.properties && typeof source.properties === "object") {
-    result.properties = Object.fromEntries(
-      Object.entries(source.properties)
-        .filter(([key]) => {
-          const omitted = shouldOmitFixtureKey(key);
-          omittedProperty ||= omitted;
-          return !omitted;
-        })
-        .map(([key, child]) => [key, publicSchema(child, defs, seen)]),
+  if (source.dependentRequired && typeof source.dependentRequired === "object") {
+    result.dependentRequired = Object.fromEntries(
+      Object.entries(source.dependentRequired).map(([key, required]) => [key, [...required]]),
     );
   }
-  if (omittedProperty && source.additionalProperties === false) {
-    result.additionalProperties = true;
+  if (source.properties && typeof source.properties === "object") {
+    result.properties = Object.fromEntries(
+      Object.entries(source.properties).map(([key, child]) => [
+        key,
+        publicSchema(child, defs, seen),
+      ]),
+    );
+  }
+  if (source.patternProperties && typeof source.patternProperties === "object") {
+    result.patternProperties = Object.fromEntries(
+      Object.entries(source.patternProperties).map(([pattern, child]) => [
+        pattern,
+        publicSchema(child, defs, seen),
+      ]),
+    );
+  }
+  if (source.dependentSchemas && typeof source.dependentSchemas === "object") {
+    result.dependentSchemas = Object.fromEntries(
+      Object.entries(source.dependentSchemas).map(([key, child]) => [
+        key,
+        publicSchema(child, defs, seen),
+      ]),
+    );
+  }
+  if (source.additionalProperties !== undefined) {
+    result.additionalProperties = publicSchema(source.additionalProperties, defs, seen);
   }
   if (source.items !== undefined) {
-    result.items = publicSchema(source.items, defs, seen);
+    result.items = Array.isArray(source.items)
+      ? source.items.map((child) => publicSchema(child, defs, seen))
+      : publicSchema(source.items, defs, seen);
+  }
+  if (Array.isArray(source.prefixItems)) {
+    result.prefixItems = source.prefixItems.map((child) => publicSchema(child, defs, seen));
+  }
+  if (source.contains !== undefined) {
+    result.contains = publicSchema(source.contains, defs, seen);
+  }
+  if (source.propertyNames !== undefined) {
+    result.propertyNames = publicSchema(source.propertyNames, defs, seen);
   }
   for (const key of ["oneOf", "anyOf", "allOf"]) {
     if (Array.isArray(source[key])) {
       result[key] = source[key].map((child) => publicSchema(child, defs, seen));
     }
+  }
+  if (source.not !== undefined) {
+    result.not = publicSchema(source.not, defs, seen);
   }
   if (source.if !== undefined) {
     result.if = publicSchema(source.if, defs, seen);
@@ -573,7 +653,64 @@ function publicSchema(source, defs, seen = new Set()) {
   if (source.else !== undefined) {
     result.else = publicSchema(source.else, defs, seen);
   }
+  if (source.$ref) {
+    const name = refName(source.$ref, "public schema");
+    const siblingKeys = Object.keys(result);
+    if (seen.has(name)) {
+      return siblingKeys.length === 0 ? true : result;
+    }
+    const resolved = publicSchema(defs[name], defs, new Set([...seen, name]));
+    if (siblingKeys.length === 0) {
+      return resolved;
+    }
+    return combinePublicSchemas(resolved, result);
+  }
   return result;
+}
+
+function assertClosedPublicSchema(schema, path) {
+  if (!schema || typeof schema !== "object") {
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(schema, "$ref")) {
+    throw new Error(`public schema contains unresolved reference: ${path}`);
+  }
+  for (const key of ["properties", "patternProperties", "dependentSchemas", "$defs"]) {
+    if (schema[key] && typeof schema[key] === "object") {
+      for (const [name, child] of Object.entries(schema[key])) {
+        assertClosedPublicSchema(child, `${path}.${key}.${name}`);
+      }
+    }
+  }
+  for (const key of ["items", "prefixItems"]) {
+    if (Array.isArray(schema[key])) {
+      schema[key].forEach((child, index) =>
+        assertClosedPublicSchema(child, `${path}.${key}[${index}]`),
+      );
+    } else if (schema[key] !== undefined) {
+      assertClosedPublicSchema(schema[key], `${path}.${key}`);
+    }
+  }
+  for (const key of [
+    "additionalProperties",
+    "contains",
+    "propertyNames",
+    "not",
+    "if",
+    "then",
+    "else",
+  ]) {
+    if (schema[key] !== undefined) {
+      assertClosedPublicSchema(schema[key], `${path}.${key}`);
+    }
+  }
+  for (const key of ["oneOf", "anyOf", "allOf"]) {
+    if (Array.isArray(schema[key])) {
+      schema[key].forEach((child, index) =>
+        assertClosedPublicSchema(child, `${path}.${key}[${index}]`),
+      );
+    }
+  }
 }
 
 function publicSchemaForRefs(refs, defs) {
@@ -937,8 +1074,8 @@ function developerFallback(examples) {
 function developerMethod(entry, defs) {
   return {
     ...entry,
-    paramsSchema: entry.paramsSchema || publicSchemaForRefs(entry.paramsRefs, defs),
-    resultSchema: publicSchemaForRefs(entry.resultRefs, defs),
+    paramsSchema: entry.paramsSchema ?? publicSchemaForRefs(entry.paramsRefs, defs),
+    resultSchema: entry.resultSchema ?? publicSchemaForRefs(entry.resultRefs, defs),
     capability: developerCapabilityForName(entry.name),
     family: developerFamilyLabel(entry.name),
     title: `${developerFamilyLabel(entry.name)} · ${entry.name}`,
@@ -955,7 +1092,7 @@ function developerMethod(entry, defs) {
 function developerEvent(entry, defs) {
   return {
     ...entry,
-    paramsSchema: publicSchemaForRefs(entry.paramsRefs, defs),
+    paramsSchema: entry.paramsSchema ?? publicSchemaForRefs(entry.paramsRefs, defs),
     capability: developerCapabilityForName(entry.name, true),
     family: developerFamilyLabel(entry.name),
     title: `${developerFamilyLabel(entry.name)}事件 · ${entry.name}`,
@@ -976,7 +1113,71 @@ function developerError(entry) {
   };
 }
 
+function buildFrameSchemas(defs) {
+  const callEnvelope = publicSchema(defs.callEnvelope, defs);
+  const callProperties = callEnvelope?.properties;
+  if (
+    !callProperties ||
+    typeof callProperties !== "object" ||
+    !Array.isArray(callEnvelope.required) ||
+    !defs.method?.if ||
+    !defs.method?.then?.properties?.id ||
+    !defs.method?.else?.properties?.id ||
+    defs.request?.properties?.result === undefined ||
+    defs.notification?.properties?.id === undefined ||
+    defs.notification?.properties?.result === undefined
+  ) {
+    throw new Error("MBP schema lacks authoritative frame envelope definitions");
+  }
+  return {
+    request: {
+      type: "object",
+      required: [
+        ...new Set([...callEnvelope.required, ...(defs.method.required || ["id"])]),
+      ],
+      properties: {
+        ...callProperties,
+        result: publicSchema(defs.request.properties.result, defs),
+      },
+      if: {
+        required: ["method"],
+        ...publicSchema(defs.method.if, defs),
+      },
+      then: {
+        properties: {
+          id: publicSchema(defs.method.then.properties.id, defs),
+        },
+      },
+      else: {
+        properties: {
+          id: publicSchema(defs.method.else.properties.id, defs),
+        },
+      },
+    },
+    response: publicSchema(defs.response, defs),
+    notification: {
+      type: "object",
+      required: [...callEnvelope.required],
+      properties: {
+        ...callProperties,
+        id: publicSchema(defs.notification.properties.id, defs),
+        result: publicSchema(defs.notification.properties.result, defs),
+      },
+    },
+  };
+}
+
 function validateDeveloperReference(catalog, reference) {
+  for (const [name, schema] of Object.entries(reference.frameSchemas)) {
+    assertClosedPublicSchema(schema, `frame ${name} schema`);
+  }
+  for (const method of reference.methods) {
+    assertClosedPublicSchema(method.paramsSchema, `method ${method.name} paramsSchema`);
+    assertClosedPublicSchema(method.resultSchema, `method ${method.name} resultSchema`);
+  }
+  for (const event of reference.events) {
+    assertClosedPublicSchema(event.paramsSchema, `event ${event.name} paramsSchema`);
+  }
   const claimedMethods = new Set(reference.capabilities.flatMap((entry) => entry.methods));
   const missingMethods = catalog.methods
     .map((entry) => entry.name)
@@ -1068,6 +1269,7 @@ export function buildDeveloperReference(catalog) {
       schemaSha256: catalog.schema.sha256,
       fixtures: catalog.fixtures,
     },
+    frameSchemas: buildFrameSchemas(catalog.schemaDefs),
     capabilities,
     methods: catalog.methods.map((entry) => developerMethod(entry, catalog.schemaDefs)),
     events: catalog.events.map((entry) => developerEvent(entry, catalog.schemaDefs)),
@@ -1130,7 +1332,14 @@ function generatedCatalog(root) {
         paramsRefs,
         resultRefs,
         errorRefs,
-        paramsSchema: publicSchema(branch.properties?.params || true, defs),
+        paramsSchema: publicSchema(
+          branch.properties?.params === undefined ? true : branch.properties.params,
+          defs,
+        ),
+        resultSchema: publicSchema(
+          branch.properties?.result === undefined ? true : branch.properties.result,
+          defs,
+        ),
       });
     }
   }
@@ -1155,6 +1364,10 @@ function generatedCatalog(root) {
       name,
       directions: name === "request/cancel" ? ["bridge->core", "core->bridge"] : ["core->bridge"],
       paramsRefs,
+      paramsSchema: publicSchema(
+        branch.then?.properties?.params === undefined ? true : branch.then.properties.params,
+        defs,
+      ),
     });
   }
   ensureUnique(eventEntries, "name", "notification");
@@ -1185,7 +1398,7 @@ function generatedCatalog(root) {
   const methods = methodEntries
     .sort((left, right) => left.name.localeCompare(right.name))
     .map((entry) => {
-      const { paramsSchema, ...catalogEntry } = entry;
+      const { paramsSchema, resultSchema, ...catalogEntry } = entry;
       const method = {
         ...catalogEntry,
         examples: examples.methodExamples.get(entry.name) || [],
@@ -1194,14 +1407,26 @@ function generatedCatalog(root) {
         value: paramsSchema,
         enumerable: false,
       });
+      Object.defineProperty(method, "resultSchema", {
+        value: resultSchema,
+        enumerable: false,
+      });
       return method;
     });
   const events = eventEntries
     .sort((left, right) => left.name.localeCompare(right.name))
-    .map((entry) => ({
-      ...entry,
-      examples: examples.eventExamples.get(entry.name) || [],
-    }));
+    .map((entry) => {
+      const { paramsSchema, ...catalogEntry } = entry;
+      const event = {
+        ...catalogEntry,
+        examples: examples.eventExamples.get(entry.name) || [],
+      };
+      Object.defineProperty(event, "paramsSchema", {
+        value: paramsSchema,
+        enumerable: false,
+      });
+      return event;
+    });
   const errors = errorCodes.map((code) => ({
     code,
     examples: examples.errorExamples.get(code) || [],

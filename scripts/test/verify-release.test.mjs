@@ -341,6 +341,20 @@ test("release verifier requires the manifest schema version and contract digests
         /manifest contract mismatch.*developerPageSha256/,
       ],
       [
+        "developer contract digest",
+        (manifest) => {
+          manifest.contract.developerContractSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*developerContractSha256/,
+      ],
+      [
+        "shared site script digest",
+        (manifest) => {
+          manifest.contract.siteScriptSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*siteScriptSha256/,
+      ],
+      [
         "SDK runtime digest",
         (manifest) => {
           manifest.contract.sdkClientSha256 = "0".repeat(64);

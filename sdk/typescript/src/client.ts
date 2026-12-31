@@ -74,6 +74,7 @@ type Pending = {
   resolve: (result: unknown) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+  generation: number;
 };
 
 const SAFE_QUERY_METHODS = new Set<MethodName>([
@@ -96,16 +97,25 @@ export class ModerClient {
   public constructor(options: ModerClientOptions | NdjsonTransport) {
     this.transport = options instanceof NdjsonTransport ? options : new NdjsonTransport(options);
     this.defaultTimeoutMs = options instanceof NdjsonTransport ? 120_000 : options.requestTimeoutMs ?? 120_000;
-    this.transport.onFrame((frame) => this.handleFrame(frame));
-    this.transport.on("exit", () => this.rejectPending(new TransportClosedError()));
+    this.transport.onFrame((frame) =>
+      this.handleFrame(frame, this.transport.connectionGeneration),
+    );
+    this.transport.on("exit", () => {
+      this.initialized = false;
+      this.rejectPending(new TransportClosedError());
+    });
     this.transport.on("error", (error) => {
       if (error instanceof Error) {
+        this.initialized = false;
         this.rejectPending(error, true);
       }
     });
   }
 
   public start(): void {
+    if (this.transport.isOpen) {
+      return;
+    }
     this.transport.start();
   }
 
@@ -215,6 +225,7 @@ export class ModerClient {
   ): Promise<ResultByMethod[M]> {
     const id = this.nextId++;
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
+    const generation = this.transport.connectionGeneration;
     const frame = {
       jsonrpc: "2.0" as const,
       id,
@@ -234,7 +245,7 @@ export class ModerClient {
           reject(new OutcomeUnknownError(method, id));
         }
       }, timeoutMs);
-      this.pending.set(id, { method, resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer, generation });
     });
     try {
       this.transport.send(frame);
@@ -259,7 +270,7 @@ export class ModerClient {
     return this.initialized;
   }
 
-  private handleFrame(frame: unknown): void {
+  private handleFrame(frame: unknown, generation: number): void {
     if (!frame || typeof frame !== "object") {
       return;
     }
@@ -270,7 +281,12 @@ export class ModerClient {
       error?: RpcError;
     };
     if (candidate.method !== undefined && candidate.id !== undefined) {
-      void this.handleReverseRequest(candidate.id, candidate.method, (candidate as { params?: JsonValue }).params);
+      void this.handleReverseRequest(
+        candidate.id,
+        candidate.method,
+        (candidate as { params?: JsonValue }).params,
+        generation,
+      ).catch((error) => this.failTransport(error));
       return;
     }
     if (candidate.method !== undefined) {
@@ -283,7 +299,7 @@ export class ModerClient {
       return;
     }
     const pending = this.pending.get(candidate.id);
-    if (!pending) {
+    if (!pending || pending.generation !== generation) {
       return;
     }
     clearTimeout(pending.timer);
@@ -301,30 +317,59 @@ export class ModerClient {
     id: string | number,
     method: string,
     params: JsonValue | undefined,
+    generation: number,
   ): Promise<void> {
     const handler = this.reverseHandlers.get(method);
     if (!handler) {
       this.sendResponse(id, undefined, {
         code: -32601,
         message: `method_not_found: ${method}`,
-      });
+      }, generation);
+      return;
+    }
+    let result: JsonValue | undefined;
+    let error: RpcError | undefined;
+    try {
+      result = await handler(params ?? {});
+    } catch (handlerError) {
+      error = {
+        code: -32603,
+        message: handlerError instanceof Error ? handlerError.message : "reverse request failed",
+      };
+    }
+    this.sendResponse(id, result, error, generation);
+  }
+
+  private sendResponse(
+    id: string | number,
+    result?: JsonValue,
+    error?: RpcError,
+    generation = this.transport.connectionGeneration,
+  ): void {
+    if (generation !== this.transport.connectionGeneration || !this.transport.isOpen) {
       return;
     }
     try {
-      const result = await handler(params ?? {});
-      this.sendResponse(id, result);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "reverse request failed";
-      this.sendResponse(id, undefined, { code: -32603, message });
+      this.transport.send({
+        jsonrpc: "2.0",
+        id,
+        ...(error === undefined ? { result } : { error }),
+      });
+    } catch (sendError) {
+      if (!(sendError instanceof TransportClosedError)) {
+        this.failTransport(sendError);
+      }
     }
   }
 
-  private sendResponse(id: string | number, result?: JsonValue, error?: RpcError): void {
-    this.transport.send({
-      jsonrpc: "2.0",
-      id,
-      ...(error === undefined ? { result } : { error }),
-    });
+  private failTransport(error: unknown): void {
+    const failure = error instanceof Error ? error : new Error("MBP transport failed");
+    this.transport.close();
+    this.initialized = false;
+    this.rejectPending(failure, true);
+    try {
+      this.transport.emit("error", failure);
+    } catch {}
   }
 
   private rejectPending(error: Error, outcomeUnknown = false): void {

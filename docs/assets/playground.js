@@ -6,6 +6,8 @@
   const scenarioSelect = document.getElementById("playground-scenario");
   const scenarioButton = document.querySelector("[data-playground-scenario]");
   const referenceUrl = "assets/mbp-reference.generated.json";
+  const SENSITIVE_FIELD_PATTERN =
+    /^(?:apiKey|authorization|access_token|token|secret|signature|base64|baseUrl|url|objective|prompt|input|newText|providerOptions)$/i;
 
   if (!input || !output || !runButton || !loadButton) {
     return;
@@ -25,16 +27,65 @@
   const schemaError = (code, path, message) =>
     new Error(`${code} at ${path}: ${message}`);
 
-  const matchesSchema = (value, schema, path) => {
+  const isJsonObject = (value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+
+  const sameJsonValue = (left, right) => {
+    if (left === right) {
+      return true;
+    }
+    if (Array.isArray(left) || Array.isArray(right)) {
+      return (
+        Array.isArray(left) &&
+        Array.isArray(right) &&
+        left.length === right.length &&
+        left.every((item, index) => sameJsonValue(item, right[index]))
+      );
+    }
+    if (!isJsonObject(left) || !isJsonObject(right)) {
+      return false;
+    }
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every(
+        (key) =>
+          Object.prototype.hasOwnProperty.call(right, key) &&
+          sameJsonValue(left[key], right[key]),
+      )
+    );
+  };
+
+  const matchesType = (value, type) => {
+    if (type === "null") {
+      return value === null;
+    }
+    if (type === "object") {
+      return isJsonObject(value);
+    }
+    if (type === "array") {
+      return Array.isArray(value);
+    }
+    if (type === "integer") {
+      return typeof value === "number" && Number.isInteger(value);
+    }
+    if (type === "number") {
+      return typeof value === "number" && Number.isFinite(value);
+    }
+    return typeof value === type;
+  };
+
+  const matchesSchema = (value, schema, path, allowRedactedOmissions = false) => {
     try {
-      validateSchema(value, schema, path);
+      validateSchema(value, schema, path, allowRedactedOmissions);
       return true;
     } catch {
       return false;
     }
   };
 
-  const validateSchema = (value, schema, path) => {
+  const validateSchema = (value, schema, path, allowRedactedOmissions = false) => {
     if (schema === true || schema === undefined) {
       return;
     }
@@ -48,131 +99,259 @@
       throw schemaError("E_ENUM", path, `必须是 ${schema.enum.join(", ")}`);
     }
     if (Array.isArray(schema.type)) {
-      if (
-        !schema.type.some((type) => {
-          try {
-            validateSchema(value, { type }, path);
-            return true;
-          } catch {
-            return false;
-          }
-        })
-      ) {
+      if (!schema.type.some((type) => matchesType(value, type))) {
         throw schemaError("E_TYPE", path, `类型必须是 ${schema.type.join(" 或 ")}`);
       }
-      return;
+    } else if (
+      typeof schema.type === "string" &&
+      !matchesType(value, schema.type)
+    ) {
+      const description = schema.type === "string"
+        ? "必须是字符串"
+        : schema.type === "array"
+          ? "必须是 JSON 数组"
+          : schema.type === "object"
+            ? "必须是 JSON 对象"
+            : schema.type === "boolean"
+              ? "必须是布尔值"
+              : schema.type === "null"
+                ? "必须是 null"
+                : "必须是数字";
+      throw schemaError("E_TYPE", path, description);
     }
     for (const branches of [schema.oneOf, schema.anyOf]) {
       if (Array.isArray(branches) &&
-        !branches.some((branch) => matchesSchema(value, branch, path))) {
+        !branches.some((branch) =>
+          matchesSchema(value, branch, path, allowRedactedOmissions))) {
         throw schemaError("E_SCHEMA", path, "不匹配任何允许的 Schema 分支");
       }
     }
     if (Array.isArray(schema.allOf)) {
       for (const branch of schema.allOf) {
-        validateSchema(value, branch, path);
+        validateSchema(value, branch, path, allowRedactedOmissions);
       }
+    }
+    if (
+      schema.not !== undefined &&
+      matchesSchema(value, schema.not, path, allowRedactedOmissions)
+    ) {
+      throw schemaError("E_NOT", path, "值匹配了禁止的 Schema");
     }
     if (schema.if !== undefined) {
-      const conditionMatches = matchesSchema(value, schema.if, path);
+      const conditionMatches = matchesSchema(
+        value,
+        schema.if,
+        path,
+        allowRedactedOmissions,
+      );
       const branch = conditionMatches ? schema.then : schema.else;
       if (branch !== undefined) {
-        validateSchema(value, branch, path);
+        validateSchema(value, branch, path, allowRedactedOmissions);
       }
     }
-    if (schema.type === "object" || schema.properties || schema.required) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
+    const objectSchema =
+      schema.type === "object" ||
+      schema.properties !== undefined ||
+      schema.patternProperties !== undefined ||
+      schema.required !== undefined ||
+      schema.dependentRequired !== undefined ||
+      schema.dependentSchemas !== undefined ||
+      schema.additionalProperties !== undefined ||
+      schema.propertyNames !== undefined ||
+      schema.minProperties !== undefined ||
+      schema.maxProperties !== undefined;
+    if (objectSchema) {
+      if (!isJsonObject(value)) {
         throw schemaError("E_TYPE", path, "必须是 JSON 对象");
+      }
+      const entries = Object.entries(value);
+      if (schema.minProperties !== undefined && entries.length < schema.minProperties) {
+        throw schemaError("E_MIN_PROPERTIES", path, `字段数量不能少于 ${schema.minProperties}`);
       }
       if (schema.maxProperties !== undefined && Object.keys(value).length > schema.maxProperties) {
         throw schemaError("E_MAX_PROPERTIES", path, `字段数量不能超过 ${schema.maxProperties}`);
       }
+      const missingAllowed = (key) =>
+        allowRedactedOmissions && SENSITIVE_FIELD_PATTERN.test(key);
       for (const key of schema.required || []) {
-        if (!Object.prototype.hasOwnProperty.call(value, key)) {
+        if (
+          !Object.prototype.hasOwnProperty.call(value, key) &&
+          !missingAllowed(key)
+        ) {
           throw schemaError("E_REQUIRED", `${path}.${key}`, "缺少必填字段");
         }
       }
-      const properties = schema.properties || {};
-      for (const [key, child] of Object.entries(properties)) {
+      for (const [key, requiredKeys] of Object.entries(schema.dependentRequired || {})) {
         if (Object.prototype.hasOwnProperty.call(value, key)) {
-          validateSchema(value[key], child, `${path}.${key}`);
-        }
-      }
-      if (schema.additionalProperties === false) {
-        for (const key of Object.keys(value)) {
-          if (!Object.prototype.hasOwnProperty.call(properties, key)) {
-            throw schemaError("E_UNKNOWN_FIELD", `${path}.${key}`, "不是 Schema 声明字段");
+          for (const requiredKey of requiredKeys) {
+            if (
+              !Object.prototype.hasOwnProperty.call(value, requiredKey) &&
+              !missingAllowed(requiredKey)
+            ) {
+              throw schemaError(
+                "E_DEPENDENT_REQUIRED",
+                `${path}.${requiredKey}`,
+                `字段 ${key} 存在时必须提供该字段`,
+              );
+            }
           }
         }
       }
-    } else if (schema.type === "array") {
-      if (!Array.isArray(value)) {
+      for (const [key, dependentSchema] of Object.entries(schema.dependentSchemas || {})) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          validateSchema(value, dependentSchema, path, allowRedactedOmissions);
+        }
+      }
+      if (schema.propertyNames !== undefined) {
+        for (const key of Object.keys(value)) {
+          validateSchema(key, schema.propertyNames, `${path}.${key}`, false);
+        }
+      }
+      const properties = schema.properties || {};
+      const patternProperties = Object.entries(schema.patternProperties || {});
+      for (const [key, child] of Object.entries(properties)) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          validateSchema(
+            value[key],
+            child,
+            `${path}.${key}`,
+            allowRedactedOmissions,
+          );
+        }
+      }
+      for (const [key, childValue] of entries) {
+        let matched = false;
+        for (const [pattern, child] of patternProperties) {
+          if (new RegExp(pattern).test(key)) {
+            matched = true;
+            validateSchema(childValue, child, `${path}.${key}`, allowRedactedOmissions);
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(properties, key) || matched) {
+          continue;
+        }
+        if (schema.additionalProperties === false) {
+            throw schemaError("E_UNKNOWN_FIELD", `${path}.${key}`, "不是 Schema 声明字段");
+        }
+        if (isJsonObject(schema.additionalProperties)) {
+          validateSchema(
+            childValue,
+            schema.additionalProperties,
+            `${path}.${key}`,
+            allowRedactedOmissions,
+          );
+        }
+      }
+    }
+    const arraySchema =
+      schema.type === "array" ||
+      schema.items !== undefined ||
+      schema.prefixItems !== undefined ||
+      schema.minItems !== undefined ||
+      schema.maxItems !== undefined ||
+      schema.uniqueItems !== undefined;
+    if (arraySchema) {
+      if (schema.type === "array" && !Array.isArray(value)) {
         throw schemaError("E_TYPE", path, "必须是 JSON 数组");
       }
-      for (const [index, item] of value.entries()) {
-        validateSchema(item, schema.items, `${path}[${index}]`);
+      if (Array.isArray(value)) {
+        if (schema.minItems !== undefined && value.length < schema.minItems) {
+          throw schemaError("E_MIN_ITEMS", path, `数组长度不能小于 ${schema.minItems}`);
+        }
+        if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+          throw schemaError("E_MAX_ITEMS", path, `数组长度不能超过 ${schema.maxItems}`);
+        }
+        if (schema.uniqueItems === true) {
+          value.forEach((item, index) => {
+            if (value.slice(0, index).some((previous) => sameJsonValue(previous, item))) {
+              throw schemaError("E_UNIQUE_ITEMS", `${path}[${index}]`, "数组元素必须唯一");
+            }
+          });
+        }
+        const prefixItems = Array.isArray(schema.prefixItems) ? schema.prefixItems : [];
+        for (const [index, child] of prefixItems.entries()) {
+          if (index < value.length) {
+            validateSchema(value[index], child, `${path}[${index}]`, allowRedactedOmissions);
+          }
+        }
+        if (Array.isArray(schema.items)) {
+          for (const [index, item] of value.entries()) {
+            if (schema.items[index] !== undefined) {
+              validateSchema(item, schema.items[index], `${path}[${index}]`, allowRedactedOmissions);
+            }
+          }
+        } else if (schema.items !== undefined) {
+          for (const [index, item] of value.entries()) {
+            if (index >= prefixItems.length) {
+              validateSchema(item, schema.items, `${path}[${index}]`, allowRedactedOmissions);
+            }
+          }
+        }
       }
-    } else if (schema.type === "string") {
-      if (typeof value !== "string") {
+    }
+    const stringSchema =
+      schema.type === "string" ||
+      schema.minLength !== undefined ||
+      schema.maxLength !== undefined ||
+      schema.pattern !== undefined;
+    if (stringSchema) {
+      if (schema.type === "string" && typeof value !== "string") {
         throw schemaError("E_TYPE", path, "必须是字符串");
       }
-      if (schema.minLength !== undefined && value.length < schema.minLength) {
-        throw schemaError("E_MIN_LENGTH", path, `长度不能小于 ${schema.minLength}`);
+      if (typeof value === "string") {
+        if (schema.minLength !== undefined && value.length < schema.minLength) {
+          throw schemaError("E_MIN_LENGTH", path, `长度不能小于 ${schema.minLength}`);
+        }
+        if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+          throw schemaError("E_MAX_LENGTH", path, `长度不能超过 ${schema.maxLength}`);
+        }
+        if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) {
+          throw schemaError("E_PATTERN", path, "字符串格式不正确");
+        }
       }
-      if (schema.maxLength !== undefined && value.length > schema.maxLength) {
-        throw schemaError("E_MAX_LENGTH", path, `长度不能超过 ${schema.maxLength}`);
-      }
-      if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) {
-        throw schemaError("E_PATTERN", path, "字符串格式不正确");
-      }
-    } else if (schema.type === "boolean") {
-      if (typeof value !== "boolean") {
-        throw schemaError("E_TYPE", path, "必须是布尔值");
-      }
-    } else if (schema.type === "null") {
-      if (value !== null) {
-        throw schemaError("E_TYPE", path, "必须是 null");
-      }
-    } else if (
-      schema.type === "integer" || schema.type === "number"
-    ) {
-      if (
-        typeof value !== "number" ||
-        !Number.isFinite(value) ||
-        (schema.type === "integer" && !Number.isInteger(value))
-      ) {
-        throw schemaError("E_TYPE", path, "必须是数字");
-      }
+    }
+    const numericSchema =
+      schema.minimum !== undefined ||
+      schema.maximum !== undefined ||
+      schema.exclusiveMinimum !== undefined ||
+      schema.exclusiveMaximum !== undefined ||
+      schema.multipleOf !== undefined;
+    if (numericSchema && typeof value === "number" && Number.isFinite(value)) {
       if (schema.minimum !== undefined && value < schema.minimum) {
         throw schemaError("E_MINIMUM", path, `不能小于 ${schema.minimum}`);
       }
       if (schema.maximum !== undefined && value > schema.maximum) {
         throw schemaError("E_MAXIMUM", path, `不能大于 ${schema.maximum}`);
       }
+      if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) {
+        throw schemaError("E_EXCLUSIVE_MINIMUM", path, `必须大于 ${schema.exclusiveMinimum}`);
+      }
+      if (schema.exclusiveMaximum !== undefined && value >= schema.exclusiveMaximum) {
+        throw schemaError("E_EXCLUSIVE_MAXIMUM", path, `必须小于 ${schema.exclusiveMaximum}`);
+      }
+      if (schema.multipleOf !== undefined && value % schema.multipleOf !== 0) {
+        throw schemaError("E_MULTIPLE_OF", path, `必须是 ${schema.multipleOf} 的倍数`);
+      }
     }
   };
 
-  const validateFrame = (value, reference) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw new Error("E_FRAME_TYPE at $: 输入必须是 JSON 对象");
-    }
-    if (value.jsonrpc !== "2.0") {
-      throw new Error("E_JSONRPC_VERSION at $.jsonrpc: 必须为 2.0");
-    }
-    if (typeof value.method !== "string" || value.method.trim() === "") {
-      throw new Error("E_METHOD_REQUIRED at $.method: 缺少非空 method");
-    }
-    if (value.id === undefined) {
-      throw new Error("E_ID_REQUIRED at $.id: 离线演练只接受带 id 的请求帧");
-    }
+  const validateFrame = (
+    value,
+    reference,
+    allowRedactedOmissions = false,
+    path = "$",
+  ) => {
+    validateSchema(value, reference.frameSchemas.request, path, allowRedactedOmissions);
     const method = findMethod(reference, value.method);
     if (!method) {
-      throw new Error(`E_METHOD_UNKNOWN at $.method: 未知方法 ${value.method}`);
+      throw new Error(`E_METHOD_UNKNOWN at ${path}.method: 未知方法 ${value.method}`);
     }
-    if (!value.params || typeof value.params !== "object" || Array.isArray(value.params)) {
-      throw new Error("E_PARAMS_OBJECT at $.params: params 必须是 JSON 对象");
-    }
-    validateSchema(value.params, method.paramsSchema, "$.params");
+    validateSchema(
+      value.params,
+      method.paramsSchema,
+      `${path}.params`,
+      allowRedactedOmissions,
+    );
     const examples = (method.examples || []).filter((example) => example.frame);
     return { frame: value, method, examples };
   };
@@ -200,51 +379,38 @@
     return error;
   };
 
-  const validateEnvelopeRequest = (value, path) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw scenarioError("E_FRAME_TYPE", path, "请求必须是 JSON 对象", "request");
-    }
-    if (value.jsonrpc !== "2.0") {
-      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "request");
-    }
-    if (value.id === undefined) {
-      throw scenarioError("E_ID_REQUIRED", `${path}.id`, "请求必须带 id", "request");
-    }
-    if (typeof value.method !== "string" || value.method.trim() === "") {
-      throw scenarioError("E_METHOD_REQUIRED", `${path}.method`, "缺少非空 method", "request");
-    }
-    if (!value.params || typeof value.params !== "object" || Array.isArray(value.params)) {
-      throw scenarioError("E_PARAMS_OBJECT", `${path}.params`, "params 必须是 JSON 对象", "request");
+  const validateStageSchema = (value, schema, path, allowRedactedOmissions, phase) => {
+    try {
+      validateSchema(value, schema, path, allowRedactedOmissions);
+    } catch (error) {
+      if (error && typeof error === "object") {
+        error.phase = phase;
+      }
+      throw error;
     }
   };
 
-  const validateResponse = (value, path, expectedErrorCode, method) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw scenarioError("E_RESPONSE_TYPE", path, "响应必须是 JSON 对象", "response");
-    }
-    if (value.jsonrpc !== "2.0") {
-      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "response");
-    }
-    if (value.id === undefined) {
-      throw scenarioError("E_RESPONSE_ID_REQUIRED", `${path}.id`, "响应必须带 id", "response");
-    }
+  const validateEnvelopeRequest = (value, path, reference) => {
+    validateStageSchema(value, reference.frameSchemas.request, path, false, "request");
+  };
+
+  const validateResponse = (
+    value,
+    path,
+    expectedErrorCode,
+    method,
+    reference,
+    allowRedactedOmissions = false,
+  ) => {
+    validateStageSchema(
+      value,
+      reference.frameSchemas.response,
+      path,
+      allowRedactedOmissions,
+      "response",
+    );
     const hasError = value.error !== undefined;
-    const hasResult = value.result !== undefined;
-    if (hasError === hasResult) {
-      throw scenarioError("E_RESPONSE_SHAPE", path, "响应必须恰好包含 result 或 error", "response");
-    }
     if (hasError) {
-      if (!value.error || typeof value.error !== "object" || !Number.isInteger(value.error.code)) {
-        throw scenarioError("E_ERROR_SHAPE", `${path}.error`, "error 必须包含整数 code", "response");
-      }
-      if (typeof value.error.message !== "string" || value.error.message.trim() === "") {
-        throw scenarioError(
-          "E_ERROR_MESSAGE",
-          `${path}.error.message`,
-          "error 必须包含非空 message",
-          "response",
-        );
-      }
       if (expectedErrorCode !== undefined && value.error.code !== expectedErrorCode) {
         throw scenarioError(
           "E_ERROR_CODE",
@@ -261,31 +427,23 @@
         "response",
       );
     } else if (method?.resultSchema !== undefined) {
-      validateSchema(value.result, method.resultSchema, `${path}.result`);
+      validateStageSchema(
+        value.result,
+        method.resultSchema,
+        `${path}.result`,
+        allowRedactedOmissions,
+        "response",
+      );
     }
   };
 
   const validateNotification = (value, path, reference) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      throw scenarioError("E_NOTIFICATION_TYPE", path, "通知必须是 JSON 对象", "notification");
-    }
-    if (value.jsonrpc !== "2.0") {
-      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "notification");
-    }
-    if (value.id !== undefined) {
-      throw scenarioError("E_NOTIFICATION_ID", `${path}.id`, "通知不能带 id", "notification");
-    }
-    if (typeof value.method !== "string" || value.method.trim() === "") {
-      throw scenarioError("E_METHOD_REQUIRED", `${path}.method`, "通知缺少非空 method", "notification");
-    }
+    validateStageSchema(value, reference.frameSchemas.notification, path, false, "notification");
     const event = findEvent(reference, value.method);
     if (!event) {
       throw scenarioError("E_EVENT_UNKNOWN", `${path}.method`, `未知通知 ${value.method}`, "notification");
     }
-    if (!value.params || typeof value.params !== "object" || Array.isArray(value.params)) {
-      throw scenarioError("E_PARAMS_OBJECT", `${path}.params`, "通知 params 必须是 JSON 对象", "notification");
-    }
-    validateSchema(value.params, event.paramsSchema, `${path}.params`);
+    validateStageSchema(value.params, event.paramsSchema, `${path}.params`, true, "notification");
     return event;
   };
 
@@ -301,7 +459,7 @@
       return;
     }
     for (const [key, child] of Object.entries(value)) {
-      if (/^(?:apiKey|authorization|access_token|token|secret|signature|base64|baseUrl|url|objective|prompt|input|newText|providerOptions)$/i.test(key)) {
+      if (SENSITIVE_FIELD_PATTERN.test(key)) {
         throw scenarioError("E_SENSITIVE_FIELD", `${path}.${key}`, "演练数据包含敏感字段", "safety");
       }
       assertSafeValue(child, `${path}.${key}`);
@@ -346,10 +504,15 @@
           );
         }
         if (step.expectedErrorCode === undefined) {
-          const validated = validateFrame(value, reference);
+          const validated = validateFrame(
+            value,
+            reference,
+            true,
+            `${stepPath}.${step.part}`,
+          );
           pendingRequest = { id: value.id, method: validated.method };
         } else {
-          validateEnvelopeRequest(value, `${stepPath}.${step.part}`);
+          validateEnvelopeRequest(value, `${stepPath}.${step.part}`, reference);
           pendingRequest = { id: value.id, method: findMethod(reference, value.method) };
         }
       } else if (step.kind === "response") {
@@ -366,6 +529,8 @@
           `${stepPath}.${step.part}`,
           step.expectedErrorCode,
           pendingRequest.method,
+          reference,
+          true,
         );
         if (value.id !== pendingRequest.id) {
           throw scenarioError(
@@ -445,6 +610,7 @@
     findMethod,
     findEvent,
     validateFrame,
+    validateResponse,
     findExample,
     runScenario,
   };

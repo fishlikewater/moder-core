@@ -95,7 +95,7 @@ test("offline playground validates known methods and locates unknown methods", (
           jsonrpc: "2.0",
           id: 1,
           method: "turn/start",
-          params: { sessionId: 7, prompt: "hello" },
+          params: { sessionId: 7, input: { text: "hello" } },
         },
         reference,
       ),

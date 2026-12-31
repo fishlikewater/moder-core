@@ -175,6 +175,202 @@ test("offline playground enforces request response order and stage schemas", () 
   );
 });
 
+test("offline playground enforces array, dictionary and dependent constraints", () => {
+  const playground = loadPlayground();
+  const reference = loadReference();
+  const validate = (method, params) =>
+    playground.validateFrame({ jsonrpc: "2.0", id: 1, method, params }, reference);
+  const provider = {
+    id: "provider-a",
+    kind: "openai-compatible",
+    baseUrl: "local-provider",
+    models: [{ id: "model-a", capabilities: ["text", "text"] }],
+  };
+  assert.throws(
+    () => validate("config/providers/set", { providers: [provider] }),
+    /E_UNIQUE_ITEMS at \$\.params\.providers\[0\]\.models\[0\]\.capabilities\[1\]/,
+  );
+  assert.throws(
+    () =>
+      validate("config/providers/set", {
+        providers: [{
+          ...provider,
+          models: [{ id: "model-a", capabilities: ["text"] }],
+          mediaModels: [],
+        }],
+      }),
+    /E_MIN_ITEMS at \$\.params\.providers\[0\]\.mediaModels/,
+  );
+  const input = { artifactPath: "artifacts/input.png" };
+  assert.throws(
+    () => validate("media/generate", {
+      sessionId: "session-a",
+      prompt: "draw",
+      inputs: Array.from({ length: 5 }, () => ({ ...input })),
+    }),
+    /E_MAX_ITEMS at \$\.params\.inputs/,
+  );
+  assert.throws(
+    () => validate("goal/update", { sessionId: "session-a", limits: { customLimit: "5" } }),
+    /E_TYPE at \$\.params\.limits\.customLimit/,
+  );
+  assert.throws(
+    () => validate("goal/update", { sessionId: "session-a", limits: { customLimit: 0 } }),
+    /E_MINIMUM at \$\.params\.limits\.customLimit/,
+  );
+  assert.throws(
+    () => validate("goal/update", { sessionId: "session-a", limits: { customLimit: 1.5 } }),
+    /E_TYPE at \$\.params\.limits\.customLimit/,
+  );
+  assert.doesNotThrow(() =>
+    validate("goal/update", { sessionId: "session-a", limits: { customLimit: 5 } }),
+  );
+
+  const invalidDependency = structuredClone(reference);
+  const handshake = invalidDependency.scenarios.find((scenario) => scenario.id === "handshake");
+  handshake.steps.push({
+    fixture: "events.json",
+    case: "usage_updated",
+    kind: "notification",
+    part: "frame",
+  });
+  const usageFrame = findExample(invalidDependency, "events.json", "usage_updated").frame;
+  delete usageFrame.params.turnUsage;
+  assert.throws(
+    () => playground.runScenario(invalidDependency, "handshake"),
+    /E_DEPENDENT_REQUIRED at \$\.scenarios\.handshake\.steps\[3\]\.frame\.params\.turnUsage/,
+  );
+  delete usageFrame.params.turnId;
+  assert.doesNotThrow(() => playground.runScenario(invalidDependency, "handshake"));
+});
+
+test("offline playground enforces authoritative request envelope ids and forbidden fields", () => {
+  const playground = loadPlayground();
+  const reference = loadReference();
+  const request = (overrides = {}) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "server/info",
+    params: {},
+    ...overrides,
+  });
+  for (const invalidId of [null, "", 1.5, true, {}, []]) {
+    assert.throws(
+      () => playground.validateFrame(request({ id: invalidId }), reference),
+      /E_SCHEMA at \$\.id/,
+      `invalid id ${JSON.stringify(invalidId)}`,
+    );
+  }
+  assert.equal(playground.validateFrame(request({ id: 0 }), reference).method.name, "server/info");
+  assert.equal(
+    playground.validateFrame(request({ id: "request-1" }), reference).method.name,
+    "server/info",
+  );
+  assert.throws(
+    () => playground.validateFrame(request({ result: {} }), reference),
+    /E_SCHEMA at \$\.result/,
+  );
+  assert.throws(
+    () =>
+      playground.validateFrame(
+        request({ error: { code: -32603, message: "reverse", data: {} } }),
+        reference,
+      ),
+    /E_SCHEMA at \$\.error/,
+  );
+  assert.equal(
+    playground.validateFrame(
+      request({ id: "m-7", method: "host/tool/list", params: {} }),
+      reference,
+    ).method.name,
+    "host/tool/list",
+  );
+  assert.throws(
+    () =>
+      playground.validateFrame(
+        request({ id: 7, method: "host/tool/list", params: {} }),
+        reference,
+      ),
+    /E_TYPE at \$\.id/,
+  );
+
+  for (const invalidId of [null, 1.5, true, {}]) {
+    const scenario = structuredClone(reference);
+    findExample(scenario, "initialize.json", "initialize_ok").frame.id = invalidId;
+    assert.throws(
+      () => playground.runScenario(scenario, "handshake"),
+      /E_SCHEMA at \$\.scenarios\.handshake\.steps\[0\]\.frame\.id/,
+    );
+  }
+  const forbiddenScenario = structuredClone(reference);
+  findExample(forbiddenScenario, "errors.json", "invalid_params").frame.result = {};
+  assert.throws(
+    () => playground.runScenario(forbiddenScenario, "error"),
+    /E_SCHEMA at \$\.scenarios\.error\.steps\[0\]\.frame\.result/,
+  );
+  const stringIdScenario = structuredClone(reference);
+  const initialized = findExample(stringIdScenario, "initialize.json", "initialize_ok");
+  initialized.frame.id = "request-1";
+  initialized.response.id = "request-1";
+  assert.equal(playground.runScenario(stringIdScenario, "handshake").ok, true);
+});
+
+test("offline playground enforces response envelope headers and error id branches", () => {
+  const playground = loadPlayground();
+  const reference = loadReference();
+  const parseError = findExample(reference, "errors.json", "parse_error").response;
+  assert.doesNotThrow(() =>
+    playground.validateResponse(parseError, "$.response", -32700, undefined, reference),
+  );
+  const nullInvalidParams = structuredClone(
+    findExample(reference, "errors.json", "invalid_params").response,
+  );
+  nullInvalidParams.id = null;
+  assert.doesNotThrow(() =>
+    playground.validateResponse(nullInvalidParams, "$.response", -32602, undefined, reference),
+  );
+  const wrongNullBranch = structuredClone(parseError);
+  wrongNullBranch.error.code = -32603;
+  assert.throws(
+    () =>
+      playground.validateResponse(wrongNullBranch, "$.response", -32603, undefined, reference),
+    /E_SCHEMA at \$\.response/,
+  );
+  const numericSuccess = findExample(reference, "initialize.json", "initialize_ok").response;
+  assert.doesNotThrow(() =>
+    playground.validateResponse(
+      numericSuccess,
+      "$.response",
+      undefined,
+      playground.findMethod(reference, "initialize"),
+      reference,
+    ),
+  );
+  for (const [field, value] of [["method", "initialize"], ["params", {}]]) {
+    const response = structuredClone(parseError);
+    response[field] = value;
+    assert.throws(
+      () => playground.validateResponse(response, "$.response", -32700, undefined, reference),
+      new RegExp(`E_SCHEMA at \\$\\.response\\.${field}`),
+    );
+  }
+  for (const invalidId of ["", 1.5, true, {}]) {
+    const response = structuredClone(numericSuccess);
+    response.id = invalidId;
+    assert.throws(
+      () =>
+        playground.validateResponse(
+          response,
+          "$.response",
+          undefined,
+          playground.findMethod(reference, "initialize"),
+          reference,
+        ),
+      /E_SCHEMA at \$\.response/,
+    );
+  }
+});
+
 test("offline playground reports exact stage paths and error codes", () => {
   const playground = loadPlayground();
   const reference = loadReference();

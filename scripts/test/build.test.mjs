@@ -114,6 +114,16 @@ test("build manifest hashes the binary, schema and fixture corpus", () => {
     assert.equal(manifest.contract.fixturesSha256, hashFixtureCorpus(REPOSITORY_ROOT).sha256);
     assert.equal(manifest.contract.readme, "README.md");
     assert.equal(typeof manifest.contract.sdkClientSha256, "string");
+    assert.equal(manifest.contract.siteScript, "docs/assets/app.js");
+    assert.equal(
+      manifest.contract.siteScriptSha256,
+      sha256Buffer(readFileSync(path.join(REPOSITORY_ROOT, "docs", "assets", "app.js"))),
+    );
+    assert.equal(manifest.contract.developerContract, "docs/mbp-sdk-playground.md");
+    assert.equal(
+      manifest.contract.developerContractSha256,
+      sha256Buffer(readFileSync(path.join(REPOSITORY_ROOT, "docs", "mbp-sdk-playground.md"))),
+    );
     assert.equal(manifest.commit, "unknown");
   } finally {
     rmSync(root, { recursive: true, force: true });

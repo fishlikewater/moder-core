@@ -329,11 +329,43 @@ function tableRows(markup) {
 }
 
 function completeSchema(markup) {
-  const block = markup.match(
-    /<details class="inline-details">[\s\S]*?<pre\b[^>]*><code>([\s\S]*?)<\/code><\/pre>/,
-  );
-  assert.ok(block, "complete JSON Schema disclosure is missing");
-  return JSON.parse(decodeHtml(block[1]));
+  const schemas = completeSchemas(markup);
+  assert.ok(schemas[0], "complete JSON Schema disclosure is missing");
+  return schemas[0];
+}
+
+function completeSchemas(markup) {
+  return [
+    ...markup.matchAll(
+      /<details class="inline-details">[\s\S]*?<pre\b[^>]*><code>([\s\S]*?)<\/code><\/pre>/g,
+    ),
+  ].map((block) => JSON.parse(decodeHtml(block[1])));
+}
+
+function collectSchemaFields(node, defs, seen = new Set()) {
+  const fields = new Map();
+  const required = new Set();
+  if (!node || typeof node !== "object") {
+    return { fields, required };
+  }
+  if (typeof node.$ref === "string") {
+    const name = node.$ref.slice("#/$defs/".length);
+    if (!seen.has(name)) {
+      const resolved = collectSchemaFields(defs[name], defs, new Set([...seen, name]));
+      resolved.fields.forEach((definition, field) => fields.set(field, definition));
+      resolved.required.forEach((field) => required.add(field));
+    }
+  }
+  (Array.isArray(node.required) ? node.required : []).forEach((field) => required.add(field));
+  Object.entries(node.properties || {}).forEach(([field, definition]) => {
+    fields.set(field, definition);
+  });
+  (Array.isArray(node.allOf) ? node.allOf : []).forEach((branch) => {
+    const collected = collectSchemaFields(branch, defs, seen);
+    collected.fields.forEach((definition, field) => fields.set(field, definition));
+    collected.required.forEach((field) => required.add(field));
+  });
+  return { fields, required };
 }
 
 function fixtureSample(markup) {
@@ -365,6 +397,9 @@ test("developer reference is a complete deterministic projection of the MBP cata
   const catalog = buildCatalog(REPOSITORY_ROOT);
   const first = buildDeveloperReference(catalog);
   const second = buildDeveloperReference(catalog);
+  const protocolSchema = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"), { encoding: "utf8" }),
+  );
 
   assert.equal(renderDeveloperReference(first), renderDeveloperReference(second));
   assert.equal(first.protocolVersion, "mbp/1");
@@ -404,7 +439,43 @@ test("developer reference is a complete deterministic projection of the MBP cata
     assert.ok(Array.isArray(method.errorRefs));
     assert.ok(method.constraints.length > 0);
     assert.ok(Array.isArray(method.examples));
+    const canonical = protocolSchema.$defs.method.oneOf.find((branch) => {
+      const methodNode = branch.properties?.method;
+      return methodNode?.const === method.name || methodNode?.enum?.includes(method.name);
+    }).properties;
+    for (const [label, canonicalNode, shownSchema] of [
+      ["params", canonical.params, method.paramsSchema],
+      ["result", canonical.result, method.resultSchema],
+    ]) {
+      const expected = collectSchemaFields(canonicalNode, protocolSchema.$defs);
+      const actual = collectSchemaFields(shownSchema, protocolSchema.$defs);
+      assert.deepEqual(
+        [...actual.fields.keys()].sort(),
+        [...expected.fields.keys()].sort(),
+        `${method.name} ${label} fields`,
+      );
+      assert.deepEqual(
+        [...actual.required].sort(),
+        [...expected.required].sort(),
+        `${method.name} ${label} required fields`,
+      );
+    }
   }
+  for (const event of first.events) {
+    const canonical = protocolSchema.$defs.notification.allOf.find(
+      (branch) => branch.if?.properties?.method?.const === event.name,
+    ).then.properties.params;
+    const expected = collectSchemaFields(canonical, protocolSchema.$defs);
+    const actual = collectSchemaFields(event.paramsSchema, protocolSchema.$defs);
+    assert.deepEqual([...actual.fields.keys()].sort(), [...expected.fields.keys()].sort(), `${event.name} fields`);
+    assert.deepEqual([...actual.required].sort(), [...expected.required].sort(), `${event.name} required fields`);
+  }
+  assert.deepEqual(
+    first.methods.find((method) => method.name === "turn/interrupt").resultSchema,
+    protocolSchema.$defs.method.oneOf.find(
+      (branch) => branch.properties?.method?.const === "turn/interrupt",
+    ).properties.result,
+  );
 });
 
 test("generated developer reference participates in drift checking", () => {
@@ -426,6 +497,69 @@ test("generated developer reference participates in drift checking", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("developer reference preserves public constraints and closes schema references", () => {
+  const protocolSchema = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"), { encoding: "utf8" }),
+  );
+  const reference = buildDeveloperReference(buildCatalog(REPOSITORY_ROOT));
+  const usage = reference.events.find((event) => event.name === "usage/updated");
+  assert.ok(usage);
+  const usageBranch = usage.paramsSchema.allOf.find((branch) => branch.dependentRequired);
+  assert.deepEqual(usageBranch?.dependentRequired, { turnId: ["turnUsage"] });
+
+  const providers = reference.methods.find((method) => method.name === "config/providers/set");
+  const mediaModels =
+    providers.paramsSchema.properties.providers.items.properties.mediaModels.items.properties;
+  assert.equal(mediaModels.kinds.uniqueItems, true);
+  assert.equal(mediaModels.kinds.minItems, 1);
+  assert.deepEqual(mediaModels.id, {
+    maxLength: 128,
+    allOf: [protocolSchema.$defs.nonBlank],
+  });
+  const option = mediaModels.optionsSchema.additionalProperties;
+  assert.equal(option.$ref, undefined);
+  assert.deepEqual(option.required, ["type"]);
+  assert.deepEqual(option.properties.type.enum, ["string", "integer", "boolean"]);
+  assert.deepEqual(option.properties.minLength, { type: "integer", minimum: 0 });
+  assert.equal(option.properties.description.maxLength, 512);
+  assert.equal(option.additionalProperties, false);
+  assert.equal(mediaModels.optionsSchema.maxProperties, 16);
+
+  const unresolved = [];
+  const visit = (node, at) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => visit(child, `${at}[${index}]`));
+      return;
+    }
+    if (!node || typeof node !== "object") {
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(node, "$ref")) {
+      unresolved.push(`${at}=${node.$ref}`);
+    }
+    for (const [key, child] of Object.entries(node)) {
+      visit(child, `${at}.${key}`);
+    }
+  };
+  for (const method of reference.methods) {
+    visit(method.paramsSchema, `${method.name}.paramsSchema`);
+    visit(method.resultSchema, `${method.name}.resultSchema`);
+  }
+  for (const event of reference.events) {
+    visit(event.paramsSchema, `${event.name}.paramsSchema`);
+  }
+  for (const [name, schema] of Object.entries(reference.frameSchemas)) {
+    visit(schema, `frameSchemas.${name}`);
+  }
+  assert.deepEqual(unresolved, []);
+  assert.deepEqual(reference.frameSchemas.request.properties.result, false);
+  assert.deepEqual(reference.frameSchemas.request.properties.error, false);
+  assert.deepEqual(reference.frameSchemas.notification.properties.id, false);
+  assert.deepEqual(reference.frameSchemas.notification.properties.result, false);
+  assert.equal(reference.frameSchemas.response.properties.method, false);
+  assert.equal(reference.frameSchemas.response.properties.params, false);
 });
 
 test("developer page is offline, linked to the generated reference, and exposes fallback states", () => {
@@ -653,6 +787,14 @@ test("shared documentation controls keep touch targets and focus affordances", (
   }
   assert.match(styles, /^\.icon-button,\s*\.nav-toggle \{[^{}]*\bwidth: 44px;[^{}]*\bheight: 44px;/m);
   assert.match(styles, /^:focus-visible \{[^{}]*\boutline: 2px solid var\(--accent\);/m);
+  const mobileRules = styles.match(
+    /@media \(max-width: 900px\) \{([\s\S]*?)\n\}\n\n@media \(max-width: 760px\)/,
+  )?.[1];
+  assert.ok(mobileRules, "mobile navigation breakpoint is missing");
+  const mobileNavRule = mobileRules.match(/^\s*\.site-nav \{([^}]*)\}/m)?.[1];
+  assert.match(mobileNavRule, /\bmax-height: calc\(100dvh - 65px\);/);
+  assert.match(mobileNavRule, /\boverflow-y: auto;/);
+  assert.match(mobileNavRule, /\boverscroll-behavior: contain;/);
 });
 
 test("developer page switches the saved theme once per click", () => {
@@ -898,6 +1040,11 @@ test("developer reference capability map lists every member and jumps to its ref
       .filter((entry) => entry.getAttribute("aria-current") === "true");
     assert.equal(current.length, 1, entryKey);
     assert.equal(current[0].dataset.referenceKey, entryKey);
+    assert.equal(
+      harness.document.activeElement,
+      current[0],
+      `${entryKey} keeps focus on its API reference entry`,
+    );
     const entry = entryKey.startsWith("method:")
       ? DEVELOPER_REFERENCE.methods.find((item) => item.name === query)
       : DEVELOPER_REFERENCE.events.find((item) => item.name === query);
@@ -927,17 +1074,27 @@ test("developer reference script expands composed, empty, branch, and true schem
     deltaRows.map(([name, type, required]) => [name, type, required]),
     [
       ["sessionId", "string", "必填"],
+      ["seq", "integer", "必填"],
+      ["ts", "integer", "必填"],
       ["turnId", "string", "必填"],
+      ["partId", "string", "必填"],
+      ["channel", 'enum("text" | "reasoning")', "可选"],
+      ["delta", "string", "必填"],
     ],
   );
   assert.ok(deltaRows[0][3].includes("minLength: 1"));
   assert.equal(completeSchema(delta).allOf.length, 2);
 
   const emptyStatus = selectEntry(harness, "method:mcp/status", "mcp/status");
-  assert.equal(tableRows(emptyStatus).length, 0);
-  assert.match(emptyStatus, /无参数/);
-  assert.match(emptyStatus, /maxProperties: 0/);
-  assert.doesNotMatch(emptyStatus, /组合或引用约束/);
+  const emptyStatusRequest = emptyStatus.match(/<h4>请求参数<\/h4>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(emptyStatusRequest);
+  assert.equal(tableRows(emptyStatusRequest).length, 0);
+  assert.match(emptyStatusRequest, /无参数/);
+  assert.match(emptyStatusRequest, /maxProperties: 0/);
+  assert.doesNotMatch(emptyStatusRequest, /组合或引用约束/);
+  assert.deepEqual(tableRows(emptyStatus)[0].map(([name, , required]) => [name, required]), [
+    ["statuses", "必填"],
+  ]);
   assert.deepEqual(completeSchema(emptyStatus), { type: "object", maxProperties: 0 });
 
   const looseObject = selectEntry(harness, "method:media/edit", "media/edit");
@@ -958,7 +1115,7 @@ test("developer reference script expands composed, empty, branch, and true schem
   const invoke = selectEntry(harness, "method:host/tool/invoke", "host/tool/invoke");
   assert.deepEqual(
     tableRows(invoke)[0].map(([name]) => name),
-    ["sessionId", "turnId", "callId", "tool"],
+    ["sessionId", "turnId", "callId", "tool", "input"],
   );
   const branches = [...invoke.matchAll(/<section class="schema-branch">([\s\S]*?)<\/section>/g)].map(
     ([, branch]) => branch,
@@ -989,13 +1146,42 @@ test("developer reference script expands composed, empty, branch, and true schem
   );
 
   const interrupt = selectEntry(harness, "method:turn/interrupt", "turn/interrupt");
-  assert.match(interrupt, /无额外约束/);
-  assert.match(interrupt, /任意 JSON 值均满足/);
-  assert.match(interrupt, /Schema 为 <code>true<\/code>/);
+  assert.doesNotMatch(interrupt, /无额外约束/);
+  assert.equal(tableRows(interrupt).length, 2);
   assert.deepEqual(
-    tableRows(interrupt)[0].map(([name]) => name),
-    ["sessionId"],
+    tableRows(interrupt)[0].map(([name, type, required]) => [name, type, required]),
+    [
+      ["sessionId", "string", "必填"],
+      ["turnId", "string", "可选"],
+    ],
   );
+  assert.deepEqual(
+    tableRows(interrupt)[1].map(([name, type, required]) => [name, type, required]),
+    [["interrupted", "boolean", "必填"]],
+  );
+  const interruptSchemas = completeSchemas(interrupt);
+  assert.equal(interruptSchemas.length, 2);
+  assert.deepEqual(interruptSchemas[0], {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", minLength: 1 },
+      turnId: { type: "string", minLength: 1 },
+    },
+  });
+  assert.deepEqual(interruptSchemas[1], {
+    type: "object",
+    required: ["interrupted"],
+    properties: { interrupted: { type: "boolean" } },
+  });
+
+  const serverInfo = selectEntry(harness, "method:server/info", "server/info");
+  const serverInfoRows = tableRows(serverInfo).at(-1);
+  assert.deepEqual(
+    serverInfoRows.find(([name]) => name === "uptimeMs"),
+    ["uptimeMs", "integer", "必填", "minimum: 0"],
+  );
+  assert.equal(serverInfoRows.find(([name]) => name === "serverInfo")?.[1], "object");
 
   const fixture = selectEntry(harness, "method:capabilities/list", "capabilities/list");
   const sample = fixtureSample(fixture);

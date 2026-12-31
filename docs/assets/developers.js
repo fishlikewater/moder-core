@@ -188,7 +188,7 @@
       return value.$ref.split("/").pop();
     }
     if (Array.isArray(value.allOf)) {
-      return [...new Set(value.allOf.map(schemaType))].join(" & ");
+      return [...new Set(value.allOf.flatMap((item) => schemaType(item).split(" & ")))].join(" & ");
     }
     return value.properties ? "object" : "unknown";
   };
@@ -517,6 +517,14 @@
     renderReference(true);
     if (referenceSection && typeof referenceSection.scrollIntoView === "function") {
       referenceSection.scrollIntoView({ block: "start" });
+    }
+    const target = [...list.querySelectorAll("[data-reference-key]")]
+      .find((button) => button.dataset.referenceKey === record.key);
+    if (target && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      }
     }
   });
 
