@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+后续变更将在下一版本发布。
+
+## [v0.1.11] - 2026-12-31
+
 ### Added
 
 - 增加由 MBP Schema/catalog 生成的严格类型 TypeScript Host SDK，封装 stdio NDJSON、反向请求、事件订阅、断线恢复和副作用请求的 `outcome_unknown` 边界。
