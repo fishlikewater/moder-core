@@ -244,6 +244,83 @@ test("offline playground enforces array, dictionary and dependent constraints", 
   assert.doesNotThrow(() => playground.runScenario(invalidDependency, "handshake"));
 });
 
+test("offline playground enforces oneOf exactly-one and Unicode code point lengths", () => {
+  const playground = loadPlayground();
+  const reference = loadReference();
+  const probeReference = (paramsSchema) => ({
+    frameSchemas: { request: true },
+    methods: [{ name: "probe", paramsSchema, examples: [] }],
+  });
+  const probeFrame = (params) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "probe",
+    params,
+  });
+  const oneOf = probeReference({
+    oneOf: [
+      { type: "object", required: ["a"] },
+      { type: "object", required: ["b"] },
+    ],
+  });
+  assert.equal(playground.validateFrame(probeFrame({ a: 1 }), oneOf).method.name, "probe");
+  assert.throws(
+    () => playground.validateFrame(probeFrame({ a: 1, b: 2 }), oneOf),
+    /E_SCHEMA at \$\.params/,
+  );
+  assert.throws(
+    () => playground.validateFrame(probeFrame({}), oneOf),
+    /E_SCHEMA at \$\.params/,
+  );
+
+  const anyOf = probeReference({
+    anyOf: [
+      { type: "object", required: ["a"] },
+      { type: "object", required: ["b"] },
+    ],
+  });
+  assert.equal(
+    playground.validateFrame(probeFrame({ a: 1, b: 2 }), anyOf).method.name,
+    "probe",
+  );
+  assert.equal(playground.validateFrame(probeFrame({ b: 2 }), anyOf).method.name, "probe");
+  assert.throws(
+    () => playground.validateFrame(probeFrame({}), anyOf),
+    /E_SCHEMA at \$\.params/,
+  );
+
+  const validate = (method, params) =>
+    playground.validateFrame({ jsonrpc: "2.0", id: 1, method, params }, reference);
+  const emoji = "😀";
+  assert.doesNotThrow(() =>
+    validate("media/generate", {
+      sessionId: "session-a",
+      prompt: emoji.repeat(8001),
+    }),
+  );
+  assert.throws(
+    () =>
+      validate("media/generate", {
+        sessionId: "session-a",
+        prompt: emoji.repeat(16001),
+      }),
+    /E_MAX_LENGTH at \$\.params\.prompt/,
+  );
+  const exactLength = probeReference({ type: "string", minLength: 2, maxLength: 2 });
+  assert.equal(
+    playground.validateFrame(probeFrame(emoji.repeat(2)), exactLength).method.name,
+    "probe",
+  );
+  assert.throws(
+    () => playground.validateFrame(probeFrame(emoji.repeat(3)), exactLength),
+    /E_MAX_LENGTH at \$\.params/,
+  );
+  assert.throws(
+    () => playground.validateFrame(probeFrame(emoji), exactLength),
+    /E_MIN_LENGTH at \$\.params/,
+  );
+});
+
 test("offline playground enforces authoritative request envelope ids and forbidden fields", () => {
   const playground = loadPlayground();
   const reference = loadReference();

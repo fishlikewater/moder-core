@@ -34,6 +34,9 @@
 
 - Playground 只加载 `assets/mbp-reference.generated.json`，其场景步骤只能引用
   生成器从 `fixtures/mbp/*.json` 投影出的已脱敏 `fixture#case`。
+- `doctor --offline` 不启动任何沙箱子进程探测；`sandbox` 必须报告
+  `{"available":null,"reason":"not_probed_offline"}`，不能用真实平台探测结果
+  冒充离线诊断。真实探测只在运行后的能力查询或执行路径中进行。
 - 场景 runner 按声明顺序校验 `request`、`response` 和 `notification` 阶段；
   取消、恢复、结构化错误和能力降级必须由对应 fixture 示例提供。
 - 生成器必须从权威 MBP Schema 投影请求、响应和通知的帧信封约束，闭合引用并

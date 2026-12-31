@@ -7,6 +7,7 @@ test "offline diagnostics expose contracts without credentials or commands" {
   @test.assert_eq(capabilities.contains("turn/start"), true)
   @test.assert_eq(schema.contains("\"schemaSha256\""), true)
   @test.assert_eq(schema.contains("\"errorCodes\""), true)
+  @test.assert_eq(diagnostics.contains("\"sandbox\":{\"available\":null,\"reason\":\"not_probed_offline\"}"), true)
   @test.assert_eq(diagnostics.contains("\"network\":\"not_used\""), true)
   @test.assert_eq(diagnostics.contains("\"credentials\":\"not_read\""), true)
   @test.assert_eq(diagnostics.contains("\"commands\":\"not_executed\""), true)

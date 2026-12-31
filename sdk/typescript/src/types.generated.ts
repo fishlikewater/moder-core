@@ -152,13 +152,27 @@ export type Schema_delta = Schema_turnId & {
   "delta": string;
 };
 
-export type Schema_error = {
-  "code": -32700 | -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014;
+export type Schema_error = ({
+  "code": -32005;
+  "message": Schema_text;
+  "data": Schema_providerFailureData & {
+  [key: string]: JsonValue;
+};
+} | {
+  "code": -32013;
+  "message": Schema_text;
+  "data": {
+  "jobId": Schema_nonBlank;
+} & {
+  [key: string]: JsonValue;
+};
+} | {
+  "code": -32700 | -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32014;
   "message": Schema_text;
   "data": {
   [key: string]: JsonValue;
 };
-};
+});
 
 export type Schema_event = Schema_eventHeader & {
   "method": Schema_text;
@@ -1133,16 +1147,33 @@ export type Schema_response = {
   "jsonrpc": "2.0";
   "method"?: never;
   "params"?: never;
-} & ({
-  "id"?: Schema_id;
+  "id": Schema_id;
   "result": {
   [key: string]: JsonValue;
 };
   "error"?: never;
 } | {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": null;
   "result"?: never;
-  "error": Schema_error;
-});
+  "error": Schema_error & { "code": -32700 };
+} | {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": null;
+  "result"?: never;
+  "error": Schema_error & { "code": -32600 | -32602 | -32009 };
+} | {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": Schema_id;
+  "result"?: never;
+  "error": Schema_error & { "code": -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014 };
+};
 
 export type Schema_responseFormat = ({
   "type": "text" | "json_object";
@@ -1684,17 +1715,38 @@ export interface RpcNotification<E extends EventName = EventName> {
   method: E;
   params: ParamsByEvent[E];
 }
-export interface RpcError {
-  code: number;
-  message: string;
-  data?: JsonValue;
-}
-export interface RpcResponse<T = JsonValue> {
+export type RpcError = Schema_error;
+export interface RpcSuccess<T = JsonValue> {
   jsonrpc: "2.0";
-  id: string | number;
-  result?: T;
-  error?: RpcError;
+  method?: never;
+  params?: never;
+  id: Schema_id;
+  result: T;
+  error?: never;
 }
+export type RpcFailure = {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": null;
+  "result"?: never;
+  "error": Schema_error & { "code": -32700 };
+} | {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": null;
+  "result"?: never;
+  "error": Schema_error & { "code": -32600 | -32602 | -32009 };
+} | {
+  "jsonrpc": "2.0";
+  "method"?: never;
+  "params"?: never;
+  "id": Schema_id;
+  "result"?: never;
+  "error": Schema_error & { "code": -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014 };
+};
+export type RpcResponse<T = JsonValue> = RpcSuccess<T> | RpcFailure;
 export type EventHandler<E extends EventName = EventName> = (
   event: RpcNotification<E>,
 ) => void;

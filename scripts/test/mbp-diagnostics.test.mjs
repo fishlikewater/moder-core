@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import vm from "node:vm";
 import path from "node:path";
 import test from "node:test";
@@ -30,6 +39,89 @@ function selectNativeBinary(root, platform, override, required) {
     );
   }
   return binary;
+}
+
+function runOfflineDoctorWithProbeSentinel(binary) {
+  if (process.platform === "win32") {
+    const cleanEnv = { ...process.env };
+    for (const key of Object.keys(cleanEnv)) {
+      if (
+        ["moder_sandbox_force_unavailable", "moder_sandbox_require_available"].includes(
+          key.toLowerCase(),
+        )
+      ) {
+        delete cleanEnv[key];
+      }
+    }
+    const run = (env) => {
+      const result = spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          path.join(ROOT, "scripts", "test", "helpers", "windows-job-accounting.ps1"),
+          "-Executable",
+          binary,
+        ],
+        { encoding: "utf8", env, windowsHide: true },
+      );
+      assert.equal(result.status, 0, `job accounting helper failed: ${result.stderr}`);
+      return JSON.parse(result.stdout.trim());
+    };
+    const normal = run(cleanEnv);
+    const control = run({ ...cleanEnv, MODER_SANDBOX_FORCE_UNAVAILABLE: "1" });
+    return {
+      result: {
+        status: normal.exitCode,
+        stdout: normal.stdout,
+        stderr: normal.stderr,
+      },
+      probeLog:
+        normal.totalProcesses === control.totalProcesses
+          ? null
+          : `normal=${normal.totalProcesses}, control=${control.totalProcesses}`,
+      instrumented: true,
+    };
+  }
+  const directory = mkdtempSync(path.join(tmpdir(), "moder-offline-doctor-"));
+  const marker = path.join(directory, "probe-marker");
+  const env = { ...process.env, MODER_PROBE_MARKER: marker };
+  for (const key of Object.keys(env)) {
+    if (
+      ["moder_sandbox_force_unavailable", "moder_sandbox_require_available", "moder_bwrap"].includes(
+        key.toLowerCase(),
+      )
+    ) {
+      delete env[key];
+    }
+  }
+  let instrumented = process.platform === "linux";
+  try {
+    if (process.platform === "linux") {
+      const fakeBwrap = path.join(directory, "bwrap");
+      writeFileSync(
+        fakeBwrap,
+        '#!/bin/sh\nprintf "%s\\n" "$@" >> "$MODER_PROBE_MARKER"\nexit 0\n',
+        { encoding: "utf8" },
+      );
+      chmodSync(fakeBwrap, 0o755);
+      env.MODER_BWRAP = fakeBwrap;
+    }
+    const result = spawnSync(binary, ["doctor", "--offline"], {
+      encoding: "utf8",
+      env,
+      windowsHide: true,
+    });
+    const probeLog = existsSync(marker)
+      ? readFileSync(marker, { encoding: "utf8" })
+      : null;
+    return { result, probeLog, instrumented };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 test("offline playground is local fixture-only and has no execution entry", () => {
@@ -148,6 +240,31 @@ test("native offline CLI smoke emits parseable contract when a binary is availab
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.offline, true);
   }
+});
+
+test("offline doctor reports unprobed sandbox without executing probe commands", (t) => {
+  const binary = selectNativeBinary(
+    ROOT,
+    process.platform,
+    process.env.MODER_CORE_BINARY,
+    process.env.MODER_REQUIRE_NATIVE_SMOKE === "1",
+  );
+  if (!binary) {
+    t.skip("native binary is not available in this source-only test run");
+    return;
+  }
+  const { result, probeLog, instrumented } = runOfflineDoctorWithProbeSentinel(binary);
+  assert.equal(result.status, 0, `doctor --offline failed: ${result.stderr}`);
+  if (instrumented) {
+    assert.equal(probeLog, null, `offline doctor executed a sandbox probe command: ${probeLog}`);
+  }
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.offline, true);
+  assert.deepEqual(payload.sandbox, {
+    available: null,
+    reason: "not_probed_offline",
+  });
+  assert.equal(payload.commands, "not_executed");
 });
 
 test("required native smoke rejects missing binaries instead of skipping", () => {

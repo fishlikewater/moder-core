@@ -176,11 +176,7 @@ pub fn offline_schema_report() -> String {
 pub fn offline_diagnostics_report() -> String {
   "{\"ok\":true,\"offline\":true,\"protocolVersion\":" +
   Json::string(@protocol.protocol_version).stringify() +
-  ",\"sandbox\":{\"available\":" +
-  @platform.sandbox_available().to_string() +
-  ",\"reason\":" +
-  Json::string(@platform.sandbox_unavailable_reason()).stringify() +
-  "},\"sessionRootConfigured\":" +
+  ",\"sandbox\":{\"available\":null,\"reason\":\"not_probed_offline\"},\"sessionRootConfigured\":" +
   session_root_is_explicit().to_string() +
   ",\"network\":\"not_used\",\"credentials\":\"not_read\",\"commands\":\"not_executed\"}"
 }

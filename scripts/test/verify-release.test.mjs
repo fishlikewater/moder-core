@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { platformKey, releaseContract } from "../build.mjs";
 import { readVersion } from "../build-info.mjs";
+import { LEGACY_CORE_RELEASE } from "../legacy-core.mjs";
 import { createTarGz, packCorePackage, readTarGz } from "../package-format.mjs";
 import { parseVerifyArgs, verifyReleaseDirectory } from "../verify-release.mjs";
 
@@ -34,9 +35,10 @@ function makeRelease(
   root,
   platforms = ["win32-x64", "linux-x64", "darwin-arm64"],
   binaryFor = (platform) => Buffer.from(`binary-${platform}`, "utf8"),
+  options = {},
 ) {
-  const version = "0.1.7";
-  const contract = releaseContract(REPOSITORY_ROOT);
+  const version = options.version ?? "0.1.7";
+  const contract = options.contract ?? releaseContract(REPOSITORY_ROOT);
   const archives = [];
   for (const platform of platforms) {
     const binaryName = platform.startsWith("win32") ? "moder-core.exe" : "moder-core";
@@ -68,6 +70,13 @@ function makeRelease(
     "utf8",
   );
   return { version, archives };
+}
+
+function makeLegacyRelease(root, platforms = ["win32-x64"]) {
+  return makeRelease(root, platforms, undefined, {
+    version: LEGACY_CORE_RELEASE.version,
+    contract: { ...LEGACY_CORE_RELEASE.contract },
+  });
 }
 
 function rewriteManifest(root, archiveName, mutate) {
@@ -376,6 +385,110 @@ test("release verifier requires the manifest schema version and contract digests
         label,
       );
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier accepts the exact pinned v0.1.10 manifest contract", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-legacy-"));
+  try {
+    const release = makeLegacyRelease(root);
+    assert.deepEqual(
+      verifyReleaseDirectory({
+        directory: root,
+        version: release.version,
+        platforms: ["win32-x64"],
+      }),
+      { ok: true, version: "0.1.10", platforms: ["win32-x64"] },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier fails closed for incomplete or altered legacy manifests", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-legacy-errors-"));
+  try {
+    const cases = [
+      [
+        "missing legacy field",
+        (manifest) => {
+          delete manifest.contract.fixtureCount;
+        },
+        /manifest contract missing fields.*fixtureCount/,
+      ],
+      [
+        "unexpected field in legacy contract",
+        (manifest) => {
+          manifest.contract.catalog = "schema/mbp-catalog.json";
+        },
+        /manifest contract unexpected fields.*catalog/,
+      ],
+      [
+        "altered legacy schema digest",
+        (manifest) => {
+          manifest.contract.schemaSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*schemaSha256/,
+      ],
+      [
+        "altered legacy fixture digest",
+        (manifest) => {
+          manifest.contract.fixturesSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*fixturesSha256/,
+      ],
+      [
+        "non-numeric legacy fixture count",
+        (manifest) => {
+          manifest.contract.fixtureCount = "12";
+        },
+        /manifest contract mismatch.*fixtureCount/,
+      ],
+      [
+        "full current contract on legacy release",
+        (manifest) => {
+          manifest.contract = releaseContract(REPOSITORY_ROOT);
+        },
+        /manifest contract unexpected fields/,
+      ],
+    ];
+    for (const [label, mutate, expectedError] of cases) {
+      const release = makeLegacyRelease(root);
+      rewriteManifest(root, release.archives[0].name, mutate);
+      assert.throws(
+        () =>
+          verifyReleaseDirectory({
+            directory: root,
+            version: release.version,
+            platforms: ["win32-x64"],
+          }),
+        expectedError,
+        label,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release verifier rejects unknown fields in current manifest contracts", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "moder-core-verify-release-current-extra-"));
+  try {
+    const release = makeRelease(root, ["win32-x64"]);
+    rewriteManifest(root, release.archives[0].name, (manifest) => {
+      manifest.contract.unverifiableField = true;
+    });
+    assert.throws(
+      () =>
+        verifyReleaseDirectory({
+          directory: root,
+          version: release.version,
+          platforms: ["win32-x64"],
+        }),
+      /manifest contract unexpected fields.*unverifiableField/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

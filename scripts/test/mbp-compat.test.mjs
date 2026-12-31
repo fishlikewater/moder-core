@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -41,6 +41,53 @@ function requireCoreBinary() {
   return coreBinary;
 }
 
+function requireOldCoreBinary(t) {
+  const configured = process.env.MODER_OLD_CORE_BINARY;
+  if (!configured) {
+    if (process.env.MODER_REQUIRE_NATIVE_SMOKE === "1") {
+      throw new Error(
+        "compatibility matrix requires released v0.1.10 Core; set MODER_OLD_CORE_BINARY",
+      );
+    }
+    t.skip(
+      "released v0.1.10 Core is not available in this source-only run; set MODER_OLD_CORE_BINARY",
+    );
+    return null;
+  }
+  if (!existsSync(configured)) {
+    throw new Error(`MODER_OLD_CORE_BINARY does not exist: ${configured}`);
+  }
+  const version = spawnSync(configured, ["version"], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  assert.equal(version.status, 0, version.stderr || version.stdout);
+  assert.equal(
+    (version.stdout ?? "").trim(),
+    "moder-core 0.1.10",
+    `MODER_OLD_CORE_BINARY must be the released v0.1.10 Core: ${configured}`,
+  );
+  return configured;
+}
+
+async function importBuiltSdk() {
+  const sdkPath = path.join(ROOT, "sdk", "typescript", "dist", "src", "client.js");
+  if (!existsSync(sdkPath)) {
+    throw new Error(`compatibility matrix requires built SDK artifact: ${sdkPath}`);
+  }
+  return import(pathToFileURL(sdkPath).href);
+}
+
+function cleanupDirectory(directory) {
+  rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
+function sessionMode(event) {
+  if (event?.mode !== undefined) return event.mode;
+  if (event?.session?.mode !== undefined) return event.session.mode;
+  return event?.data?.session?.mode;
+}
+
 test("SDK, catalog, schema and developer reference share one protocol snapshot", () => {
   const catalog = JSON.parse(
     readFileSync(path.join(ROOT, "schema", "mbp-catalog.json"), { encoding: "utf8" }),
@@ -63,45 +110,59 @@ test("SDK, catalog, schema and developer reference share one protocol snapshot",
   assert.match(types, /export type EventName =/);
 });
 
-test("new SDK omits optional capability parameters for an old Core", async () => {
-  let observedInitialize;
-  const sdk = await import(
-    pathToFileURL(path.join(ROOT, "sdk", "typescript", "dist", "src", "client.js")).href,
-  );
+test("new SDK sends only pre-negotiation fields to a released v0.1.10 Core", async (t) => {
+  const binary = requireOldCoreBinary(t);
+  if (!binary) return;
+  const sdk = await importBuiltSdk();
+  const sessionRoot = mkdtempSync(path.join(tmpdir(), "moder-compat-old-core-fields-"));
   const transport = new sdk.NdjsonTransport({
-    command: process.execPath,
-    args: [
-      "--input-type=module",
-      "-e",
-      [
-        "process.stdin.on('data', chunk => {",
-        "const request = JSON.parse(chunk.toString());",
-        "if (request.method !== 'initialize') {",
-        "process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32602,message:'unexpected optional field'}})+'\\n'); return;",
-        "}",
-        "process.stderr.write(JSON.stringify(request.params));",
-        "process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{protocolVersion:'mbp/1',serverInfo:{name:'old-core',version:'0.1.0'},capabilities:{streaming:true},agentProfileApplied:false,sessionStorage:{root:'memory'}}})+'\\n');",
-        "});",
-      ].join(""),
-    ],
+    command: binary,
+    args: ["serve", "--stdio"],
+    env: { MODER_SESSION_ROOT: sessionRoot },
   });
   const client = new sdk.ModerClient(transport);
-  let stderr = "";
-  transport.on("stderr", (chunk) => {
-    stderr += chunk;
-  });
+  const sentFrames = [];
+  const send = transport.send.bind(transport);
+  transport.send = (frame) => {
+    sentFrames.push(JSON.parse(JSON.stringify(frame)));
+    send(frame);
+  };
   try {
     client.start();
     const initialized = await client.initialize({
       protocolVersion: "mbp/1",
-      clientInfo: { name: "compat-test", version: "1.0.0" },
-      capabilities: { capabilityDiscovery: true },
+      clientInfo: { name: "compat-old-core-test", version: "1.0.0" },
+      workspace: { id: "ws_unnegotiated", root: path.dirname(sessionRoot) },
+      capabilities: {
+        pluginTools: true,
+        hostInteractions: true,
+        capabilityDiscovery: true,
+        product: "compat-test",
+      },
+      config: { language: "zh-CN" },
     });
-    assert.equal(initialized.serverInfo.name, "old-core");
-    observedInitialize = JSON.parse(stderr);
-    assert.equal("capabilities" in observedInitialize, false);
+    assert.equal(initialized.protocolVersion, "mbp/1");
+    assert.equal(initialized.serverInfo.name, "moder-core");
+    assert.equal(initialized.serverInfo.version, "0.1.10");
+    const initializeFrames = sentFrames.filter((frame) => frame.method === "initialize");
+    assert.equal(initializeFrames.length, 1);
+    const [initializeFrame] = initializeFrames;
+    assert.deepEqual(Object.keys(initializeFrame).sort(), ["id", "jsonrpc", "method", "params"]);
+    assert.deepEqual(
+      Object.keys(initializeFrame.params).sort(),
+      ["clientInfo", "protocolVersion"],
+    );
+    assert.equal(initializeFrame.params.protocolVersion, "mbp/1");
+    assert.deepEqual(initializeFrame.params.clientInfo, {
+      name: "compat-old-core-test",
+      version: "1.0.0",
+    });
+    for (const field of ["workspace", "capabilities", "config", "agentProfile"]) {
+      assert.equal(Object.hasOwn(initializeFrame.params, field), false, field);
+    }
   } finally {
     client.close();
+    cleanupDirectory(sessionRoot);
   }
 });
 
@@ -144,17 +205,13 @@ test("legacy host and new Core complete a raw MBP handshake and query", async ()
   } finally {
     lines.close();
     child.kill();
-    rmSync(sessionRoot, { recursive: true, force: true });
+    cleanupDirectory(sessionRoot);
   }
 });
 
 test("new SDK and new Core complete the real initialize and query round trip", async () => {
-  const sdkPath = path.join(ROOT, "sdk", "typescript", "dist", "src", "client.js");
-  if (!existsSync(sdkPath)) {
-    throw new Error(`compatibility matrix requires built SDK artifact: ${sdkPath}`);
-  }
+  const { ModerClient } = await importBuiltSdk();
   const binary = requireCoreBinary();
-  const { ModerClient } = await import(pathToFileURL(sdkPath).href);
   const client = new ModerClient({ command: binary, args: ["serve", "--stdio"] });
   try {
     client.start();
@@ -169,5 +226,94 @@ test("new SDK and new Core complete the real initialize and query round trip", a
     assert.equal(typeof ping.now, "number");
   } finally {
     client.close();
+  }
+});
+
+test("a session created and switched by v0.1.10 is readable by the new Core", async (t) => {
+  const oldBinary = requireOldCoreBinary(t);
+  if (!oldBinary) return;
+  const sdk = await importBuiltSdk();
+  const newBinary = requireCoreBinary();
+  const sessionRoot = mkdtempSync(path.join(tmpdir(), "moder-compat-v010-session-"));
+  const sessionId = "sess_compat_v010";
+  const oldClient = new sdk.ModerClient({
+    command: oldBinary,
+    args: ["serve", "--stdio"],
+    env: { MODER_SESSION_ROOT: sessionRoot },
+  });
+  let newClient;
+  try {
+    oldClient.start();
+    await oldClient.initialize({
+      protocolVersion: "mbp/1",
+      clientInfo: { name: "compat-old-core-session", version: "1.0.0" },
+    });
+    await oldClient.request("config/providers/set", {
+      providers: [
+        {
+          id: "p1",
+          kind: "openai-compatible",
+          baseUrl: "http://127.0.0.1:9/v1",
+          apiKey: "compat-test-only",
+          models: [{ id: "m1" }],
+        },
+      ],
+    });
+    const created = await oldClient.request("session/create", {
+      workspaceId: "ws_compat",
+      sessionId,
+      title: "v0.1.10 compatibility",
+      titleGenerationEnabled: false,
+      model: { providerId: "p1", modelId: "m1" },
+      mode: "build",
+    });
+    assert.equal(created.session.sessionId, sessionId);
+    assert.equal(created.session.mode, "build");
+    const updated = await oldClient.request("session/setMode", {
+      sessionId,
+      mode: "plan",
+    });
+    assert.equal(updated.mode, "plan");
+    const oldEvents = await oldClient.readSessionEvents(sessionId);
+    assert.equal(
+      oldEvents.events.some(
+        (event) => event.method === "session/updated" && sessionMode(event) === "plan",
+      ),
+      true,
+      "old Core must persist a mode update event",
+    );
+    oldClient.close();
+
+    newClient = new sdk.ModerClient({
+      command: newBinary,
+      args: ["serve", "--stdio"],
+      env: { MODER_SESSION_ROOT: sessionRoot },
+    });
+    newClient.start();
+    await newClient.initialize({
+      protocolVersion: "mbp/1",
+      clientInfo: { name: "compat-new-core-reader", version: "0.1.11" },
+    });
+    const listed = await newClient.request("session/list", { workspaceId: "ws_compat" });
+    assert.equal(
+      listed.sessions.some((session) => session.sessionId === sessionId && session.mode === "plan"),
+      true,
+      "new Core must list the v0.1.10 session with its persisted mode",
+    );
+    const loaded = await newClient.loadSession(sessionId);
+    assert.equal(loaded.session.sessionId, sessionId);
+    assert.equal(loaded.session.mode, "plan");
+    const newEvents = await newClient.readSessionEvents(sessionId);
+    assert.equal(
+      newEvents.events.some(
+        (event) => event.method === "session/updated" && sessionMode(event) === "plan",
+      ),
+      true,
+      "new Core must replay the v0.1.10 update event",
+    );
+  } finally {
+    oldClient.close();
+    newClient?.close();
+    cleanupDirectory(sessionRoot);
   }
 });

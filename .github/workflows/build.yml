@@ -154,16 +154,21 @@ jobs:
         run: |
           node -e "require('node:fs').rmSync('dist', { recursive: true, force: true })"
 
+      - name: Build package
+        run: node scripts/build.mjs --json
+
       - name: Install TypeScript SDK dependencies
         run: npm --prefix sdk/typescript ci
 
       - name: Verify TypeScript SDK
+        env:
+          MODER_REQUIRE_NATIVE_SMOKE: "1"
         run: |
           npm --prefix sdk/typescript run typecheck
           npm --prefix sdk/typescript test
 
-      - name: Build package
-        run: node scripts/build.mjs --json
+      - name: Prepare released v0.1.10 compatibility Core
+        run: node scripts/fetch-legacy-core.mjs
 
       - name: Test build scripts
         env:

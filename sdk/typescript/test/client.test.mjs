@@ -17,13 +17,35 @@ const REPOSITORY_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../..",
 );
-const REAL_CORE = process.env.MODER_CORE_BINARY ||
+const PLATFORM_DIRECTORIES = Object.freeze({
+  "win32-x64": "win32-x64",
+  "linux-x64": "linux-x64",
+  "darwin-arm64": "darwin-arm64",
+});
+const PLATFORM_DIRECTORY = PLATFORM_DIRECTORIES[`${process.platform}-${process.arch}`];
+const CORE_BINARY_NAME = process.platform === "win32" ? "moder-core.exe" : "moder-core";
+const REAL_CORE_CANDIDATES = [
+  ...(PLATFORM_DIRECTORY ? [path.join(REPOSITORY_ROOT, "dist", PLATFORM_DIRECTORY, CORE_BINARY_NAME)] : []),
   path.join(
     REPOSITORY_ROOT,
-    "dist",
-    process.platform === "win32" ? "win32-x64" : "linux-x64",
-    process.platform === "win32" ? "moder-core.exe" : "moder-core",
-  );
+    "_build",
+    "native",
+    "release",
+    "build",
+    "cmd",
+    "main",
+    process.platform === "win32" ? "main.exe" : "main",
+  ),
+];
+const EXPLICIT_REAL_CORE = process.env.MODER_CORE_BINARY;
+const REAL_CORE = EXPLICIT_REAL_CORE ||
+  REAL_CORE_CANDIDATES.find((candidate) => existsSync(candidate)) ||
+  REAL_CORE_CANDIDATES[0];
+const REQUIRE_NATIVE_SMOKE = process.env.MODER_REQUIRE_NATIVE_SMOKE === "1";
+const REAL_CORE_SKIP_REASON =
+  !EXPLICIT_REAL_CORE && !REQUIRE_NATIVE_SMOKE && !existsSync(REAL_CORE)
+    ? `native Core binary not built at ${REAL_CORE_CANDIDATES.join(", ")}; run node scripts/build.mjs or set MODER_CORE_BINARY`
+    : false;
 
 function fakeCore(script, options = {}) {
   return new NdjsonTransport({
@@ -572,7 +594,12 @@ test("oversized outbound frames fail before writing", () => {
   transport.close();
 });
 
-test("real moder core accepts a typed initialize handshake", { skip: !existsSync(REAL_CORE) }, async () => {
+test("real moder core accepts a typed initialize handshake", { skip: REAL_CORE_SKIP_REASON }, async () => {
+  assert.equal(
+    existsSync(REAL_CORE),
+    true,
+    `native Core binary is required for the real handshake: ${REAL_CORE}`,
+  );
   const sessionRoot = mkdtempSync(path.join(tmpdir(), "moder-sdk-real-"));
   const client = new ModerClient({
     command: REAL_CORE,

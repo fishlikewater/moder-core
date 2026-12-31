@@ -119,12 +119,23 @@
                 : "必须是数字";
       throw schemaError("E_TYPE", path, description);
     }
-    for (const branches of [schema.oneOf, schema.anyOf]) {
-      if (Array.isArray(branches) &&
-        !branches.some((branch) =>
-          matchesSchema(value, branch, path, allowRedactedOmissions))) {
-        throw schemaError("E_SCHEMA", path, "不匹配任何允许的 Schema 分支");
+    if (Array.isArray(schema.oneOf)) {
+      const matched = schema.oneOf.filter((branch) =>
+        matchesSchema(value, branch, path, allowRedactedOmissions));
+      if (matched.length !== 1) {
+        throw schemaError(
+          "E_SCHEMA",
+          path,
+          matched.length === 0
+            ? "不匹配任何允许的 Schema 分支"
+            : `oneOf 必须恰好匹配一个分支，实际匹配 ${matched.length} 个`,
+        );
       }
+    }
+    if (Array.isArray(schema.anyOf) &&
+      !schema.anyOf.some((branch) =>
+        matchesSchema(value, branch, path, allowRedactedOmissions))) {
+      throw schemaError("E_SCHEMA", path, "不匹配任何允许的 Schema 分支");
     }
     if (Array.isArray(schema.allOf)) {
       for (const branch of schema.allOf) {
@@ -299,10 +310,11 @@
         throw schemaError("E_TYPE", path, "必须是字符串");
       }
       if (typeof value === "string") {
-        if (schema.minLength !== undefined && value.length < schema.minLength) {
+        const length = [...value].length;
+        if (schema.minLength !== undefined && length < schema.minLength) {
           throw schemaError("E_MIN_LENGTH", path, `长度不能小于 ${schema.minLength}`);
         }
-        if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+        if (schema.maxLength !== undefined && length > schema.maxLength) {
           throw schemaError("E_MAX_LENGTH", path, `长度不能超过 ${schema.maxLength}`);
         }
         if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) {

@@ -395,3 +395,165 @@ void capability;
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("generated TypeScript RPC responses and errors are strict discriminated types", () => {
+  const sdkRoot = path.join(REPOSITORY_ROOT, "sdk", "typescript");
+  const compiler = path.join(
+    sdkRoot,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "tsc.cmd" : "tsc",
+  );
+  assert.equal(existsSync(compiler), true, "TypeScript compiler must be installed");
+  const root = mkdtempSync(path.join(sdkRoot, ".tmp-generated-rpc-types-"));
+  const config = path.join(root, "tsconfig.json");
+  const source = path.join(root, "input.ts");
+  try {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        files: ["input.ts"],
+      }),
+      { encoding: "utf8" },
+    );
+    writeFileSync(
+      source,
+      `import type {
+  ErrorCode,
+  RpcError,
+  RpcResponse,
+  RpcSuccess,
+  Schema_error,
+  Schema_response,
+} from "../src/types.generated.js";
+
+const errorCode: ErrorCode = -32700;
+const numericSuccess: RpcResponse = {
+  jsonrpc: "2.0",
+  id: 1,
+  result: { ok: true },
+};
+const stringSuccess: RpcResponse<{ ok: boolean }> = {
+  jsonrpc: "2.0",
+  id: "request-1",
+  result: { ok: true },
+};
+const methodError: RpcResponse = {
+  jsonrpc: "2.0",
+  id: 2,
+  error: { code: -32601, message: "method_not_found", data: { method: "x" } },
+};
+const parseError: RpcResponse = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32700, message: "parse_error", data: { position: 1 } },
+};
+const invalidRequestNullId: RpcResponse = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32600, message: "invalid_request", data: { field: "method" } },
+};
+const invalidParamsNullId: Schema_response = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32602, message: "invalid_params", data: { field: "mode" } },
+};
+const payloadTooLargeNullId: Schema_response = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32009, message: "payload_too_large", data: { limit: 1 } },
+};
+const providerError: RpcError = {
+  code: -32005,
+  message: "provider_error",
+  data: { retryable: true, status: 429, category: "rate_limit" },
+};
+const mediaJobError: Schema_error = {
+  code: -32013,
+  message: "media_job_not_found",
+  data: { jobId: "job-1" },
+};
+const schemaSuccess: Schema_response = {
+  jsonrpc: "2.0",
+  id: 1,
+  result: { ok: true },
+};
+const schemaParseError: Schema_response = {
+  jsonrpc: "2.0",
+  id: null,
+  error: { code: -32700, message: "parse_error", data: {} },
+};
+const successAlias: RpcSuccess = {
+  jsonrpc: "2.0",
+  id: "request-2",
+  result: null,
+};
+void [
+  errorCode,
+  numericSuccess,
+  stringSuccess,
+  methodError,
+  parseError,
+  invalidRequestNullId,
+  invalidParamsNullId,
+  payloadTooLargeNullId,
+  providerError,
+  mediaJobError,
+  schemaSuccess,
+  schemaParseError,
+  successAlias,
+];
+
+// @ts-expect-error response needs result or error
+const missingResultAndError: RpcResponse = { jsonrpc: "2.0", id: 1 };
+// @ts-expect-error response cannot carry result and error
+const bothResultAndError: RpcResponse = { jsonrpc: "2.0", id: 1, result: {}, error: { code: -32603, message: "x", data: {} } };
+// @ts-expect-error unknown error code
+const unknownErrorCode: RpcResponse = { jsonrpc: "2.0", id: 1, error: { code: -99999, message: "x", data: {} } };
+// @ts-expect-error parse error id must be null
+const parseErrorWithId: RpcResponse = { jsonrpc: "2.0", id: 1, error: { code: -32700, message: "parse", data: {} } };
+// @ts-expect-error null id is only allowed for protocol parse/invalid errors
+const nullIdOnInternalError: RpcResponse = { jsonrpc: "2.0", id: null, error: { code: -32603, message: "internal", data: {} } };
+// @ts-expect-error schema response requires id
+const schemaMissingId: Schema_response = { jsonrpc: "2.0", result: {} };
+// @ts-expect-error error data requires provider retryable
+const providerMissingRetryable: Schema_error = { code: -32005, message: "provider_error", data: {} };
+// @ts-expect-error error data requires jobId
+const mediaMissingJobId: Schema_error = { code: -32013, message: "media_job_not_found", data: {} };
+// @ts-expect-error error requires data
+const errorMissingData: RpcError = { code: -32603, message: "internal" };
+// @ts-expect-error success requires result
+const successMissingResult: RpcSuccess = { jsonrpc: "2.0", id: 1 };
+void [
+  missingResultAndError,
+  bothResultAndError,
+  unknownErrorCode,
+  parseErrorWithId,
+  nullIdOnInternalError,
+  schemaMissingId,
+  providerMissingRetryable,
+  mediaMissingJobId,
+  errorMissingData,
+  successMissingResult,
+];
+`,
+      { encoding: "utf8" },
+    );
+    const compiled = spawnSync(compiler, ["-p", config], {
+      cwd: root,
+      encoding: "utf8",
+      shell: process.platform === "win32",
+    });
+    assert.equal(compiled.status, 0, compiled.stdout || compiled.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

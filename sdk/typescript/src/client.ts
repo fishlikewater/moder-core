@@ -324,6 +324,7 @@ export class ModerClient {
       this.sendResponse(id, undefined, {
         code: -32601,
         message: `method_not_found: ${method}`,
+        data: {},
       }, generation);
       return;
     }
@@ -335,6 +336,7 @@ export class ModerClient {
       error = {
         code: -32603,
         message: handlerError instanceof Error ? handlerError.message : "reverse request failed",
+        data: {},
       };
     }
     this.sendResponse(id, result, error, generation);

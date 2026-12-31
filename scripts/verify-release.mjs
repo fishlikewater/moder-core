@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { coreBinaryName, platformKey, releaseContract } from "./build.mjs";
 import { readVersion } from "./build-info.mjs";
+import { LEGACY_CORE_RELEASE } from "./legacy-core.mjs";
 import { unpackCorePackage } from "./package-format.mjs";
 
 const MBP_VERSION = "mbp/1";
@@ -47,6 +48,37 @@ function parseSha256Sums(text) {
 
 function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
+}
+
+function expectedContractFor(version, contractRoot) {
+  if (version === LEGACY_CORE_RELEASE.version) return LEGACY_CORE_RELEASE.contract;
+  return releaseContract(contractRoot);
+}
+
+function verifyManifestContract(name, version, contract, expectedContract) {
+  if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
+    throw new Error(`manifest contract missing for ${name}`);
+  }
+  const expectedKeys = Object.keys(expectedContract);
+  const actualKeys = Object.keys(contract);
+  const missing = expectedKeys.filter((key) => !Object.hasOwn(contract, key));
+  if (missing.length > 0) {
+    throw new Error(`manifest contract missing fields for ${name}: ${missing.join(", ")}`);
+  }
+  const unknown = actualKeys.filter((key) => !Object.hasOwn(expectedContract, key));
+  if (unknown.length > 0) {
+    throw new Error(
+      `manifest contract unexpected fields for ${version}: ${unknown.join(", ")}`,
+    );
+  }
+  for (const key of expectedKeys) {
+    if (
+      typeof contract[key] !== typeof expectedContract[key] ||
+      contract[key] !== expectedContract[key]
+    ) {
+      throw new Error(`manifest contract mismatch for ${name}: ${key}`);
+    }
+  }
 }
 
 function runSmoke(binaryPath, version) {
@@ -104,7 +136,7 @@ export function verifyReleaseDirectory({
   if (sums.size !== expected.length || expected.some((name) => !sums.has(name))) {
     throw new Error("SHA256SUMS does not contain exactly the expected release archives");
   }
-  const expectedContract = releaseContract(contractRoot);
+  const expectedContract = expectedContractFor(version, contractRoot);
 
   const manifests = [];
   for (const platform of platforms) {
@@ -132,63 +164,7 @@ export function verifyReleaseDirectory({
     ) {
       throw new Error(`manifest mismatch for ${name}`);
     }
-    const contract = manifest.contract;
-    if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
-      throw new Error(`manifest contract missing for ${name}`);
-    }
-    for (const key of [
-      "schema",
-      "schemaSha256",
-      "catalog",
-      "catalogSha256",
-      "sdkTypes",
-      "sdkTypesSha256",
-      "developerReference",
-      "developerReferenceSha256",
-      "developerContract",
-      "developerContractSha256",
-      "readme",
-      "readmeSha256",
-      "changelog",
-      "changelogSha256",
-      "fixtureReadme",
-      "fixtureReadmeSha256",
-      "developerPage",
-      "developerPageSha256",
-      "developerScript",
-      "developerScriptSha256",
-      "playgroundScript",
-      "playgroundScriptSha256",
-      "siteScript",
-      "siteScriptSha256",
-      "siteStyles",
-      "siteStylesSha256",
-      "siteIndex",
-      "siteIndexSha256",
-      "sdkPackage",
-      "sdkPackageSha256",
-      "sdkLockfile",
-      "sdkLockfileSha256",
-      "sdkTsconfig",
-      "sdkTsconfigSha256",
-      "sdkReadme",
-      "sdkReadmeSha256",
-      "sdkQuickstart",
-      "sdkQuickstartSha256",
-      "sdkTest",
-      "sdkTestSha256",
-      "sdkClient",
-      "sdkClientSha256",
-      "sdkTransport",
-      "sdkTransportSha256",
-      "fixtures",
-      "fixturesSha256",
-      "fixtureCount",
-    ]) {
-      if (contract[key] !== expectedContract[key]) {
-        throw new Error(`manifest contract mismatch for ${name}: ${key}`);
-      }
-    }
+    verifyManifestContract(name, version, manifest.contract, expectedContract);
     manifests.push(manifest);
     if (smokePlatform === platform) {
       const smokeRoot = mkdtempSync(path.join(os.tmpdir(), "moder-core-release-smoke-"));

@@ -1659,6 +1659,108 @@ function tsType(node) {
   }
 }
 
+function tsErrorType(errorSchema) {
+  const properties = errorSchema?.properties || {};
+  const codes = Array.isArray(properties.code?.enum) ? properties.code.enum : [];
+  const messageType = tsType(properties.message || true);
+  const baseDataType = tsType(properties.data || true);
+  const branches = [];
+  const specializedCodes = new Set();
+  let conditional = errorSchema;
+  while (conditional?.if) {
+    const code = conditional.if?.properties?.code?.const;
+    if (typeof code !== "number") {
+      break;
+    }
+    specializedCodes.add(code);
+    const dataSchema = conditional.then?.properties?.data;
+    let dataType = baseDataType;
+    if (dataSchema !== undefined) {
+      const specificType = tsType(dataSchema);
+      if (specificType !== baseDataType) {
+        dataType = `${specificType} & ${baseDataType}`;
+      }
+    }
+    branches.push({ code: tsLiteral(code), dataType });
+    conditional = conditional.else;
+  }
+  const remainingCodes = codes.filter((code) => !specializedCodes.has(code));
+  if (remainingCodes.length > 0 || branches.length === 0) {
+    branches.push({
+      code: remainingCodes.map(tsLiteral).join(" | ") || "number",
+      dataType: baseDataType,
+    });
+  }
+  return `(${branches
+    .map(
+      ({ code, dataType }) =>
+        `{\n  "code": ${code};\n  "message": ${messageType};\n  "data": ${dataType};\n}`,
+    )
+    .join(" | ")})`;
+}
+
+function tsResponseShape(defs) {
+  const response = defs.response || {};
+  const branches = Array.isArray(response.oneOf) ? response.oneOf : [];
+  const success = branches.find((branch) => branch?.required?.includes("result")) || {};
+  const failure = branches.find((branch) => branch?.required?.includes("error")) || {};
+  const parseErrorCode = failure.if?.properties?.error?.properties?.code?.const;
+  const nullIdCodes = [
+    ...new Set(
+      (failure.else?.oneOf || []).flatMap(
+        (branch) => branch?.properties?.error?.properties?.code?.enum || [],
+      ),
+    ),
+  ];
+  return {
+    resultType: tsType(success.properties?.result || true),
+    idType: tsType(success.properties?.id || { $ref: "#/$defs/id" }),
+    parseErrorCode,
+    nullIdCodes,
+  };
+}
+
+function tsResponseFailureBranches(defs) {
+  const { idType, parseErrorCode, nullIdCodes } = tsResponseShape(defs);
+  const errorCodes = defs.error?.properties?.code?.enum || [];
+  const nonParseErrorCodes = errorCodes.filter((code) => code !== parseErrorCode);
+  const makeBranch = (idTypeText, errorTypeText) =>
+    `{\n  "jsonrpc": "2.0";\n  "method"?: never;\n  "params"?: never;\n  "id": ${idTypeText};\n  "result"?: never;\n  "error": ${errorTypeText};\n}`;
+  const branches = [];
+  if (parseErrorCode !== undefined) {
+    branches.push(
+      makeBranch(
+        "null",
+        `Schema_error & { "code": ${tsLiteral(parseErrorCode)} }`,
+      ),
+    );
+  }
+  if (nullIdCodes.length > 0) {
+    branches.push(
+      makeBranch(
+        "null",
+        `Schema_error & { "code": ${nullIdCodes.map(tsLiteral).join(" | ")} }`,
+      ),
+    );
+  }
+  branches.push(
+    makeBranch(
+      idType,
+      nonParseErrorCodes.length > 0
+        ? `Schema_error & { "code": ${nonParseErrorCodes.map(tsLiteral).join(" | ")} }`
+        : "Schema_error",
+    ),
+  );
+  return branches;
+}
+
+function tsResponseType(defs) {
+  const { idType, resultType } = tsResponseShape(defs);
+  const success =
+    `{\n  "jsonrpc": "2.0";\n  "method"?: never;\n  "params"?: never;\n  "id": ${idType};\n  "result": ${resultType};\n  "error"?: never;\n}`;
+  return [success, ...tsResponseFailureBranches(defs)].join(" | ");
+}
+
 function renderTypeScript(root) {
   const schema = readJson(requiredFile(root, "schema/mbp-v1.schema.json"));
   const defs = schema.$defs || {};
@@ -1671,7 +1773,13 @@ function renderTypeScript(root) {
     "",
   ];
   for (const name of Object.keys(defs).sort()) {
-    lines.push(`export type Schema_${name} = ${tsType(defs[name])};`, "");
+    if (name === "response") {
+      lines.push(`export type Schema_response = ${tsResponseType(defs)};`, "");
+    } else if (name === "error") {
+      lines.push(`export type Schema_error = ${tsErrorType(defs[name])};`, "");
+    } else {
+      lines.push(`export type Schema_${name} = ${tsType(defs[name])};`, "");
+    }
   }
 
   const methodBranches = defs.method?.oneOf || [];
@@ -1721,17 +1829,17 @@ function renderTypeScript(root) {
     "  method: E;",
     "  params: ParamsByEvent[E];",
     "}",
-    "export interface RpcError {",
-    "  code: number;",
-    "  message: string;",
-    "  data?: JsonValue;",
-    "}",
-    "export interface RpcResponse<T = JsonValue> {",
+    "export type RpcError = Schema_error;",
+    "export interface RpcSuccess<T = JsonValue> {",
     "  jsonrpc: \"2.0\";",
-    "  id: string | number;",
-    "  result?: T;",
-    "  error?: RpcError;",
+    "  method?: never;",
+    "  params?: never;",
+    "  id: Schema_id;",
+    "  result: T;",
+    "  error?: never;",
     "}",
+    `export type RpcFailure = ${tsResponseFailureBranches(defs).join(" | ")};`,
+    "export type RpcResponse<T = JsonValue> = RpcSuccess<T> | RpcFailure;",
     "export type EventHandler<E extends EventName = EventName> = (",
     "  event: RpcNotification<E>,",
     ") => void;",
