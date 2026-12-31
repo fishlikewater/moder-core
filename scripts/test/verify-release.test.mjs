@@ -121,7 +121,11 @@ test("release verifier rejects missing, tampered, extra and mismatched assets", 
 
     makeRelease(root);
     const sumsPath = path.join(root, "SHA256SUMS");
-    writeFileSync(sumsPath, readFileSync(sumsPath, "utf8").replace(/^./, "0"), "utf8");
+    writeFileSync(
+      sumsPath,
+      readFileSync(sumsPath, "utf8").replace(/^./, (character) => character === "0" ? "1" : "0"),
+      "utf8",
+    );
     assert.throws(
       () => verifyReleaseDirectory({ directory: root, version: release.version }),
       /SHA256SUMS mismatch/,
