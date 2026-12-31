@@ -249,4 +249,9 @@ test("developer entry is reachable from the public documentation home", () => {
   });
   assert.match(page, /developers\.html/);
   assert.match(readme, /developers\.html|开发者中心/);
+  assert.match(readme, /\]\(docs\/mbp-sdk-playground\.md\)/);
+  assert.equal(
+    existsSync(path.join(REPOSITORY_ROOT, "docs", "mbp-sdk-playground.md")),
+    true,
+  );
 });

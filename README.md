@@ -125,7 +125,7 @@ node scripts/generate-mbp.mjs
 node scripts/generate-mbp.mjs --check
 ```
 
-打开 [`docs/developers.html`](docs/developers.html) 可以离线检索能力地图、方法、事件、错误码、fixtures，并运行无密钥的握手、回合通知、结构化错误、取消恢复和能力降级场景。页面只读取生成的本地 reference，不联网、不读取 API Key、不执行 Core；实时平台、Provider、模型和权限可用性仍需在握手后查询 `capabilities/list` / `capabilities/get`。SDK、Playground 和三平台 smoke 的跨层合同见 [MBP SDK/Playground contract](.cowork-flow/spec/contracts/mbp-sdk-playground.md)。
+打开 [`docs/developers.html`](docs/developers.html) 可以离线检索能力地图、方法、事件、错误码、fixtures，并运行无密钥的握手、回合通知、结构化错误、取消恢复和能力降级场景。页面只读取生成的本地 reference，不联网、不读取 API Key、不执行 Core；实时平台、Provider、模型和权限可用性仍需在握手后查询 `capabilities/list` / `capabilities/get`。SDK、Playground 和三平台 smoke 的跨层合同见 [MBP SDK/Playground contract](docs/mbp-sdk-playground.md)。
 
 ### Host 接入：先看能力，再发请求
 
