@@ -3,6 +3,8 @@
   const output = document.getElementById("playground-output");
   const runButton = document.querySelector("[data-playground-run]");
   const loadButton = document.querySelector("[data-playground-load]");
+  const scenarioSelect = document.getElementById("playground-scenario");
+  const scenarioButton = document.querySelector("[data-playground-scenario]");
   const referenceUrl = "assets/mbp-reference.generated.json";
 
   if (!input || !output || !runButton || !loadButton) {
@@ -16,6 +18,9 @@
 
   const findMethod = (reference, method) =>
     reference?.methods?.find((entry) => entry.name === method) ?? null;
+
+  const findEvent = (reference, method) =>
+    reference?.events?.find((entry) => entry.name === method) ?? null;
 
   const schemaError = (code, path, message) =>
     new Error(`${code} at ${path}: ${message}`);
@@ -172,15 +177,274 @@
     return { frame: value, method, examples };
   };
 
+  const findExample = (reference, fixture, caseName) => {
+    const entries = [
+      ...(reference?.methods || []),
+      ...(reference?.events || []),
+      ...(reference?.errors || []),
+    ];
+    for (const entry of entries) {
+      const example = (entry.examples || []).find(
+        (candidate) => candidate.fixture === fixture && candidate.case === caseName,
+      );
+      if (example) {
+        return example;
+      }
+    }
+    return null;
+  };
+
+  const scenarioError = (code, path, message, phase) => {
+    const error = schemaError(code, path, message);
+    error.phase = phase;
+    return error;
+  };
+
+  const validateEnvelopeRequest = (value, path) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw scenarioError("E_FRAME_TYPE", path, "请求必须是 JSON 对象", "request");
+    }
+    if (value.jsonrpc !== "2.0") {
+      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "request");
+    }
+    if (value.id === undefined) {
+      throw scenarioError("E_ID_REQUIRED", `${path}.id`, "请求必须带 id", "request");
+    }
+    if (typeof value.method !== "string" || value.method.trim() === "") {
+      throw scenarioError("E_METHOD_REQUIRED", `${path}.method`, "缺少非空 method", "request");
+    }
+    if (!value.params || typeof value.params !== "object" || Array.isArray(value.params)) {
+      throw scenarioError("E_PARAMS_OBJECT", `${path}.params`, "params 必须是 JSON 对象", "request");
+    }
+  };
+
+  const validateResponse = (value, path, expectedErrorCode, method) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw scenarioError("E_RESPONSE_TYPE", path, "响应必须是 JSON 对象", "response");
+    }
+    if (value.jsonrpc !== "2.0") {
+      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "response");
+    }
+    if (value.id === undefined) {
+      throw scenarioError("E_RESPONSE_ID_REQUIRED", `${path}.id`, "响应必须带 id", "response");
+    }
+    const hasError = value.error !== undefined;
+    const hasResult = value.result !== undefined;
+    if (hasError === hasResult) {
+      throw scenarioError("E_RESPONSE_SHAPE", path, "响应必须恰好包含 result 或 error", "response");
+    }
+    if (hasError) {
+      if (!value.error || typeof value.error !== "object" || !Number.isInteger(value.error.code)) {
+        throw scenarioError("E_ERROR_SHAPE", `${path}.error`, "error 必须包含整数 code", "response");
+      }
+      if (typeof value.error.message !== "string" || value.error.message.trim() === "") {
+        throw scenarioError(
+          "E_ERROR_MESSAGE",
+          `${path}.error.message`,
+          "error 必须包含非空 message",
+          "response",
+        );
+      }
+      if (expectedErrorCode !== undefined && value.error.code !== expectedErrorCode) {
+        throw scenarioError(
+          "E_ERROR_CODE",
+          `${path}.error.code`,
+          `错误码必须是 ${expectedErrorCode}`,
+          "response",
+        );
+      }
+    } else if (expectedErrorCode !== undefined) {
+      throw scenarioError(
+        "E_ERROR_MISSING",
+        `${path}.error`,
+        `缺少期望错误 ${expectedErrorCode}`,
+        "response",
+      );
+    } else if (method?.resultSchema !== undefined) {
+      validateSchema(value.result, method.resultSchema, `${path}.result`);
+    }
+  };
+
+  const validateNotification = (value, path, reference) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw scenarioError("E_NOTIFICATION_TYPE", path, "通知必须是 JSON 对象", "notification");
+    }
+    if (value.jsonrpc !== "2.0") {
+      throw scenarioError("E_JSONRPC_VERSION", `${path}.jsonrpc`, "必须为 2.0", "notification");
+    }
+    if (value.id !== undefined) {
+      throw scenarioError("E_NOTIFICATION_ID", `${path}.id`, "通知不能带 id", "notification");
+    }
+    if (typeof value.method !== "string" || value.method.trim() === "") {
+      throw scenarioError("E_METHOD_REQUIRED", `${path}.method`, "通知缺少非空 method", "notification");
+    }
+    const event = findEvent(reference, value.method);
+    if (!event) {
+      throw scenarioError("E_EVENT_UNKNOWN", `${path}.method`, `未知通知 ${value.method}`, "notification");
+    }
+    if (!value.params || typeof value.params !== "object" || Array.isArray(value.params)) {
+      throw scenarioError("E_PARAMS_OBJECT", `${path}.params`, "通知 params 必须是 JSON 对象", "notification");
+    }
+    validateSchema(value.params, event.paramsSchema, `${path}.params`);
+    return event;
+  };
+
+  const assertSafeValue = (value, path = "$") => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => assertSafeValue(item, `${path}[${index}]`));
+      return;
+    }
+    if (!value || typeof value !== "object") {
+      if (typeof value === "string" && /https?:\/\/|sk-[A-Za-z0-9]/i.test(value)) {
+        throw scenarioError("E_SENSITIVE_VALUE", path, "演练数据包含未脱敏凭证或 URL", "safety");
+      }
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (/^(?:apiKey|authorization|access_token|token|secret|signature|base64|baseUrl|url|objective|prompt|input|newText|providerOptions)$/i.test(key)) {
+        throw scenarioError("E_SENSITIVE_FIELD", `${path}.${key}`, "演练数据包含敏感字段", "safety");
+      }
+      assertSafeValue(child, `${path}.${key}`);
+    }
+  };
+
+  const runScenario = (reference, scenarioId) => {
+    const scenario = (reference?.scenarios || []).find((candidate) => candidate.id === scenarioId);
+    if (!scenario) {
+      throw scenarioError("E_SCENARIO_UNKNOWN", "$.scenario", `未知场景 ${scenarioId}`, "scenario");
+    }
+    const stages = [];
+    let pendingRequest;
+    for (const [index, step] of scenario.steps.entries()) {
+      const stepPath = `$.scenarios.${scenario.id}.steps[${index}]`;
+      const example = findExample(reference, step.fixture, step.case);
+      if (!example) {
+        throw scenarioError(
+          "E_SCENARIO_FIXTURE",
+          `${stepPath}.fixture`,
+          `找不到 ${step.fixture}#${step.case}`,
+          step.kind,
+        );
+      }
+      const value = step.part === "response" ? example.response : example.frame;
+      if (value === undefined) {
+        throw scenarioError(
+          "E_SCENARIO_STAGE_MISSING",
+          `${stepPath}.${step.part}`,
+          "fixture 缺少所需阶段数据",
+          step.kind,
+        );
+      }
+      assertSafeValue(value, `${stepPath}.${step.part}`);
+      if (step.kind === "request") {
+        if (pendingRequest !== undefined) {
+          throw scenarioError(
+            "E_SCENARIO_ORDER",
+            stepPath,
+            "上一个请求尚未收到响应",
+            "request",
+          );
+        }
+        if (step.expectedErrorCode === undefined) {
+          const validated = validateFrame(value, reference);
+          pendingRequest = { id: value.id, method: validated.method };
+        } else {
+          validateEnvelopeRequest(value, `${stepPath}.${step.part}`);
+          pendingRequest = { id: value.id, method: findMethod(reference, value.method) };
+        }
+      } else if (step.kind === "response") {
+        if (pendingRequest === undefined) {
+          throw scenarioError(
+            "E_SCENARIO_ORDER",
+            stepPath,
+            "响应前没有待处理请求",
+            "response",
+          );
+        }
+        validateResponse(
+          value,
+          `${stepPath}.${step.part}`,
+          step.expectedErrorCode,
+          pendingRequest.method,
+        );
+        if (value.id !== pendingRequest.id) {
+          throw scenarioError(
+            "E_RESPONSE_ID",
+            `${stepPath}.${step.part}.id`,
+            `必须匹配请求 id ${String(pendingRequest.id)}`,
+            step.kind,
+          );
+        }
+        pendingRequest = undefined;
+      } else if (step.kind === "notification") {
+        if (pendingRequest !== undefined) {
+          throw scenarioError(
+            "E_SCENARIO_ORDER",
+            stepPath,
+            "通知不能插入尚未完成的请求",
+            "notification",
+          );
+        }
+        validateNotification(value, `${stepPath}.${step.part}`, reference);
+      } else {
+        throw scenarioError("E_SCENARIO_KIND", `${stepPath}.kind`, "未知阶段类型", "scenario");
+      }
+      stages.push({
+        index,
+        kind: step.kind,
+        status: "ok",
+        fixture: step.fixture,
+        case: step.case,
+        path: stepPath,
+        errorCode: example.errorCode,
+      });
+    }
+    if (pendingRequest !== undefined) {
+      throw scenarioError(
+        "E_SCENARIO_ORDER",
+        `$.scenarios.${scenario.id}.steps`,
+        "场景结束时仍有请求未收到响应",
+        "scenario",
+      );
+    }
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      ok: true,
+      stages,
+    };
+  };
+
   const loadReference = async () => {
     const response = await fetch(referenceUrl, { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`协议快照加载失败（HTTP ${response.status}）`);
     }
-    return response.json();
+    const reference = await response.json();
+    renderScenarioOptions(reference);
+    return reference;
   };
 
-  globalThis.ModerPlayground = { findMethod, validateFrame };
+  const renderScenarioOptions = (reference) => {
+    if (!scenarioSelect) {
+      return;
+    }
+    scenarioSelect.innerHTML = [
+      '<option value="">选择离线场景</option>',
+      ...(reference.scenarios || []).map(
+        (scenario) =>
+          `<option value="${String(scenario.id).replaceAll('"', "&quot;")}">${String(scenario.title).replaceAll("<", "&lt;")}</option>`,
+      ),
+    ].join("");
+  };
+
+  globalThis.ModerPlayground = {
+    findMethod,
+    findEvent,
+    validateFrame,
+    findExample,
+    runScenario,
+  };
 
   runButton.addEventListener("click", async () => {
     try {
@@ -208,4 +472,34 @@
       show(`本地协议快照不可用：${error instanceof Error ? error.message : "未知错误"}`, true);
     }
   });
+
+  scenarioButton?.addEventListener("click", async () => {
+    try {
+      if (!scenarioSelect?.value) {
+        throw new Error("请先选择离线场景");
+      }
+      const reference = await loadReference();
+      const result = runScenario(reference, scenarioSelect.value);
+      show(
+        [
+          `离线场景通过：${result.title}`,
+          ...result.stages.map(
+            (stage) =>
+              `[${stage.index + 1}] ${stage.kind} · ${stage.fixture}#${stage.case} · ${stage.path}`,
+          ),
+          "不会联网、读取凭证或执行命令。",
+        ].join("\n"),
+      );
+    } catch (error) {
+      const phase = error?.phase ? `阶段=${error.phase} ` : "";
+      show(
+        `场景失败：${phase}${error instanceof Error ? error.message : "未知错误"}`,
+        true,
+      );
+    }
+  });
+
+  if (scenarioSelect && typeof fetch === "function") {
+    void loadReference().catch(() => {});
+  }
 })();

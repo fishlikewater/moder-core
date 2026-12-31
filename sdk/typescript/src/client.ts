@@ -57,6 +57,18 @@ export class OutcomeUnknownError extends TransportClosedError {
   }
 }
 
+export class RequestTimeoutError extends Error {
+  public readonly code = "request_timeout";
+
+  public constructor(
+    public readonly method: MethodName,
+    public readonly requestId: string | number,
+  ) {
+    super(`MBP request timed out: ${method}`);
+    this.name = "RequestTimeoutError";
+  }
+}
+
 type Pending = {
   method: MethodName;
   resolve: (result: unknown) => void;
@@ -98,6 +110,7 @@ export class ModerClient {
   }
 
   public close(): void {
+    this.initialized = false;
     this.transport.close();
     this.rejectPending(new TransportClosedError());
   }
@@ -210,8 +223,16 @@ export class ModerClient {
     };
     const result = new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const pending = this.pending.get(id);
+        if (!pending) {
+          return;
+        }
         this.pending.delete(id);
-        reject(new Error(`MBP request timed out: ${method}`));
+        if (SAFE_QUERY_METHODS.has(method)) {
+          reject(new RequestTimeoutError(method, id));
+        } else {
+          reject(new OutcomeUnknownError(method, id));
+        }
       }, timeoutMs);
       this.pending.set(id, { method, resolve, reject, timer });
     });
@@ -319,4 +340,8 @@ export class ModerClient {
   }
 }
 
-export { FrameTooLargeError, NdjsonTransport, TransportClosedError };
+export {
+  FrameTooLargeError,
+  NdjsonTransport,
+  TransportClosedError,
+};

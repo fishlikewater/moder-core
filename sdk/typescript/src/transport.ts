@@ -75,15 +75,27 @@ export class NdjsonTransport extends EventEmitter {
     });
     this.child = child;
     child.stdout.on("data", (chunk: Buffer | string) => {
+      if (this.child !== child || this.closed) {
+        return;
+      }
       this.consume(chunk instanceof Buffer ? chunk : Buffer.from(chunk));
     });
     child.stderr.on("data", (chunk: Buffer | string) => {
+      if (this.child !== child || this.closed) {
+        return;
+      }
       this.emit("stderr", chunk instanceof Buffer ? chunk.toString("utf8") : chunk);
     });
     child.once("error", (error) => {
+      if (this.child !== child || this.closed) {
+        return;
+      }
       this.emit("error", error);
     });
     child.once("exit", (code, signal) => {
+      if (this.child !== child) {
+        return;
+      }
       this.closed = true;
       this.child = undefined;
       this.emit("exit", code, signal);

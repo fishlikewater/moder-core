@@ -10,6 +10,7 @@ import {
   ModerClient,
   NdjsonTransport,
   OutcomeUnknownError,
+  RequestTimeoutError,
 } from "../dist/src/client.js";
 
 const REPOSITORY_ROOT = path.resolve(
@@ -225,6 +226,88 @@ test("lost side effect reply is outcome unknown and not resent", async () => {
     assert.equal(sends, "1");
   } finally {
     rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("reconnect ignores delayed exit from the previous child", async () => {
+  const transport = fakeCore(`
+    process.stdin.on("data", chunk => {
+      for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+        const request = JSON.parse(line);
+        process.stdout.write(JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: { generation: process.pid },
+        }) + "\\n");
+      }
+    });
+  `);
+  const client = new ModerClient(transport);
+  const initializeParams = {
+    protocolVersion: "mbp/1",
+    clientInfo: { name: "reconnect-test", version: "0.1.10" },
+  };
+  try {
+    client.start();
+    const first = await client.initialize(initializeParams);
+    const oldChild = transport.child;
+    assert.ok(oldChild);
+    const reconnect = client.reconnect(initializeParams);
+    for (let attempt = 0; attempt < 50 && transport.child === oldChild; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    assert.notEqual(transport.child, oldChild);
+    oldChild.stdout.emit(
+      "data",
+      Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 999, result: { stale: true } }) + "\n"),
+    );
+    oldChild.stderr.emit("data", "stale stderr");
+    oldChild.emit("error", new Error("stale child error"));
+    oldChild.emit("exit", 0, null);
+    const second = await reconnect;
+    assert.notEqual(second.generation, first.generation);
+    assert.equal(client.isInitialized, true);
+    assert.equal(transport.isOpen, true);
+    const current = await client.request("server/info", {});
+    assert.notEqual(current.generation, first.generation);
+  } finally {
+    client.close();
+  }
+});
+
+test("side effect timeout reports unknown outcome", async () => {
+  const transport = fakeCore(`
+    process.stdin.on("data", () => {});
+  `);
+  const client = new ModerClient(transport);
+  try {
+    client.start();
+    await assert.rejects(
+      client.request("turn/start", { sessionId: "s", input: "hello" }, { timeoutMs: 20 }),
+      (error) => error instanceof OutcomeUnknownError &&
+        error.method === "turn/start" &&
+        error.outcomeUnknown === true,
+    );
+  } finally {
+    client.close();
+  }
+});
+
+test("safe query timeout remains retryable timeout", async () => {
+  const transport = fakeCore(`
+    process.stdin.on("data", () => {});
+  `);
+  const client = new ModerClient(transport);
+  try {
+    client.start();
+    await assert.rejects(
+      client.request("server/info", {}, { timeoutMs: 20 }),
+      (error) => error instanceof RequestTimeoutError &&
+        error.method === "server/info" &&
+        error.code === "request_timeout",
+    );
+  } finally {
+    client.close();
   }
 });
 

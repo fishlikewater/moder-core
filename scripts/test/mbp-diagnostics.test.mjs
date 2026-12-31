@@ -7,6 +7,31 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+function nativeBinaryCandidates(root, platform, override) {
+  const packageDir = platform === "win32"
+    ? "win32-x64"
+    : platform === "darwin"
+      ? "darwin-arm64"
+      : "linux-x64";
+  const executable = platform === "win32" ? "moder-core.exe" : "moder-core";
+  return [
+    override,
+    path.join(root, "dist", packageDir, executable),
+    path.join(root, "_build", "native", "release", "build", "cmd", "main", platform === "win32" ? "main.exe" : "main"),
+  ].filter(Boolean);
+}
+
+function selectNativeBinary(root, platform, override, required) {
+  const candidates = nativeBinaryCandidates(root, platform, override);
+  const binary = candidates.find((candidate) => existsSync(candidate));
+  if (!binary && required) {
+    throw new Error(
+      `native offline CLI smoke requires a ${platform} binary; checked ${candidates.join(", ")}`,
+    );
+  }
+  return binary;
+}
+
 test("offline playground is local fixture-only and has no execution entry", () => {
   const page = readFileSync(path.join(ROOT, "docs", "developers.html"), { encoding: "utf8" });
   const script = readFileSync(path.join(ROOT, "docs", "assets", "playground.js"), { encoding: "utf8" });
@@ -106,26 +131,12 @@ test("diagnostics page has explicit offline and sensitive-data boundaries", () =
 });
 
 test("native offline CLI smoke emits parseable contract when a binary is available", async (t) => {
-  const binaryCandidates = [
+  const binary = selectNativeBinary(
+    ROOT,
+    process.platform,
     process.env.MODER_CORE_BINARY,
-    path.join(
-      ROOT,
-      "_build",
-      "native",
-      "release",
-      "build",
-      "cmd",
-      "main",
-      process.platform === "win32" ? "main.exe" : "main",
-    ),
-    path.join(
-      ROOT,
-      "dist",
-      process.platform === "win32" ? "win32-x64" : "linux-x64",
-      process.platform === "win32" ? "moder-core.exe" : "moder-core",
-    ),
-  ].filter(Boolean);
-  const binary = binaryCandidates.find((candidate) => existsSync(candidate));
+    process.env.MODER_REQUIRE_NATIVE_SMOKE === "1",
+  );
   if (!binary) {
     t.skip("native binary is not available in this source-only test run");
     return;
@@ -137,4 +148,15 @@ test("native offline CLI smoke emits parseable contract when a binary is availab
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.offline, true);
   }
+});
+
+test("required native smoke rejects missing binaries instead of skipping", () => {
+  assert.throws(
+    () => selectNativeBinary(path.join(ROOT, ".missing-native-smoke"), "darwin", undefined, true),
+    /native offline CLI smoke requires a darwin binary/,
+  );
+  assert.match(
+    nativeBinaryCandidates(ROOT, "darwin", undefined).join("\n"),
+    /dist[\\/]darwin-arm64[\\/]moder-core(?:\r?\n|$)/,
+  );
 });

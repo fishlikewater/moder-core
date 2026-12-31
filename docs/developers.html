@@ -105,7 +105,7 @@
             <h2>离线协议演练</h2>
             <p class="section-lead">
               只加载仓库内的 MBP fixture，不连接模型、不读取凭证、不执行命令。
-              输入 JSON 后可定位信封错误并查看初始化样例。
+              输入 JSON 可定位信封错误，也可按固定顺序演练请求、响应、通知、错误、取消、恢复与能力降级。
             </p>
           </div>
           <div class="playground-card">
@@ -123,6 +123,15 @@
             <div class="playground-actions">
               <button class="button" type="button" data-playground-run>离线校验</button>
               <button class="button button-secondary" type="button" data-playground-load>加载 initialize fixture</button>
+            </div>
+            <div class="playground-actions">
+              <label class="select-field" for="playground-scenario">
+                <span>完整场景</span>
+                <select id="playground-scenario">
+                  <option value="">选择离线场景</option>
+                </select>
+              </label>
+              <button class="button button-secondary" type="button" data-playground-scenario>运行场景</button>
             </div>
             <pre id="playground-output" class="playground-output" role="status" aria-live="polite">等待本地演练…</pre>
           </div>

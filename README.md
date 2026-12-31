@@ -96,7 +96,9 @@ moder-core serve --stdio
 稳定字段；需要发送 `workspace`、`capabilities`、`config` 或 `agentProfile` 等可选字段时，
 显式传入 `{ sendOptional: true }`，避免把未协商字段发给旧 Core。SDK 不会自动重发有副作用的请求；连接在
 `turn/start`、工具审批、媒体提交或 Goal 更新期间断开时返回 `OutcomeUnknownError`，
-Host 应使用幂等键或查询接口确认结果后再决定下一步。
+Host 应使用幂等键或查询接口确认结果后再决定下一步。安全查询超时时返回
+`RequestTimeoutError`，副作用请求超时同样返回 `OutcomeUnknownError`；两者都只清理本地 pending，
+不会隐式重发请求。重连时旧 Core 子进程的迟到退出或数据事件不会覆盖新连接。
 
 ```powershell
 cd sdk/typescript
@@ -123,7 +125,7 @@ node scripts/generate-mbp.mjs
 node scripts/generate-mbp.mjs --check
 ```
 
-打开 [`docs/developers.html`](docs/developers.html) 可以离线检索能力地图、方法、事件、错误码、fixtures、无密钥握手、最小对话、取消与恢复路径。页面不联网、不读取 API Key、不执行 Core；实时平台、Provider、模型和权限可用性仍需在握手后查询 `capabilities/list` / `capabilities/get`。
+打开 [`docs/developers.html`](docs/developers.html) 可以离线检索能力地图、方法、事件、错误码、fixtures，并运行无密钥的握手、回合通知、结构化错误、取消恢复和能力降级场景。页面只读取生成的本地 reference，不联网、不读取 API Key、不执行 Core；实时平台、Provider、模型和权限可用性仍需在握手后查询 `capabilities/list` / `capabilities/get`。SDK、Playground 和三平台 smoke 的跨层合同见 [MBP SDK/Playground contract](.cowork-flow/spec/contracts/mbp-sdk-playground.md)。
 
 ### Host 接入：先看能力，再发请求
 

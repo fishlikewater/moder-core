@@ -797,6 +797,91 @@ const QUICKSTARTS = [
   },
 ];
 
+const PLAYGROUND_SCENARIOS = [
+  {
+    id: "handshake",
+    title: "握手与通知",
+    description: "演练 initialize 请求、响应以及随后到达的 session/updated 通知。",
+    steps: [
+      { kind: "request", fixture: "initialize.json", case: "initialize_ok", part: "frame" },
+      { kind: "response", fixture: "initialize.json", case: "initialize_ok", part: "response" },
+      { kind: "notification", fixture: "events.json", case: "session_updated", part: "frame" },
+    ],
+  },
+  {
+    id: "conversation",
+    title: "回合与流式事件",
+    description: "演练创建会话、启动回合，以及 turn/message 事件的只读顺序。",
+    steps: [
+      { kind: "request", fixture: "config.json", case: "config_providers_set", part: "frame" },
+      { kind: "response", fixture: "config.json", case: "config_providers_set", part: "response" },
+      { kind: "request", fixture: "session.json", case: "session_create_root", part: "frame" },
+      { kind: "response", fixture: "session.json", case: "session_create_root", part: "response" },
+      { kind: "request", fixture: "turn.json", case: "turn_start", part: "frame" },
+      { kind: "response", fixture: "turn.json", case: "turn_start", part: "response" },
+      { kind: "notification", fixture: "events.json", case: "turn_started", part: "frame" },
+      { kind: "notification", fixture: "events.json", case: "message_delta_text", part: "frame" },
+      { kind: "notification", fixture: "events.json", case: "message_completed", part: "frame" },
+      { kind: "notification", fixture: "events.json", case: "turn_completed_end_turn", part: "frame" },
+    ],
+  },
+  {
+    id: "error",
+    title: "结构化错误",
+    description: "演练无效参数请求与可直接展示的 JSON-RPC 错误响应。",
+    steps: [
+      {
+        kind: "request",
+        fixture: "errors.json",
+        case: "invalid_params",
+        part: "frame",
+        expectedErrorCode: -32602,
+      },
+      {
+        kind: "response",
+        fixture: "errors.json",
+        case: "invalid_params",
+        part: "response",
+        expectedErrorCode: -32602,
+      },
+    ],
+  },
+  {
+    id: "cancel-and-recover",
+    title: "取消与恢复",
+    description: "演练 turn/interrupt 后通过 session/load 和 session/events 恢复状态。",
+    steps: [
+      { kind: "request", fixture: "turn.json", case: "turn_interrupt", part: "frame" },
+      { kind: "response", fixture: "turn.json", case: "turn_interrupt", part: "response" },
+      { kind: "request", fixture: "session.json", case: "session_load", part: "frame" },
+      { kind: "response", fixture: "session.json", case: "session_load", part: "response" },
+      { kind: "request", fixture: "session.json", case: "session_events", part: "frame" },
+      { kind: "response", fixture: "session.json", case: "session_events", part: "response" },
+    ],
+  },
+  {
+    id: "capability-fallback",
+    title: "能力降级",
+    description: "演练未识别方法的结构化失败，Host 可据此停止发送未协商能力。",
+    steps: [
+      {
+        kind: "request",
+        fixture: "errors.json",
+        case: "method_not_found",
+        part: "frame",
+        expectedErrorCode: -32601,
+      },
+      {
+        kind: "response",
+        fixture: "errors.json",
+        case: "method_not_found",
+        part: "response",
+        expectedErrorCode: -32601,
+      },
+    ],
+  },
+];
+
 function developerCapabilityForName(name, event = false) {
   const definitions = DEVELOPER_CAPABILITIES.filter((definition) => {
     const prefixes = event ? definition.eventPrefixes : definition.prefixes;
@@ -853,6 +938,7 @@ function developerMethod(entry, defs) {
   return {
     ...entry,
     paramsSchema: entry.paramsSchema || publicSchemaForRefs(entry.paramsRefs, defs),
+    resultSchema: publicSchemaForRefs(entry.resultRefs, defs),
     capability: developerCapabilityForName(entry.name),
     family: developerFamilyLabel(entry.name),
     title: `${developerFamilyLabel(entry.name)} · ${entry.name}`,
@@ -866,9 +952,10 @@ function developerMethod(entry, defs) {
   };
 }
 
-function developerEvent(entry) {
+function developerEvent(entry, defs) {
   return {
     ...entry,
+    paramsSchema: publicSchemaForRefs(entry.paramsRefs, defs),
     capability: developerCapabilityForName(entry.name, true),
     family: developerFamilyLabel(entry.name),
     title: `${developerFamilyLabel(entry.name)}事件 · ${entry.name}`,
@@ -917,6 +1004,43 @@ function validateDeveloperReference(catalog, reference) {
       }
     }
   }
+  const scenarioExamples = new Map(
+    [...catalog.methods, ...catalog.events, ...catalog.errors]
+      .flatMap((entry) => entry.examples || [])
+      .map((example) => [`${example.fixture}#${example.case}`, example]),
+  );
+  for (const scenario of reference.scenarios || []) {
+    if (!Array.isArray(scenario.steps) || scenario.steps.length === 0) {
+      throw new Error(`developer scenario has no steps: ${scenario.id}`);
+    }
+    for (const [index, step] of scenario.steps.entries()) {
+      const key = `${step.fixture}#${step.case}`;
+      const example = scenarioExamples.get(key);
+      if (!example) {
+        throw new Error(`developer scenario references unknown fixture: ${scenario.id}/${key}`);
+      }
+      if (step.part === "frame" && example.frame === undefined) {
+        throw new Error(`developer scenario frame is missing: ${scenario.id}/steps[${index}]`);
+      }
+      if (step.part === "response" && example.response === undefined) {
+        throw new Error(`developer scenario response is missing: ${scenario.id}/steps[${index}]`);
+      }
+      if (!["request", "response", "notification"].includes(step.kind)) {
+        throw new Error(`developer scenario has invalid step kind: ${scenario.id}/steps[${index}]`);
+      }
+      if (!["frame", "response"].includes(step.part)) {
+        throw new Error(`developer scenario has invalid step part: ${scenario.id}/steps[${index}]`);
+      }
+      if (step.expectedErrorCode !== undefined && example.errorCode !== step.expectedErrorCode) {
+        throw new Error(
+          `developer scenario error mismatch: ${scenario.id}/steps[${index}] expected ${step.expectedErrorCode}`,
+        );
+      }
+      if (step.kind === "notification" && step.part !== "frame") {
+        throw new Error(`developer scenario notification must use frame: ${scenario.id}/steps[${index}]`);
+      }
+    }
+  }
 }
 
 export function buildDeveloperReference(catalog) {
@@ -946,9 +1070,10 @@ export function buildDeveloperReference(catalog) {
     },
     capabilities,
     methods: catalog.methods.map((entry) => developerMethod(entry, catalog.schemaDefs)),
-    events: catalog.events.map(developerEvent),
+    events: catalog.events.map((entry) => developerEvent(entry, catalog.schemaDefs)),
     errors: catalog.errors.map(developerError),
     quickstarts: QUICKSTARTS,
+    scenarios: PLAYGROUND_SCENARIOS,
     fallbacks: [
       {
         id: "old-core",

@@ -390,6 +390,129 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "supported",
+              "available",
+              "reason",
+              "sources",
+              "scope",
+              "methods",
+              "constraints"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "supported": {
+                "type": "boolean"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "sources": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "scope": {
+                "enum": [
+                  "core",
+                  "runtime",
+                  "platform",
+                  "session",
+                  "model"
+                ]
+              },
+              "methods": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "constraints": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "supported": {
+                      "const": false
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "available": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "available": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "const": ""
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "available": {
+                      "const": false
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reason": {
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
       "capability": "capability-discovery",
       "family": "能力发现",
       "title": "能力发现 · capabilities/get",
@@ -488,6 +611,170 @@
             "maximum": 64
           }
         }
+      },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capabilities",
+          "hasMore"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "supported",
+                "available",
+                "reason",
+                "sources",
+                "scope",
+                "methods",
+                "constraints"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "supported": {
+                  "type": "boolean"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "sources": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "scope": {
+                  "enum": [
+                    "core",
+                    "runtime",
+                    "platform",
+                    "session",
+                    "model"
+                  ]
+                },
+                "methods": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                },
+                "constraints": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "supported": {
+                        "const": false
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "available": {
+                        "const": false
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "available": {
+                        "const": true
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "reason": {
+                        "const": ""
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "available": {
+                        "const": false
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "reason": {
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "hasMore": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "nextCursor"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "hasMore": {
+                  "const": false
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "nextCursor": false
+              }
+            }
+          }
+        ]
       },
       "capability": "capability-discovery",
       "family": "能力发现",
@@ -671,6 +958,125 @@
               },
               "else": {
                 "required": []
+              }
+            }
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "applied"
+        ],
+        "properties": {
+          "applied": {
+            "const": true
+          },
+          "executionPolicy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filesystem": {
+                "enum": [
+                  "workspace",
+                  "additional-dirs",
+                  "unrestricted"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "deny",
+                  "approval",
+                  "allowlist",
+                  "unrestricted"
+                ]
+              },
+              "process": {
+                "enum": [
+                  "deny",
+                  "restricted",
+                  "unrestricted"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "inherited",
+                  "allowlist",
+                  "stripped"
+                ]
+              },
+              "sandbox": {
+                "enum": [
+                  "none",
+                  "platform"
+                ]
+              },
+              "maxOutputBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxProcesses": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "executionEnforcement": {
+            "type": "object",
+            "required": [
+              "mode",
+              "osIsolation",
+              "filesystem",
+              "network",
+              "environment",
+              "processLimit",
+              "durationLimit",
+              "outputLimit"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "ordinary",
+                  "platform-sandbox"
+                ]
+              },
+              "osIsolation": {
+                "type": "boolean"
+              },
+              "filesystem": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "processLimit": {
+                "enum": [
+                  "hard",
+                  "supervised",
+                  "not-enforced"
+                ]
+              },
+              "durationLimit": {
+                "const": "supervised"
+              },
+              "outputLimit": {
+                "const": "byte-bounded"
               }
             }
           }
@@ -1064,6 +1470,125 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "applied"
+        ],
+        "properties": {
+          "applied": {
+            "const": true
+          },
+          "executionPolicy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filesystem": {
+                "enum": [
+                  "workspace",
+                  "additional-dirs",
+                  "unrestricted"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "deny",
+                  "approval",
+                  "allowlist",
+                  "unrestricted"
+                ]
+              },
+              "process": {
+                "enum": [
+                  "deny",
+                  "restricted",
+                  "unrestricted"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "inherited",
+                  "allowlist",
+                  "stripped"
+                ]
+              },
+              "sandbox": {
+                "enum": [
+                  "none",
+                  "platform"
+                ]
+              },
+              "maxOutputBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxProcesses": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "executionEnforcement": {
+            "type": "object",
+            "required": [
+              "mode",
+              "osIsolation",
+              "filesystem",
+              "network",
+              "environment",
+              "processLimit",
+              "durationLimit",
+              "outputLimit"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "ordinary",
+                  "platform-sandbox"
+                ]
+              },
+              "osIsolation": {
+                "type": "boolean"
+              },
+              "filesystem": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "processLimit": {
+                "enum": [
+                  "hard",
+                  "supervised",
+                  "not-enforced"
+                ]
+              },
+              "durationLimit": {
+                "const": "supervised"
+              },
+              "outputLimit": {
+                "const": "byte-bounded"
+              }
+            }
+          }
+        }
+      },
       "capability": "provider-configuration",
       "family": "配置",
       "title": "配置 · config/providers/set",
@@ -1121,6 +1646,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "goals-and-runtime",
       "family": "Goal",
       "title": "Goal · goal/clear",
@@ -1155,6 +1681,207 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "properties": {
+          "goal": {
+            "type": "object",
+            "required": [
+              "status",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "effectiveLimits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "limitSources": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "core",
+                    "session",
+                    "goal"
+                  ]
+                }
+              },
+              "budget": {
+                "type": "object",
+                "required": [
+                  "turns",
+                  "modelRequests",
+                  "toolCalls",
+                  "totalTokens",
+                  "reservedTokens",
+                  "elapsedMs",
+                  "concurrentSubagents",
+                  "usageComplete",
+                  "repeatedFailures"
+                ],
+                "properties": {
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "modelRequests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "elapsedMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeSince": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "concurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usageComplete": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repeatedFailures": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       },
@@ -1222,6 +1949,207 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "properties": {
+          "goal": {
+            "type": "object",
+            "required": [
+              "status",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "effectiveLimits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "limitSources": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "core",
+                    "session",
+                    "goal"
+                  ]
+                }
+              },
+              "budget": {
+                "type": "object",
+                "required": [
+                  "turns",
+                  "modelRequests",
+                  "toolCalls",
+                  "totalTokens",
+                  "reservedTokens",
+                  "elapsedMs",
+                  "concurrentSubagents",
+                  "usageComplete",
+                  "repeatedFailures"
+                ],
+                "properties": {
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "modelRequests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "elapsedMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeSince": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "concurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usageComplete": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repeatedFailures": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
       "capability": "goals-and-runtime",
       "family": "Goal",
       "title": "Goal · goal/pause",
@@ -1283,6 +2211,207 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "properties": {
+          "goal": {
+            "type": "object",
+            "required": [
+              "status",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "effectiveLimits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "limitSources": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "core",
+                    "session",
+                    "goal"
+                  ]
+                }
+              },
+              "budget": {
+                "type": "object",
+                "required": [
+                  "turns",
+                  "modelRequests",
+                  "toolCalls",
+                  "totalTokens",
+                  "reservedTokens",
+                  "elapsedMs",
+                  "concurrentSubagents",
+                  "usageComplete",
+                  "repeatedFailures"
+                ],
+                "properties": {
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "modelRequests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "elapsedMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeSince": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "concurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usageComplete": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repeatedFailures": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       },
@@ -1351,6 +2480,207 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "properties": {
+          "goal": {
+            "type": "object",
+            "required": [
+              "status",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "effectiveLimits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "limitSources": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "core",
+                    "session",
+                    "goal"
+                  ]
+                }
+              },
+              "budget": {
+                "type": "object",
+                "required": [
+                  "turns",
+                  "modelRequests",
+                  "toolCalls",
+                  "totalTokens",
+                  "reservedTokens",
+                  "elapsedMs",
+                  "concurrentSubagents",
+                  "usageComplete",
+                  "repeatedFailures"
+                ],
+                "properties": {
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "modelRequests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "elapsedMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeSince": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "concurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usageComplete": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repeatedFailures": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
       "capability": "goals-and-runtime",
       "family": "Goal",
       "title": "Goal · goal/set",
@@ -1385,6 +2715,207 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "properties": {
+          "goal": {
+            "type": "object",
+            "required": [
+              "status",
+              "createdAt",
+              "updatedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "active",
+                  "paused",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "updatedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "effectiveLimits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              },
+              "limitSources": {
+                "type": "object",
+                "additionalProperties": {
+                  "enum": [
+                    "core",
+                    "session",
+                    "goal"
+                  ]
+                }
+              },
+              "budget": {
+                "type": "object",
+                "required": [
+                  "turns",
+                  "modelRequests",
+                  "toolCalls",
+                  "totalTokens",
+                  "reservedTokens",
+                  "elapsedMs",
+                  "concurrentSubagents",
+                  "usageComplete",
+                  "repeatedFailures"
+                ],
+                "properties": {
+                  "turns": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "modelRequests": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCalls": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "elapsedMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeSince": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "concurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usageComplete": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "limit": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "repeatedFailures": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       },
@@ -1544,6 +3075,38 @@
             }
           }
         ]
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "enum": [
+              "allow",
+              "allow_always",
+              "deny",
+              "cancelled"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "answers": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/strings"
+                }
+              ]
+            }
+          }
+        }
       },
       "capability": "tools-and-approval",
       "family": "Host 反向调用",
@@ -1705,6 +3268,78 @@
           }
         ]
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "ok",
+          "isError"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "output"
+            ],
+            "properties": {
+              "ok": {
+                "const": true
+              },
+              "isError": {
+                "const": false
+              },
+              "output": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "artifactPath": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "ok": {
+                "const": false
+              },
+              "isError": {
+                "const": true
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "integer"
+                  },
+                  "category": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "providerCode": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "Host 反向调用",
       "title": "Host 反向调用 · host/tool/invoke",
@@ -1808,6 +3443,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "tools-and-approval",
       "family": "Host 反向调用",
       "title": "Host 反向调用 · host/tool/list",
@@ -2216,6 +3852,160 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "serverInfo",
+          "capabilities"
+        ],
+        "properties": {
+          "serverInfo": {
+            "type": "object",
+            "required": [
+              "name",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "required": [
+              "agentProfile"
+            ],
+            "properties": {
+              "streaming": {
+                "type": "boolean"
+              },
+              "cancellation": {
+                "type": "boolean"
+              },
+              "tools": {
+                "type": "boolean"
+              },
+              "mcp": {
+                "type": "boolean"
+              },
+              "skills": {
+                "type": "boolean"
+              },
+              "hooks": {
+                "type": "boolean"
+              },
+              "subagents": {
+                "type": "boolean"
+              },
+              "attachments": {
+                "type": "boolean"
+              },
+              "media": {
+                "type": "boolean"
+              },
+              "agentProfile": {
+                "type": "boolean"
+              },
+              "sessionToolPolicy": {
+                "type": "boolean"
+              },
+              "jobs": {
+                "type": "boolean"
+              },
+              "executionPolicy": {
+                "type": "boolean"
+              },
+              "contextControl": {
+                "type": "boolean"
+              },
+              "parallelReadOnlyTools": {
+                "type": "boolean"
+              },
+              "sandbox": {
+                "type": "boolean"
+              },
+              "capabilityDiscovery": {
+                "type": "boolean"
+              },
+              "turnInfo": {
+                "type": "object",
+                "properties": {
+                  "completionDetails": {
+                    "type": "boolean"
+                  },
+                  "idempotency": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "sessionInfo": {
+                "type": "object",
+                "properties": {
+                  "historyRevision": {
+                    "type": "boolean"
+                  },
+                  "rewindPreview": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "runtimeInfo": {
+                "type": "object",
+                "properties": {
+                  "requestTimeouts": {
+                    "type": "boolean"
+                  },
+                  "shellLimits": {
+                    "type": "boolean"
+                  },
+                  "runBudget": {
+                    "type": "boolean"
+                  },
+                  "goalUpdate": {
+                    "type": "boolean"
+                  },
+                  "goalComplete": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "sandboxInfo": {
+                "type": "object",
+                "required": [
+                  "available",
+                  "kind",
+                  "reason"
+                ],
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "processLimitMode": {
+                    "enum": [
+                      "hard",
+                      "supervised"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "handshake",
       "family": "MBP v1",
       "title": "MBP v1 · initialize",
@@ -2277,6 +4067,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "后台 Job",
       "title": "后台 Job · job/cancel",
@@ -2338,6 +4129,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "后台 Job",
       "title": "后台 Job · job/list",
@@ -2484,6 +4276,150 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "sessionId",
+          "kind",
+          "status"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "submitted",
+              "running",
+              "cancel_requested",
+              "completed",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message",
+                  "category",
+                  "retryable",
+                  "status"
+                ],
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "provider_error",
+                      "media_error",
+                      "cancelled"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "allOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "retryable"
+                    ],
+                    "properties": {
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "recovery": {
+            "type": "object",
+            "required": [
+              "code",
+              "previousStatus",
+              "reason"
+            ],
+            "properties": {
+              "code": {
+                "const": "core_restart"
+              },
+              "previousStatus": {
+                "enum": [
+                  "queued",
+                  "submitted",
+                  "running",
+                  "cancel_requested"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
       "capability": "sessions",
       "family": "后台 Job",
       "title": "后台 Job · job/status",
@@ -2562,6 +4498,233 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "messages": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "content"
+              ],
+              "properties": {
+                "role": {
+                  "enum": [
+                    "user",
+                    "assistant"
+                  ]
+                },
+                "content": {
+                  "oneOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "type",
+                            "text"
+                          ],
+                          "properties": {
+                            "type": {
+                              "const": "text"
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 65536
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "type",
+                            "resource"
+                          ],
+                          "properties": {
+                            "type": {
+                              "const": "resource"
+                            },
+                            "resource": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "uri",
+                                "text"
+                              ],
+                              "properties": {
+                                "uri": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 2048
+                                },
+                                "mimeType": {
+                                  "type": "string",
+                                  "maxLength": 2048
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "maxLength": 65536
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "type",
+                            "uri",
+                            "name"
+                          ],
+                          "properties": {
+                            "type": {
+                              "const": "resource_link"
+                            },
+                            "uri": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2048
+                            },
+                            "title": {
+                              "type": "string",
+                              "maxLength": 2048
+                            },
+                            "description": {
+                              "type": "string",
+                              "maxLength": 2048
+                            },
+                            "mimeType": {
+                              "type": "string",
+                              "maxLength": 2048
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "type": "array",
+                      "maxItems": 32,
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "type",
+                              "text"
+                            ],
+                            "properties": {
+                              "type": {
+                                "const": "text"
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 65536
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "type",
+                              "resource"
+                            ],
+                            "properties": {
+                              "type": {
+                                "const": "resource"
+                              },
+                              "resource": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "uri",
+                                  "text"
+                                ],
+                                "properties": {
+                                  "uri": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 2048
+                                  },
+                                  "mimeType": {
+                                    "type": "string",
+                                    "maxLength": 2048
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "maxLength": 65536
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "type",
+                              "uri",
+                              "name"
+                            ],
+                            "properties": {
+                              "type": {
+                                "const": "resource_link"
+                              },
+                              "uri": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2048
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2048
+                              },
+                              "title": {
+                                "type": "string",
+                                "maxLength": 2048
+                              },
+                              "description": {
+                                "type": "string",
+                                "maxLength": 2048
+                              },
+                              "mimeType": {
+                                "type": "string",
+                                "maxLength": 2048
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "mcp-and-extensions",
       "family": "MCP",
       "title": "MCP · mcp/prompts/get",
@@ -2620,6 +4783,7 @@
         "type": "object",
         "maxProperties": 0
       },
+      "resultSchema": true,
       "capability": "mcp-and-extensions",
       "family": "MCP",
       "title": "MCP · mcp/prompts/list",
@@ -2674,6 +4838,7 @@
         "type": "object",
         "maxProperties": 0
       },
+      "resultSchema": true,
       "capability": "mcp-and-extensions",
       "family": "MCP",
       "title": "MCP · mcp/resources/list",
@@ -2770,6 +4935,42 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contents"
+        ],
+        "properties": {
+          "contents": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "uri",
+                "text"
+              ],
+              "properties": {
+                "uri": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                },
+                "mimeType": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "mcp-and-extensions",
       "family": "MCP",
       "title": "MCP · mcp/resources/read",
@@ -2816,6 +5017,7 @@
         "type": "object",
         "maxProperties": 0
       },
+      "resultSchema": true,
       "capability": "mcp-and-extensions",
       "family": "MCP",
       "title": "MCP · mcp/status",
@@ -2879,6 +5081,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/cancel",
@@ -2973,6 +5176,128 @@
         "type": "object",
         "maxProperties": 0
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "kinds"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "supported",
+                "method"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "supported": {
+                  "type": "boolean"
+                },
+                "method": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "providerId",
+                      "modelId",
+                      "protocolFamily",
+                      "kind",
+                      "operations",
+                      "cancel",
+                      "artifactTypes",
+                      "constraints",
+                      "optionsSchema"
+                    ],
+                    "properties": {
+                      "providerId": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "protocolFamily": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "kind": {
+                        "enum": [
+                          "image",
+                          "video"
+                        ]
+                      },
+                      "operations": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "enum": [
+                            "image_generation",
+                            "image_edit",
+                            "image_variation",
+                            "video_generation"
+                          ]
+                        }
+                      },
+                      "cancel": {
+                        "enum": [
+                          "core",
+                          "provider",
+                          "unsupported"
+                        ]
+                      },
+                      "artifactTypes": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 64,
+                          "pattern": "^[a-z0-9+.-]+/[a-z0-9+.-]+$"
+                        }
+                      },
+                      "constraints": {
+                        "type": "array",
+                        "uniqueItems": true,
+                        "items": {
+                          "enum": [
+                            "size",
+                            "quality",
+                            "aspectRatio",
+                            "durationSeconds"
+                          ]
+                        }
+                      },
+                      "optionsSchema": {
+                        "type": "object",
+                        "maxProperties": 16,
+                        "additionalProperties": {
+                          "$ref": "#/$defs/mediaOptionConstraint"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/capabilities",
@@ -3030,6 +5355,7 @@
       "paramsSchema": {
         "type": "object"
       },
+      "resultSchema": true,
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/edit",
@@ -3230,6 +5556,76 @@
                 "pattern": "\\S"
               }
             }
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accepted",
+          "jobId",
+          "sessionId",
+          "model",
+          "status"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "object",
+            "required": [
+              "providerId",
+              "modelId"
+            ],
+            "properties": {
+              "providerId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "modelId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "submitted",
+              "running",
+              "cancel_requested",
+              "completed",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "mediaKind": {
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "operation": {
+            "enum": [
+              "image_generation",
+              "image_edit",
+              "image_variation",
+              "video_generation"
+            ]
+          },
+          "replayed": {
+            "type": "boolean"
           }
         }
       },
@@ -3462,6 +5858,452 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "sessionId",
+          "kind",
+          "status",
+          "model",
+          "count",
+          "createdAt",
+          "images"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "const": "media"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "submitted",
+              "running",
+              "cancel_requested",
+              "completed",
+              "failed",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "model": {
+            "type": "object",
+            "required": [
+              "providerId",
+              "modelId"
+            ],
+            "properties": {
+              "providerId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "modelId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "size": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quality": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "mediaKind": {
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "operation": {
+            "enum": [
+              "image_generation",
+              "image_edit",
+              "image_variation",
+              "video_generation"
+            ]
+          },
+          "cancelMode": {
+            "enum": [
+              "core",
+              "provider",
+              "unsupported"
+            ]
+          },
+          "aspectRatio": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "inputs": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifactPath"
+              ],
+              "properties": {
+                "artifactPath": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            }
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "requestDigest": {
+            "type": "string"
+          },
+          "providerHandle": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "providerJobId"
+            ],
+            "properties": {
+              "providerJobId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "pollAfterMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600000
+              }
+            }
+          },
+          "progress": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "percent"
+            ],
+            "properties": {
+              "percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "images": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "artifactPath",
+                "mimeType",
+                "sizeBytes"
+              ],
+              "properties": {
+                "artifactPath": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mimeType": {
+                  "enum": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/webp"
+                  ]
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "artifacts": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "artifactPath",
+                "mimeType",
+                "sizeBytes"
+              ],
+              "properties": {
+                "artifactPath": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mimeType": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9+.-]+/[a-z0-9+.-]+$"
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "category",
+              "retryable",
+              "status"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "provider_error",
+                  "media_error",
+                  "cancelled"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "integer"
+                  },
+                  "category": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "providerCode": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "retryable"
+                ],
+                "properties": {
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "integer"
+                  },
+                  "category": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "providerCode": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "queued"
+              },
+              "startedAt": false,
+              "completedAt": false,
+              "error": false,
+              "images": {
+                "maxItems": 0
+              }
+            }
+          },
+          {
+            "required": [
+              "startedAt"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "running",
+                  "submitted",
+                  "cancel_requested"
+                ]
+              },
+              "completedAt": false,
+              "error": false,
+              "images": {
+                "maxItems": 0
+              }
+            }
+          },
+          {
+            "required": [
+              "startedAt",
+              "completedAt"
+            ],
+            "properties": {
+              "status": {
+                "const": "completed"
+              },
+              "error": false
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "images"
+                ],
+                "properties": {
+                  "images": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "artifacts"
+                ],
+                "properties": {
+                  "artifacts": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "required": [
+              "startedAt",
+              "completedAt",
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "failed"
+              },
+              "images": {
+                "maxItems": 0
+              },
+              "error": {
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "provider_error",
+                      "media_error"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "completedAt",
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "cancelled"
+              },
+              "images": {
+                "maxItems": 0
+              },
+              "error": {
+                "properties": {
+                  "code": {
+                    "const": "cancelled"
+                  },
+                  "category": {
+                    "const": "cancelled"
+                  },
+                  "retryable": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "expired"
+              },
+              "images": {
+                "maxItems": 0
+              },
+              "error": {
+                "properties": {
+                  "code": {
+                    "const": "media_error"
+                  },
+                  "category": {
+                    "const": "expired"
+                  },
+                  "retryable": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/status",
@@ -3519,6 +6361,7 @@
       "paramsSchema": {
         "type": "object"
       },
+      "resultSchema": true,
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/variation",
@@ -3573,6 +6416,7 @@
       "paramsSchema": {
         "type": "object"
       },
+      "resultSchema": true,
       "capability": "media",
       "family": "媒体",
       "title": "媒体 · media/video",
@@ -3648,6 +6492,160 @@
         }
       ],
       "paramsSchema": true,
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "serverInfo",
+          "capabilities"
+        ],
+        "properties": {
+          "serverInfo": {
+            "type": "object",
+            "required": [
+              "name",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "required": [
+              "agentProfile"
+            ],
+            "properties": {
+              "streaming": {
+                "type": "boolean"
+              },
+              "cancellation": {
+                "type": "boolean"
+              },
+              "tools": {
+                "type": "boolean"
+              },
+              "mcp": {
+                "type": "boolean"
+              },
+              "skills": {
+                "type": "boolean"
+              },
+              "hooks": {
+                "type": "boolean"
+              },
+              "subagents": {
+                "type": "boolean"
+              },
+              "attachments": {
+                "type": "boolean"
+              },
+              "media": {
+                "type": "boolean"
+              },
+              "agentProfile": {
+                "type": "boolean"
+              },
+              "sessionToolPolicy": {
+                "type": "boolean"
+              },
+              "jobs": {
+                "type": "boolean"
+              },
+              "executionPolicy": {
+                "type": "boolean"
+              },
+              "contextControl": {
+                "type": "boolean"
+              },
+              "parallelReadOnlyTools": {
+                "type": "boolean"
+              },
+              "sandbox": {
+                "type": "boolean"
+              },
+              "capabilityDiscovery": {
+                "type": "boolean"
+              },
+              "turnInfo": {
+                "type": "object",
+                "properties": {
+                  "completionDetails": {
+                    "type": "boolean"
+                  },
+                  "idempotency": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "sessionInfo": {
+                "type": "object",
+                "properties": {
+                  "historyRevision": {
+                    "type": "boolean"
+                  },
+                  "rewindPreview": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "runtimeInfo": {
+                "type": "object",
+                "properties": {
+                  "requestTimeouts": {
+                    "type": "boolean"
+                  },
+                  "shellLimits": {
+                    "type": "boolean"
+                  },
+                  "runBudget": {
+                    "type": "boolean"
+                  },
+                  "goalUpdate": {
+                    "type": "boolean"
+                  },
+                  "goalComplete": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "sandboxInfo": {
+                "type": "object",
+                "required": [
+                  "available",
+                  "kind",
+                  "reason"
+                ],
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "processLimitMode": {
+                    "enum": [
+                      "hard",
+                      "supervised"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "handshake",
       "family": "Core 服务",
       "title": "Core 服务 · server/info",
@@ -3710,6 +6708,7 @@
         }
       ],
       "paramsSchema": true,
+      "resultSchema": true,
       "capability": "handshake",
       "family": "Core 服务",
       "title": "Core 服务 · server/ping",
@@ -3759,6 +6758,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "handshake",
       "family": "Core 服务",
       "title": "Core 服务 · server/shutdown",
@@ -3898,6 +6898,27 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "compacted",
+          "summarySeq",
+          "droppedBeforeSeq"
+        ],
+        "properties": {
+          "compacted": {
+            "const": true
+          },
+          "summarySeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "droppedBeforeSeq": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -4358,6 +7379,139 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "type": "object",
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "titleGenerationEnabled": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "mode": {
+                "enum": [
+                  "plan",
+                  "build",
+                  "edit",
+                  "yolo",
+                  "guarded"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "root",
+                  "subagent",
+                  "background"
+                ]
+              },
+              "parentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "toolPolicy": {
+                "type": "object",
+                "properties": {
+                  "allowlist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "denylist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/create",
@@ -4416,6 +7570,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/delete",
@@ -4508,6 +7663,48 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "events",
+          "nextSeq"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "sessionId"
+              ],
+              "properties": {
+                "sessionId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "nextSeq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lastSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastDurableSeq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "resyncRequired": {
+            "type": "boolean"
+          }
+        }
+      },
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/events",
@@ -4583,6 +7780,139 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "type": "object",
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "titleGenerationEnabled": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "mode": {
+                "enum": [
+                  "plan",
+                  "build",
+                  "edit",
+                  "yolo",
+                  "guarded"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "root",
+                  "subagent",
+                  "background"
+                ]
+              },
+              "parentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "toolPolicy": {
+                "type": "object",
+                "properties": {
+                  "allowlist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "denylist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -4696,6 +8026,139 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "type": "object",
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "titleGenerationEnabled": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "mode": {
+                "enum": [
+                  "plan",
+                  "build",
+                  "edit",
+                  "yolo",
+                  "guarded"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "root",
+                  "subagent",
+                  "background"
+                ]
+              },
+              "parentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "toolPolicy": {
+                "type": "object",
+                "properties": {
+                  "allowlist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "denylist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -4831,6 +8294,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/list",
@@ -4909,6 +8373,139 @@
           "sessionId": {
             "type": "string",
             "minLength": 1
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "type": "object",
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "titleGenerationEnabled": {
+                "type": "boolean"
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "mode": {
+                "enum": [
+                  "plan",
+                  "build",
+                  "edit",
+                  "yolo",
+                  "guarded"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "root",
+                  "subagent",
+                  "background"
+                ]
+              },
+              "parentSessionId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "toolPolicy": {
+                "type": "object",
+                "properties": {
+                  "allowlist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "denylist": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "properties": {
+                  "maxTurns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxModelRequests": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxToolCalls": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxDurationMs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxConcurrentSubagents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  },
+                  "maxTotalTokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "maxSteps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -5018,6 +8615,7 @@
           }
         ]
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/rewindFiles",
@@ -5105,6 +8703,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/setMode",
@@ -5219,6 +8818,7 @@
           }
         ]
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/setModel",
@@ -5279,6 +8879,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "sessions",
       "family": "会话",
       "title": "会话 · session/setTitle",
@@ -5365,6 +8966,18 @@
           }
         ]
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "turnId"
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
       "capability": "turns",
       "family": "回合",
       "title": "回合 · turn/edit",
@@ -5448,6 +9061,7 @@
           }
         }
       },
+      "resultSchema": true,
       "capability": "turns",
       "family": "回合",
       "title": "回合 · turn/interrupt",
@@ -5532,6 +9146,18 @@
             }
           }
         ]
+      },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "turnId"
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       },
       "capability": "turns",
       "family": "回合",
@@ -5794,6 +9420,18 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "turnId"
+        ],
+        "properties": {
+          "turnId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
       "capability": "turns",
       "family": "回合",
       "title": "回合 · turn/start",
@@ -5965,6 +9603,125 @@
           }
         }
       },
+      "resultSchema": {
+        "type": "object",
+        "required": [
+          "applied"
+        ],
+        "properties": {
+          "applied": {
+            "const": true
+          },
+          "executionPolicy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "filesystem": {
+                "enum": [
+                  "workspace",
+                  "additional-dirs",
+                  "unrestricted"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "deny",
+                  "approval",
+                  "allowlist",
+                  "unrestricted"
+                ]
+              },
+              "process": {
+                "enum": [
+                  "deny",
+                  "restricted",
+                  "unrestricted"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "inherited",
+                  "allowlist",
+                  "stripped"
+                ]
+              },
+              "sandbox": {
+                "enum": [
+                  "none",
+                  "platform"
+                ]
+              },
+              "maxOutputBytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxDurationMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxProcesses": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "executionEnforcement": {
+            "type": "object",
+            "required": [
+              "mode",
+              "osIsolation",
+              "filesystem",
+              "network",
+              "environment",
+              "processLimit",
+              "durationLimit",
+              "outputLimit"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "ordinary",
+                  "platform-sandbox"
+                ]
+              },
+              "osIsolation": {
+                "type": "boolean"
+              },
+              "filesystem": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "network": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "environment": {
+                "enum": [
+                  "os-enforced",
+                  "not-enforced"
+                ]
+              },
+              "processLimit": {
+                "enum": [
+                  "hard",
+                  "supervised",
+                  "not-enforced"
+                ]
+              },
+              "durationLimit": {
+                "const": "supervised"
+              },
+              "outputLimit": {
+                "const": "byte-bounded"
+              }
+            }
+          }
+        }
+      },
       "capability": "workspace-and-safety",
       "family": "工作区",
       "title": "工作区 · workspace/configure",
@@ -6013,6 +9770,62 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "status"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "bash",
+                  "subagent"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "running",
+                  "completed",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "parentTurnId": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
       "capability": "goals-and-runtime",
       "family": "MBP v1",
       "title": "MBP v1事件 · background/updated",
@@ -6059,6 +9872,223 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "goal"
+            ],
+            "properties": {
+              "goal": {
+                "type": "object",
+                "required": [
+                  "status",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "active",
+                      "paused",
+                      "completed",
+                      "cancelled"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "updatedAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "properties": {
+                      "maxTurns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxModelRequests": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxToolCalls": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxDurationMs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxConcurrentSubagents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "maxTotalTokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxSteps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    }
+                  },
+                  "effectiveLimits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "properties": {
+                      "maxTurns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxModelRequests": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxToolCalls": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxDurationMs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxConcurrentSubagents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "maxTotalTokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxSteps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    }
+                  },
+                  "limitSources": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "enum": [
+                        "core",
+                        "session",
+                        "goal"
+                      ]
+                    }
+                  },
+                  "budget": {
+                    "type": "object",
+                    "required": [
+                      "turns",
+                      "modelRequests",
+                      "toolCalls",
+                      "totalTokens",
+                      "reservedTokens",
+                      "elapsedMs",
+                      "concurrentSubagents",
+                      "usageComplete",
+                      "repeatedFailures"
+                    ],
+                    "properties": {
+                      "turns": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "modelRequests": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "toolCalls": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "totalTokens": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "reservedTokens": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "elapsedMs": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "activeSince": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "concurrentSubagents": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "usageComplete": {
+                        "type": "boolean"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "limit": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "repeatedFailures": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "capability": "goals-and-runtime",
       "family": "Goal",
       "title": "Goal事件 · goal/updated",
@@ -6106,6 +10136,57 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "event",
+              "index",
+              "status",
+              "exitCode",
+              "durationMs"
+            ],
+            "properties": {
+              "event": {
+                "type": "string"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string"
+              },
+              "exitCode": {
+                "type": "integer"
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string"
+              },
+              "turnId": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
       "capability": "mcp-and-extensions",
       "family": "MBP v1",
       "title": "MBP v1事件 · hook/audited",
@@ -6151,6 +10232,55 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "turnId"
+                ],
+                "properties": {
+                  "turnId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "callId",
+                  "tool"
+                ],
+                "properties": {
+                  "callId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "MBP v1",
       "title": "MBP v1事件 · interaction/requested",
@@ -6196,6 +10326,69 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "decision"
+            ],
+            "properties": {
+              "decision": {
+                "enum": [
+                  "allow",
+                  "allow_always",
+                  "deny",
+                  "cancelled"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "turnId"
+                ],
+                "properties": {
+                  "turnId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "callId",
+                  "tool"
+                ],
+                "properties": {
+                  "callId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "MBP v1",
       "title": "MBP v1事件 · interaction/resolved",
@@ -6328,6 +10521,468 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "jobId",
+              "sessionId",
+              "kind",
+              "status",
+              "model",
+              "count",
+              "createdAt",
+              "images"
+            ],
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "const": "media"
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "submitted",
+                  "running",
+                  "cancel_requested",
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "expired"
+                ]
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "size": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quality": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "mediaKind": {
+                "enum": [
+                  "image",
+                  "video"
+                ]
+              },
+              "operation": {
+                "enum": [
+                  "image_generation",
+                  "image_edit",
+                  "image_variation",
+                  "video_generation"
+                ]
+              },
+              "cancelMode": {
+                "enum": [
+                  "core",
+                  "provider",
+                  "unsupported"
+                ]
+              },
+              "aspectRatio": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "durationSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600
+              },
+              "inputs": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "artifactPath"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  }
+                }
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "requestDigest": {
+                "type": "string"
+              },
+              "providerHandle": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "providerJobId"
+                ],
+                "properties": {
+                  "providerJobId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "pollAfterMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  }
+                }
+              },
+              "progress": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "percent"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "startedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "images": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp"
+                      ]
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9+.-]+/[a-z0-9+.-]+$"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message",
+                  "category",
+                  "retryable",
+                  "status"
+                ],
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "provider_error",
+                      "media_error",
+                      "cancelled"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "allOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "retryable"
+                    ],
+                    "properties": {
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "status": {
+                    "const": "queued"
+                  },
+                  "startedAt": false,
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "running",
+                      "submitted",
+                      "cancel_requested"
+                    ]
+                  },
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "completed"
+                  },
+                  "error": false
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "images"
+                    ],
+                    "properties": {
+                      "images": {
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "artifacts"
+                    ],
+                    "properties": {
+                      "artifacts": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "provider_error",
+                          "media_error"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "cancelled"
+                      },
+                      "category": {
+                        "const": "cancelled"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "expired"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "media_error"
+                      },
+                      "category": {
+                        "const": "expired"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "media",
       "family": "媒体",
       "title": "媒体事件 · media/completed",
@@ -6382,6 +11037,468 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "jobId",
+              "sessionId",
+              "kind",
+              "status",
+              "model",
+              "count",
+              "createdAt",
+              "images"
+            ],
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "const": "media"
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "submitted",
+                  "running",
+                  "cancel_requested",
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "expired"
+                ]
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "size": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quality": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "mediaKind": {
+                "enum": [
+                  "image",
+                  "video"
+                ]
+              },
+              "operation": {
+                "enum": [
+                  "image_generation",
+                  "image_edit",
+                  "image_variation",
+                  "video_generation"
+                ]
+              },
+              "cancelMode": {
+                "enum": [
+                  "core",
+                  "provider",
+                  "unsupported"
+                ]
+              },
+              "aspectRatio": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "durationSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600
+              },
+              "inputs": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "artifactPath"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  }
+                }
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "requestDigest": {
+                "type": "string"
+              },
+              "providerHandle": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "providerJobId"
+                ],
+                "properties": {
+                  "providerJobId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "pollAfterMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  }
+                }
+              },
+              "progress": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "percent"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "startedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "images": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp"
+                      ]
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9+.-]+/[a-z0-9+.-]+$"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message",
+                  "category",
+                  "retryable",
+                  "status"
+                ],
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "provider_error",
+                      "media_error",
+                      "cancelled"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "allOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "retryable"
+                    ],
+                    "properties": {
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "status": {
+                    "const": "queued"
+                  },
+                  "startedAt": false,
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "running",
+                      "submitted",
+                      "cancel_requested"
+                    ]
+                  },
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "completed"
+                  },
+                  "error": false
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "images"
+                    ],
+                    "properties": {
+                      "images": {
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "artifacts"
+                    ],
+                    "properties": {
+                      "artifacts": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "provider_error",
+                          "media_error"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "cancelled"
+                      },
+                      "category": {
+                        "const": "cancelled"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "expired"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "media_error"
+                      },
+                      "category": {
+                        "const": "expired"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "media",
       "family": "媒体",
       "title": "媒体事件 · media/started",
@@ -6444,6 +11561,468 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "jobId",
+              "sessionId",
+              "kind",
+              "status",
+              "model",
+              "count",
+              "createdAt",
+              "images"
+            ],
+            "properties": {
+              "jobId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "const": "media"
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "submitted",
+                  "running",
+                  "cancel_requested",
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "expired"
+                ]
+              },
+              "model": {
+                "type": "object",
+                "required": [
+                  "providerId",
+                  "modelId"
+                ],
+                "properties": {
+                  "providerId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modelId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "size": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quality": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "mediaKind": {
+                "enum": [
+                  "image",
+                  "video"
+                ]
+              },
+              "operation": {
+                "enum": [
+                  "image_generation",
+                  "image_edit",
+                  "image_variation",
+                  "video_generation"
+                ]
+              },
+              "cancelMode": {
+                "enum": [
+                  "core",
+                  "provider",
+                  "unsupported"
+                ]
+              },
+              "aspectRatio": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "durationSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600
+              },
+              "inputs": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "artifactPath"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  }
+                }
+              },
+              "idempotencyKey": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "requestDigest": {
+                "type": "string"
+              },
+              "providerHandle": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "providerJobId"
+                ],
+                "properties": {
+                  "providerJobId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "pollAfterMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600000
+                  }
+                }
+              },
+              "progress": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "percent"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              },
+              "createdAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "startedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completedAt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "images": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "enum": [
+                        "image/png",
+                        "image/jpeg",
+                        "image/webp"
+                      ]
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "artifactPath",
+                    "mimeType",
+                    "sizeBytes"
+                  ],
+                  "properties": {
+                    "artifactPath": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mimeType": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9+.-]+/[a-z0-9+.-]+$"
+                    },
+                    "sizeBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "error": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "message",
+                  "category",
+                  "retryable",
+                  "status"
+                ],
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "provider_error",
+                      "media_error",
+                      "cancelled"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "allOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "message"
+                    ],
+                    "properties": {
+                      "message": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string"
+                      },
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "retryable"
+                    ],
+                    "properties": {
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "type": "integer"
+                      },
+                      "category": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      "providerCode": {
+                        "type": "string",
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "status": {
+                    "const": "queued"
+                  },
+                  "startedAt": false,
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "running",
+                      "submitted",
+                      "cancel_requested"
+                    ]
+                  },
+                  "completedAt": false,
+                  "error": false,
+                  "images": {
+                    "maxItems": 0
+                  }
+                }
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "completed"
+                  },
+                  "error": false
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "images"
+                    ],
+                    "properties": {
+                      "images": {
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "artifacts"
+                    ],
+                    "properties": {
+                      "artifacts": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "required": [
+                  "startedAt",
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "failed"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "provider_error",
+                          "media_error"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "completedAt",
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "cancelled"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "cancelled"
+                      },
+                      "category": {
+                        "const": "cancelled"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "error"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "expired"
+                  },
+                  "images": {
+                    "maxItems": 0
+                  },
+                  "error": {
+                    "properties": {
+                      "code": {
+                        "const": "media_error"
+                      },
+                      "category": {
+                        "const": "expired"
+                      },
+                      "retryable": {
+                        "const": false
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "media",
       "family": "媒体",
       "title": "媒体事件 · media/updated",
@@ -6505,6 +12084,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "turns",
       "family": "MBP v1",
       "title": "MBP v1事件 · message/completed",
@@ -6550,6 +12157,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "turns",
       "family": "MBP v1",
       "title": "MBP v1事件 · message/delta",
@@ -6603,6 +12238,7 @@
           }
         }
       ],
+      "paramsSchema": true,
       "capability": "workspace-and-safety",
       "family": "请求控制",
       "title": "请求控制事件 · request/cancel",
@@ -6692,6 +12328,155 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session"
+            ],
+            "properties": {
+              "session": {
+                "type": "object",
+                "required": [
+                  "workspaceId"
+                ],
+                "properties": {
+                  "workspaceId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "titleGenerationEnabled": {
+                    "type": "boolean"
+                  },
+                  "model": {
+                    "type": "object",
+                    "required": [
+                      "providerId",
+                      "modelId"
+                    ],
+                    "properties": {
+                      "providerId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "mode": {
+                    "enum": [
+                      "plan",
+                      "build",
+                      "edit",
+                      "yolo",
+                      "guarded"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "root",
+                      "subagent",
+                      "background"
+                    ]
+                  },
+                  "parentSessionId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "toolPolicy": {
+                    "type": "object",
+                    "properties": {
+                      "allowlist": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "denylist": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "properties": {
+                      "maxTurns": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxModelRequests": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxToolCalls": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxDurationMs": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxConcurrentSubagents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      },
+                      "maxTotalTokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      },
+                      "maxSteps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 256
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "capability": "sessions",
       "family": "会话",
       "title": "会话事件 · session/updated",
@@ -6716,6 +12501,38 @@
         "summary"
       ],
       "examples": [],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "summary",
+              "droppedBeforeSeq"
+            ],
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "droppedBeforeSeq": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
       "capability": "sessions",
       "family": "MBP v1",
       "title": "MBP v1事件 · summary",
@@ -6740,6 +12557,34 @@
         "todoUpdated"
       ],
       "examples": [],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "goals-and-runtime",
       "family": "MBP v1",
       "title": "MBP v1事件 · todo/updated",
@@ -6786,6 +12631,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "MBP v1",
       "title": "MBP v1事件 · tool/completed",
@@ -6830,6 +12703,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "MBP v1",
       "title": "MBP v1事件 · tool/progress",
@@ -6895,6 +12796,70 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "source"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "builtin",
+                  "mcp",
+                  "plugin",
+                  "bridge",
+                  "subagent"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "turnId"
+                ],
+                "properties": {
+                  "turnId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "callId",
+                  "tool"
+                ],
+                "properties": {
+                  "callId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "capability": "tools-and-approval",
       "family": "MBP v1",
       "title": "MBP v1事件 · tool/started",
@@ -6963,6 +12928,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "turns",
       "family": "回合",
       "title": "回合事件 · turn/completed",
@@ -7006,6 +12999,34 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "turnId"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
       "capability": "turns",
       "family": "回合",
       "title": "回合事件 · turn/started",
@@ -7083,6 +13104,215 @@
           }
         }
       ],
+      "paramsSchema": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "usage"
+            ],
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "usage": {
+                "type": "object",
+                "required": [
+                  "inputTokens",
+                  "outputTokens",
+                  "cacheReadTokens",
+                  "cacheWriteTokens",
+                  "totalTokens"
+                ],
+                "properties": {
+                  "inputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "outputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheReadTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWriteTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "turnUsage": {
+                "type": "object",
+                "required": [
+                  "inputTokens",
+                  "outputTokens",
+                  "cacheReadTokens",
+                  "cacheWriteTokens",
+                  "totalTokens"
+                ],
+                "properties": {
+                  "inputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "outputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheReadTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWriteTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "totalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "usageComplete": {
+                "type": "boolean"
+              },
+              "context": {
+                "type": "object",
+                "required": [
+                  "windowTokens",
+                  "effectiveWindowTokens",
+                  "usedTokens",
+                  "remainingTokens",
+                  "imageTokens",
+                  "estimated",
+                  "source"
+                ],
+                "properties": {
+                  "windowTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "effectiveWindowTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "remainingTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "systemTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "historyTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageTokensEstimated": {
+                    "type": "boolean"
+                  },
+                  "cacheReadTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWriteTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionBeforeTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionAfterTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionSavingsTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedOutputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "estimated": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "enum": [
+                      "unknown",
+                      "core-estimate",
+                      "provider-usage"
+                    ]
+                  }
+                }
+              },
+              "providerTelemetry": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "requestId": {
+                      "type": "string"
+                    },
+                    "durationMs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "firstTokenMs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "retries": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
       "capability": "turns",
       "family": "MBP v1",
       "title": "MBP v1事件 · usage/updated",
@@ -8142,6 +14372,185 @@
         "根据 recovery/resyncRequired 继续读取"
       ],
       "fallback": "不要因回复丢失而自动重复有副作用的请求；使用 idempotencyKey 或显式查询确认结果。"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "handshake",
+      "title": "握手与通知",
+      "description": "演练 initialize 请求、响应以及随后到达的 session/updated 通知。",
+      "steps": [
+        {
+          "kind": "request",
+          "fixture": "initialize.json",
+          "case": "initialize_ok",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "initialize.json",
+          "case": "initialize_ok",
+          "part": "response"
+        },
+        {
+          "kind": "notification",
+          "fixture": "events.json",
+          "case": "session_updated",
+          "part": "frame"
+        }
+      ]
+    },
+    {
+      "id": "conversation",
+      "title": "回合与流式事件",
+      "description": "演练创建会话、启动回合，以及 turn/message 事件的只读顺序。",
+      "steps": [
+        {
+          "kind": "request",
+          "fixture": "config.json",
+          "case": "config_providers_set",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "config.json",
+          "case": "config_providers_set",
+          "part": "response"
+        },
+        {
+          "kind": "request",
+          "fixture": "session.json",
+          "case": "session_create_root",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "session.json",
+          "case": "session_create_root",
+          "part": "response"
+        },
+        {
+          "kind": "request",
+          "fixture": "turn.json",
+          "case": "turn_start",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "turn.json",
+          "case": "turn_start",
+          "part": "response"
+        },
+        {
+          "kind": "notification",
+          "fixture": "events.json",
+          "case": "turn_started",
+          "part": "frame"
+        },
+        {
+          "kind": "notification",
+          "fixture": "events.json",
+          "case": "message_delta_text",
+          "part": "frame"
+        },
+        {
+          "kind": "notification",
+          "fixture": "events.json",
+          "case": "message_completed",
+          "part": "frame"
+        },
+        {
+          "kind": "notification",
+          "fixture": "events.json",
+          "case": "turn_completed_end_turn",
+          "part": "frame"
+        }
+      ]
+    },
+    {
+      "id": "error",
+      "title": "结构化错误",
+      "description": "演练无效参数请求与可直接展示的 JSON-RPC 错误响应。",
+      "steps": [
+        {
+          "kind": "request",
+          "fixture": "errors.json",
+          "case": "invalid_params",
+          "part": "frame",
+          "expectedErrorCode": -32602
+        },
+        {
+          "kind": "response",
+          "fixture": "errors.json",
+          "case": "invalid_params",
+          "part": "response",
+          "expectedErrorCode": -32602
+        }
+      ]
+    },
+    {
+      "id": "cancel-and-recover",
+      "title": "取消与恢复",
+      "description": "演练 turn/interrupt 后通过 session/load 和 session/events 恢复状态。",
+      "steps": [
+        {
+          "kind": "request",
+          "fixture": "turn.json",
+          "case": "turn_interrupt",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "turn.json",
+          "case": "turn_interrupt",
+          "part": "response"
+        },
+        {
+          "kind": "request",
+          "fixture": "session.json",
+          "case": "session_load",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "session.json",
+          "case": "session_load",
+          "part": "response"
+        },
+        {
+          "kind": "request",
+          "fixture": "session.json",
+          "case": "session_events",
+          "part": "frame"
+        },
+        {
+          "kind": "response",
+          "fixture": "session.json",
+          "case": "session_events",
+          "part": "response"
+        }
+      ]
+    },
+    {
+      "id": "capability-fallback",
+      "title": "能力降级",
+      "description": "演练未识别方法的结构化失败，Host 可据此停止发送未协商能力。",
+      "steps": [
+        {
+          "kind": "request",
+          "fixture": "errors.json",
+          "case": "method_not_found",
+          "part": "frame",
+          "expectedErrorCode": -32601
+        },
+        {
+          "kind": "response",
+          "fixture": "errors.json",
+          "case": "method_not_found",
+          "part": "response",
+          "expectedErrorCode": -32601
+        }
+      ]
     }
   ],
   "fallbacks": [
