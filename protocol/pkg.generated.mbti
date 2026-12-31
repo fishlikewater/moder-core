@@ -16,6 +16,20 @@ import {
 }
 
 // Values
+pub let catalog_errors : Array[CatalogError]
+
+pub let catalog_events : Array[CatalogEvent]
+
+pub let catalog_methods : Array[CatalogMethod]
+
+pub let catalog_protocol_version : String
+
+pub let catalog_reverse_requests : Array[CatalogMethod]
+
+pub let catalog_schema_sha256 : String
+
+pub let catalog_version : Int32
+
 pub let err_busy : Int32
 
 pub let err_cancelled : Int32
@@ -87,6 +101,33 @@ pub(all) struct ActiveTurn {
 pub(all) struct AgentProfile {
   system_prompt : String
   tool_sources : Array[String]
+}
+
+pub(all) struct CatalogError {
+  code : Int32
+  examples : Array[CatalogExample]
+}
+
+pub(all) struct CatalogEvent {
+  name : String
+  directions : Array[String]
+  params_refs : Array[String]
+  examples : Array[CatalogExample]
+}
+
+pub(all) struct CatalogExample {
+  fixture : String
+  case_name : String
+  direction : String
+}
+
+pub(all) struct CatalogMethod {
+  name : String
+  direction : String
+  params_refs : Array[String]
+  result_refs : Array[String]
+  error_refs : Array[String]
+  examples : Array[CatalogExample]
 }
 
 pub(all) struct CompactJob {
@@ -182,6 +223,7 @@ pub struct Server {
   mut reverse_counter : Int32
   mut client_plugin_tools : Bool
   mut client_host_interactions : Bool
+  mut client_capability_discovery : Bool
   reverse_pending : Map[String, ReversePending]
   reverse_results : Map[String, @json.Json]
   allow_always : Map[String, Array[String]]

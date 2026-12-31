@@ -1,3 +1,17 @@
+test "offline diagnostics expose contracts without credentials or commands" {
+  let capabilities = @core.offline_capabilities_report()
+  let schema = @core.offline_schema_report()
+  let diagnostics = @core.offline_diagnostics_report()
+  @test.assert_eq(capabilities.contains("\"offline\":true"), true)
+  @test.assert_eq(capabilities.contains("\"name\":\"protocol\""), true)
+  @test.assert_eq(capabilities.contains("turn/start"), true)
+  @test.assert_eq(schema.contains("\"schemaSha256\""), true)
+  @test.assert_eq(schema.contains("\"errorCodes\""), true)
+  @test.assert_eq(diagnostics.contains("\"network\":\"not_used\""), true)
+  @test.assert_eq(diagnostics.contains("\"credentials\":\"not_read\""), true)
+  @test.assert_eq(diagnostics.contains("\"commands\":\"not_executed\""), true)
+}
+
 fn e2e_fake_mcp_script() -> String {
   let lines : Array[String] = [
     "const readline = require('node:readline');",

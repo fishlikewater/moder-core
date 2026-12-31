@@ -85,12 +85,45 @@ moder-core serve --stdio
 | `moder-core serve --stdio` | 在 stdin/stdout 上提供 MBP v1 服务，stderr 输出诊断日志 |
 | `moder-core version` | 输出版本 |
 | `moder-core doctor` | 输出 JSON 格式的版本、构建信息与会话目录 |
+| `moder-core doctor --offline` | 输出不联网、不读凭证、不执行命令的脱敏诊断摘要 |
+| `moder-core capabilities --json` | 离线输出协议能力、方法和事件清单 |
+| `moder-core schema --json` | 离线输出 Schema/catalog 摘要、摘要哈希和错误码 |
+
+### TypeScript Host SDK
+
+`sdk/typescript/` 提供由 Schema/catalog 生成的严格类型 Node.js Host 封装，支持 stdio
+分帧、反向请求、事件订阅、取消和断线恢复。`initialize()` 默认只发送旧 Core 必须理解的
+稳定字段；需要发送 `workspace`、`capabilities`、`config` 或 `agentProfile` 等可选字段时，
+显式传入 `{ sendOptional: true }`，避免把未协商字段发给旧 Core。SDK 不会自动重发有副作用的请求；连接在
+`turn/start`、工具审批、媒体提交或 Goal 更新期间断开时返回 `OutcomeUnknownError`，
+Host 应使用幂等键或查询接口确认结果后再决定下一步。
+
+```powershell
+cd sdk/typescript
+npm ci
+npm run typecheck
+npm test
+```
+
+SDK 类型文件 `src/types.generated.ts`、开发者参考和 `schema/mbp-catalog.json` 都由
+`node scripts/generate-mbp.mjs --check` 校验，不能单独手工修改。
 
 ## MBP v1 协议
 
 MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initialize` 必须为首帧。Host 可发起常规请求，Core 可通过 `host/tool/*` 与 `host/interaction/request` 反向调用 Host，并支持 `request/cancel`。
 
-当前源码契约覆盖 45 个方法与反向请求、17 个通知/取消、19 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
+当前源码契约覆盖 49 个方法与反向请求、20 个通知/取消、20 个错误码和 12 份 golden fixtures。完整说明见[文档站点](https://fishlikewater.github.io/moder-core/#protocol)、[开发者中心](docs/developers.html)、[JSON Schema](schema/mbp-v1.schema.json) 与 [fixtures/mbp/](fixtures/mbp/README.md)。
+
+### 开发者中心与协议参考
+
+开发者中心由 `scripts/generate-mbp.mjs` 从 Schema 和 golden fixtures 生成，不维护第二份手写协议清单：
+
+```powershell
+node scripts/generate-mbp.mjs
+node scripts/generate-mbp.mjs --check
+```
+
+打开 [`docs/developers.html`](docs/developers.html) 可以离线检索能力地图、方法、事件、错误码、fixtures、无密钥握手、最小对话、取消与恢复路径。页面不联网、不读取 API Key、不执行 Core；实时平台、Provider、模型和权限可用性仍需在握手后查询 `capabilities/list` / `capabilities/get`。
 
 ### Host 接入：先看能力，再发请求
 
@@ -101,7 +134,7 @@ MBP v1 使用 stdin/stdout 上的 UTF-8 NDJSON 帧，单帧上限 8 MiB，`initi
 {"jsonrpc":"2.0","id":2,"method":"server/info","params":{}}
 ```
 
-首帧的 `result.capabilities` 已足够判断 Core 的可选能力，`server/info` 只用于复查。Host 在首帧 `params.capabilities` 声明的是自己能响应的反向调用，不是 Core 的能力清单。需要工作区或 Host 交互时，从首次握手就带上相应配置，见[握手示例](fixtures/mbp/initialize.json)。
+首帧的 `result.capabilities` 已足够判断 Core 的可选能力，`server/info` 只用于复查。Host 在首帧 `params.capabilities` 声明的是自己能响应的反向调用，不是 Core 的能力清单。需要工作区或 Host 交互时，原始 MBP Host 可从首次握手带上相应配置；TypeScript SDK 则显式使用 `initialize(params, { sendOptional: true })`，见[握手示例](fixtures/mbp/initialize.json)。
 
 | 要接入什么 | 先检查什么 | 调用与结果 | 请求样例 |
 | --- | --- | --- | --- |

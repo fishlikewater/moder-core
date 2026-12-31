@@ -96,6 +96,7 @@ fn normalize_capability_response(response : Json) -> Json {
               capabilities.remove("sandboxInfo")
               capabilities.remove("sandbox")
               capabilities.remove("runtimeInfo")
+              capabilities.remove("capabilityDiscovery")
               result.set("capabilities", Json::object(capabilities))
               outer.set("result", Json::object(result))
             }
@@ -117,6 +118,7 @@ fn normalize_capabilities(value : Json) -> Json {
       capabilities.remove("sandboxInfo")
       capabilities.remove("sandbox")
       capabilities.remove("runtimeInfo")
+      capabilities.remove("capabilityDiscovery")
       Json::object(capabilities)
     }
     _ => value
@@ -193,7 +195,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 115)
+  @test.assert_eq(total_cases, 117)
 }
 
 async test "golden fixtures include job recovery and calibrated context budgets" {
@@ -507,6 +509,62 @@ async test "protocol-level fixtures match Core responses" {
     Json::boolean(@platform.sandbox_available()),
   )
   @test.assert_eq(json_number_field(info_result, "uptimeMs") >= 0.0, true)
+  let schema_root = try @json.parse(@fs.read_text(schema_test_locate())) catch {
+    _ => abort("could not parse mbp schema for capability replay")
+  }
+  let capability_list_case = find_case(server_doc, "capabilities_list")
+  let capability_list_response = run_frame(
+    fixture_server,
+    json_field(capability_list_case, "frame"),
+  )
+  let capability_list_result = json_field(capability_list_response, "result")
+  @test.assert_eq(
+    schema_test_valid(
+      schema_root,
+      schema_test_field(schema_test_field(schema_root, "$defs"), "capabilityList"),
+      capability_list_result,
+      "capabilities/list.result",
+    ),
+    true,
+  )
+  @test.assert_eq(
+    capability_list_result,
+    json_field(json_field(capability_list_case, "response"), "result"),
+  )
+  let capability_get_case = find_case(server_doc, "capabilities_get")
+  let capability_get_response = run_frame(
+    fixture_server,
+    json_field(capability_get_case, "frame"),
+  )
+  let capability_get_result = json_field(capability_get_response, "result")
+  @test.assert_eq(
+    schema_test_valid(
+      schema_root,
+      schema_test_field(schema_test_field(schema_root, "$defs"), "capabilityGet"),
+      capability_get_result,
+      "capabilities/get.result",
+    ),
+    true,
+  )
+  let actual_sandbox_capability = json_field(capability_get_result, "capability")
+  let expected_sandbox_capability = json_field(
+    json_field(json_field(capability_get_case, "response"), "result"),
+    "capability",
+  )
+  for key in ["name", "supported", "scope", "sources", "methods", "constraints"] {
+    @test.assert_eq(
+      json_field(actual_sandbox_capability, key),
+      json_field(expected_sandbox_capability, key),
+    )
+  }
+  @test.assert_eq(
+    json_field(actual_sandbox_capability, "available"),
+    Json::boolean(@platform.sandbox_available()),
+  )
+  @test.assert_eq(
+    json_field(actual_sandbox_capability, "reason"),
+    Json::string(@platform.sandbox_unavailable_reason()),
+  )
   let shutdown_case = find_case(server_doc, "server_shutdown")
   let shutdown_server = @protocol.Server::new(
     "0.1.0",
@@ -740,4 +798,64 @@ async test "runtime capability extensions keep old fixtures valid and reject inv
     schema_test_valid(root, root, bad_provider_data, "provider error missing retryable"),
     false,
   )
+}
+
+async test "generated MBP catalog stays aligned with the protocol contract" {
+  @test.assert_eq(@protocol.catalog_protocol_version, "mbp/1")
+  let method_names : Array[String] = Array(capacity=0)
+  let mut reverse_request_count = 0
+  for catalog_method in @protocol.catalog_methods {
+    let mut duplicate = false
+    for seen_name in method_names {
+      if seen_name == catalog_method.name {
+        duplicate = true
+      }
+    }
+    @test.assert_eq(duplicate, false)
+    method_names.push(catalog_method.name)
+    if catalog_method.direction == "core->bridge" {
+      reverse_request_count += 1
+    }
+  }
+  @test.assert_eq(
+    @protocol.catalog_reverse_requests.length(),
+    reverse_request_count,
+  )
+  @test.assert_eq(@protocol.catalog_methods.length() > 0, true)
+  @test.assert_eq(@protocol.catalog_events.length() > 0, true)
+  @test.assert_eq(@protocol.catalog_errors.length() > 0, true)
+  for reverse_request in @protocol.catalog_reverse_requests {
+    let mut found = false
+    for catalog_method in @protocol.catalog_methods {
+      if {
+        catalog_method.name == reverse_request.name &&
+        catalog_method.direction == "core->bridge"
+      } {
+        found = true
+      }
+    }
+    @test.assert_eq(found, true)
+  }
+  let event_names : Array[String] = Array(capacity=0)
+  for catalog_event in @protocol.catalog_events {
+    let mut duplicate = false
+    for seen_name in event_names {
+      if seen_name == catalog_event.name {
+        duplicate = true
+      }
+    }
+    @test.assert_eq(duplicate, false)
+    event_names.push(catalog_event.name)
+  }
+  let error_codes : Array[Int] = Array(capacity=0)
+  for catalog_error in @protocol.catalog_errors {
+    let mut duplicate = false
+    for seen_code in error_codes {
+      if seen_code == catalog_error.code {
+        duplicate = true
+      }
+    }
+    @test.assert_eq(duplicate, false)
+    error_codes.push(catalog_error.code)
+  }
 }

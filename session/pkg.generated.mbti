@@ -167,6 +167,7 @@ pub fn SessionStore::job_snapshots(Self, String?) -> Array[@json.Json]
 pub fn SessionStore::latest_context(Self, String) -> @json.Json?
 pub async fn SessionStore::list(Self, String?, Int32) -> Array[SessionMeta]
 pub async fn SessionStore::load(Self, String) -> ReplayResult?
+pub async fn SessionStore::load_meta(Self, String) -> SessionMeta?
 pub fn SessionStore::new(String) -> Self
 pub async fn SessionStore::record_job_snapshot(Self, @json.Json, String?) -> JobRecordOutcome
 pub async fn SessionStore::record_job_snapshot_best_effort(Self, @json.Json, String?) -> JobRecordOutcome

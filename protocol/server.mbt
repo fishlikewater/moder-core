@@ -63,6 +63,7 @@ pub struct Server {
   mut reverse_counter : Int
   mut client_plugin_tools : Bool
   mut client_host_interactions : Bool
+  mut client_capability_discovery : Bool
   reverse_pending : Map[String, ReversePending]
   reverse_results : Map[String, Json]
   allow_always : Map[String, Array[String]]
@@ -143,6 +144,7 @@ fn create_server(
     reverse_counter: 0,
     client_plugin_tools: false,
     client_host_interactions: false,
+    client_capability_discovery: false,
     reverse_pending: Map([]),
     reverse_results: Map([]),
     allow_always: Map([]),
@@ -432,6 +434,7 @@ fn Server::capabilities(self : Server) -> Json {
     ("executionPolicy", Json::boolean(true)),
     ("contextControl", Json::boolean(true)),
     ("parallelReadOnlyTools", Json::boolean(true)),
+    ("capabilityDiscovery", Json::boolean(true)),
     ("sandbox", Json::boolean(@platform.sandbox_available())),
     ("sandboxInfo", @platform.sandbox_capability_json()),
   ])
@@ -547,6 +550,10 @@ fn Server::handle_initialize(
         _ => false
       }
       self.client_host_interactions = match capabilities.get("hostInteractions") {
+        Some(True) => true
+        _ => false
+      }
+      self.client_capability_discovery = match capabilities.get("capabilityDiscovery") {
         Some(True) => true
         _ => false
       }
@@ -1023,6 +1030,12 @@ async fn Server::dispatch(
         ("uptimeMs", Json::number(uptime)),
       ]),
     )
+  }
+  if method_name == "capabilities/list" || method_name == "capabilities/get" {
+    match self.handle_capability_api(id, method_name, params) {
+      Some(response) => return response
+      None => ()
+    }
   }
   if method_name.has_prefix("job/") {
     match self.handle_job_api(id, method_name, params) {

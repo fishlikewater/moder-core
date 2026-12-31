@@ -6,6 +6,12 @@ import {
 }
 
 // Values
+pub fn offline_capabilities_report() -> String
+
+pub fn offline_diagnostics_report() -> String
+
+pub fn offline_schema_report() -> String
+
 pub async fn run_cli(Array[String]) -> Int32
 
 pub async fn run_serve_loop(@protocol.Server, async () -> String?) -> Unit

@@ -308,6 +308,41 @@ test("release verifier requires the manifest schema version and contract digests
         },
         /manifest contract mismatch.*fixtureCount/,
       ],
+      [
+        "catalog digest",
+        (manifest) => {
+          manifest.contract.catalogSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*catalogSha256/,
+      ],
+      [
+        "SDK type digest",
+        (manifest) => {
+          manifest.contract.sdkTypesSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*sdkTypesSha256/,
+      ],
+      [
+        "developer reference digest",
+        (manifest) => {
+          manifest.contract.developerReferenceSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*developerReferenceSha256/,
+      ],
+      [
+        "developer page digest",
+        (manifest) => {
+          manifest.contract.developerPageSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*developerPageSha256/,
+      ],
+      [
+        "SDK runtime digest",
+        (manifest) => {
+          manifest.contract.sdkClientSha256 = "0".repeat(64);
+        },
+        /manifest contract mismatch.*sdkClientSha256/,
+      ],
     ];
     for (const [label, mutate, expectedError] of cases) {
       const release = makeRelease(root, ["win32-x64"]);

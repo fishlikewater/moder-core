@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
-后续变更将在这里记录。
+### Added
+
+- 增加由 MBP Schema/catalog 生成的严格类型 TypeScript Host SDK，封装 stdio NDJSON、反向请求、事件订阅、断线恢复和副作用请求的 `outcome_unknown` 边界。
+- 增加 `capabilities --json`、`schema --json` 和 `doctor --offline` 离线 CLI 诊断，以及只消费本地 fixtures 的开发者 Playground。
+- 发布 manifest 追加 catalog、SDK 类型和开发者参考摘要；三平台 CI 在构建与发布校验前执行 SDK typecheck/test 和兼容矩阵。
 
 ## [v0.1.10] - 2026-12-30
 

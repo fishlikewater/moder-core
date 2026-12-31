@@ -49,6 +49,7 @@
           <a href="#architecture">架构</a>
           <a href="#quickstart">快速开始</a>
           <a href="#protocol">协议</a>
+          <a href="developers.html">开发者接入</a>
           <a href="#build">构建</a>
           <a href="#releases">版本</a>
         </nav>
@@ -218,7 +219,7 @@
                 <h3>构建与校验</h3>
                 <p>
                   Windows x64、Linux x64、macOS arm64 原生归档。每个包带 <code>manifest.json</code>、
-                  二进制 SHA-256 与契约摘要；MBP v1 包含 45 个方法/反向请求、17 个通知/取消、19 个错误码
+                  二进制 SHA-256 与契约摘要；MBP v1 包含 49 个方法/反向请求、20 个通知/取消、20 个错误码
                   和 12 份 golden fixtures。
                 </p>
               </article>
@@ -537,7 +538,7 @@ tar -xzf moder-core-0.1.10-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                 </div>
                 <div class="info-row">
                   <dt>契约快照</dt>
-                  <dd>45 个方法与反向请求、17 个通知/取消、19 个错误码、12 份 golden fixtures</dd>
+                  <dd>49 个方法与反向请求、20 个通知/取消、20 个错误码、12 份 golden fixtures</dd>
                 </div>
               </dl>
 
@@ -614,7 +615,7 @@ tar -xzf moder-core-0.1.10-darwin-arm64.tar.gz -C moder-core-darwin-arm64
                   </tr>
                   <tr>
                     <td>通知与取消</td>
-                    <td>会话与任务通知事件（含 <code>media/started</code>、<code>media/updated</code>、<code>media/completed</code>）、<code>request/cancel</code> 双向取消与 19 个稳定错误码</td>
+                    <td>会话与任务通知事件（含 <code>media/started</code>、<code>media/updated</code>、<code>media/completed</code>）、<code>request/cancel</code> 双向取消与 20 个稳定错误码</td>
                   </tr>
                 </tbody>
               </table>

@@ -88,10 +88,6 @@ test("build info and version checks stay deterministic and BOM-free", () => {
 test("build manifest hashes the binary, schema and fixture corpus", () => {
   const root = temporaryRoot("moder-core-manifest-");
   try {
-    writeText(root, "schema/mbp-v1.schema.json", '{"protocolVersion":"mbp/1"}\n');
-    for (let index = 0; index < 12; index += 1) {
-      writeText(root, `fixtures/mbp/case-${index}.json`, `{"index":${index}}\n`);
-    }
     const binaryPath = writeText(root, "fake-binary", "binary-content\n");
     const buildInfo = {
       version: "0.1.0",
@@ -100,7 +96,7 @@ test("build manifest hashes the binary, schema and fixture corpus", () => {
       builtAt: "2026-01-02T03:04:05.000Z",
     };
     const manifest = buildManifest({
-      root,
+      root: REPOSITORY_ROOT,
       binaryPath,
       version: "0.1.0",
       buildInfo,
@@ -115,7 +111,9 @@ test("build manifest hashes the binary, schema and fixture corpus", () => {
     assert.equal(manifest.binary, "moder-core.exe");
     assert.equal(manifest.binarySha256, sha256Buffer(Buffer.from("binary-content\n")));
     assert.equal(manifest.contract.fixtureCount, 12);
-    assert.equal(manifest.contract.fixturesSha256, hashFixtureCorpus(root).sha256);
+    assert.equal(manifest.contract.fixturesSha256, hashFixtureCorpus(REPOSITORY_ROOT).sha256);
+    assert.equal(manifest.contract.readme, "README.md");
+    assert.equal(typeof manifest.contract.sdkClientSha256, "string");
     assert.equal(manifest.commit, "unknown");
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -6,7 +6,7 @@
       "name": "initialize_ok",
       "direction": "bridge->core",
       "method": "initialize",
-      "notes": "握手成功；Core 声明 agentProfile 与 sessionToolPolicy 能力，未传入 Profile 时 agentProfileApplied 为 false；sandbox 与 sandboxInfo 为平台探测示例，协议测试按实际运行平台核对",
+      "notes": "握手成功；Bridge 显式协商 capabilityDiscovery 后可调用 capabilities/list 与 capabilities/get；未传入 Profile 时 agentProfileApplied 为 false；sandbox 与 sandboxInfo 为平台探测示例，协议测试按实际运行平台核对",
       "frame": {
         "jsonrpc": "2.0",
         "id": 1,
@@ -24,6 +24,7 @@
           "capabilities": {
             "pluginTools": true,
             "hostInteractions": true,
+            "capabilityDiscovery": true,
             "product": "moder"
           },
           "config": {
@@ -61,8 +62,9 @@
             "turnInfo": { "completionDetails": true, "idempotency": true },
             "sessionInfo": { "historyRevision": true, "rewindPreview": true },
             "runtimeInfo": { "requestTimeouts": true, "shellLimits": true, "runBudget": true, "goalUpdate": true, "goalComplete": true },
-            "sandbox": false,
-            "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
+            "capabilityDiscovery": true,
+            "sandbox": true,
+            "sandboxInfo": { "available": true, "kind": "windows-appcontainer", "reason": "" }
           },
           "agentProfileApplied": false,
           "sessionStorage": {
@@ -126,8 +128,8 @@
             "turnInfo": { "completionDetails": true, "idempotency": true },
             "sessionInfo": { "historyRevision": true, "rewindPreview": true },
             "runtimeInfo": { "requestTimeouts": true, "shellLimits": true, "runBudget": true, "goalUpdate": true, "goalComplete": true },
-            "sandbox": false,
-            "sandboxInfo": { "available": false, "kind": "windows-appcontainer", "reason": "windows_appcontainer_api_unavailable" }
+            "sandbox": true,
+            "sandboxInfo": { "available": true, "kind": "windows-appcontainer", "reason": "" }
           },
           "agentProfileApplied": true,
           "sessionStorage": {

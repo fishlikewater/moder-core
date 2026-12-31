@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>MBP v1 开发者中心 · moder-core</title>
+    <meta
+      name="description"
+      content="moder-core MBP v1 的能力地图、API 参考、无密钥接入路径和兼容回退说明。"
+    >
+    <link rel="stylesheet" href="assets/styles.css">
+    <script src="assets/developers.js" defer></script>
+    <script src="assets/playground.js" defer></script>
+  </head>
+  <body class="developer-page">
+    <a class="skip-link" href="#main">跳到主要内容</a>
+    <header class="site-header">
+      <div class="container nav-wrap">
+        <a class="brand" href="index.html" aria-label="返回 moder-core 首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M5.5 18V6l6.5 6.5L18.5 6v12"/>
+            </svg>
+          </span>
+          <span class="brand-name">moder<span>-core</span></span>
+        </a>
+        <nav class="site-nav" aria-label="开发者中心导航">
+          <a href="#capabilities">能力地图</a>
+          <a href="#quickstarts">最小路径</a>
+          <a href="#playground">离线演练</a>
+          <a href="#reference">API 参考</a>
+          <a href="index.html">项目首页</a>
+        </nav>
+        <div class="nav-actions">
+          <button class="icon-button" type="button" data-theme-toggle aria-label="切换主题">
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 14.5A8.2 8.2 0 0 1 9.5 4 8.4 8.4 0 1 0 20 14.5Z"/>
+            </svg>
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="developer-hero">
+        <div class="container developer-hero-grid">
+          <div>
+            <h1>开发者中心 · MBP v1</h1>
+            <p class="hero-summary">
+              从同一份协议注册表生成能力地图、API 参考和无密钥接入路径。
+              页面不连接模型、不读取凭证，只展示可验证的协议合同。
+            </p>
+            <div class="developer-meta" id="reference-meta" aria-live="polite">
+              正在加载协议快照…
+            </div>
+          </div>
+          <aside class="developer-callout">
+            <strong>接入原则</strong>
+            <ul>
+              <li>先 initialize，再按 capability 使用可选方法。</li>
+              <li>accepted 不是完成，以终态事件和查询为准。</li>
+              <li>失败时保留结构化错误，不自动重复副作用。</li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+
+      <section class="section" id="capabilities">
+        <div class="container">
+          <div class="section-heading">
+            <p class="eyebrow">01 · Capabilities</p>
+            <h2>能力地图</h2>
+            <p class="section-lead">
+              这是协议能力的静态索引，不代表当前 Provider、模型、平台或账户额度已经可用。
+              运行时可用性请使用已协商的 <code>capabilities/list</code> 和 <code>capabilities/get</code>。
+            </p>
+          </div>
+          <div class="developer-grid" id="capability-list" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="quickstarts">
+        <div class="container">
+          <div class="section-heading">
+            <p class="eyebrow">02 · Quick paths</p>
+            <h2>无密钥最小路径</h2>
+            <p class="section-lead">
+              先用 fixtures 演练握手、最小对话、取消与恢复的帧顺序和失败分支，再接入真实 Core。
+              所有样例都可以离线阅读。
+            </p>
+          </div>
+          <div class="quickstart-grid" id="quickstart-list"></div>
+        </div>
+      </section>
+
+      <section class="section" id="playground">
+        <div class="container">
+          <div class="section-heading">
+            <p class="eyebrow">03 · Offline Playground</p>
+            <h2>离线协议演练</h2>
+            <p class="section-lead">
+              只加载仓库内的 MBP fixture，不连接模型、不读取凭证、不执行命令。
+              输入 JSON 后可定位信封错误并查看初始化样例。
+            </p>
+          </div>
+          <div class="playground-card">
+            <label class="search-field" for="playground-input">
+              <span>MBP 帧或 fixture JSON</span>
+              <textarea id="playground-input" rows="8" spellcheck="false">{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocolVersion": "mbp/1"
+  }
+}</textarea>
+            </label>
+            <div class="playground-actions">
+              <button class="button" type="button" data-playground-run>离线校验</button>
+              <button class="button button-secondary" type="button" data-playground-load>加载 initialize fixture</button>
+            </div>
+            <pre id="playground-output" class="playground-output" role="status" aria-live="polite">等待本地演练…</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="reference">
+        <div class="container">
+          <div class="section-heading">
+            <p class="eyebrow">04 · Reference</p>
+            <h2>API 参考</h2>
+            <p class="section-lead">
+              搜索方法、事件和错误码。参数与结果引用 MBP Schema；样例链接到对应 fixture。
+            </p>
+          </div>
+          <div class="developer-toolbar">
+            <label class="search-field">
+              <span>搜索协议条目</span>
+              <input id="reference-search" type="search" placeholder="例如 turn/start、取消、媒体" autocomplete="off">
+            </label>
+            <label class="select-field">
+              <span>类别</span>
+              <select id="reference-kind">
+                <option value="all">全部</option>
+                <option value="methods">方法</option>
+                <option value="events">事件</option>
+                <option value="errors">错误</option>
+              </select>
+            </label>
+          </div>
+          <div class="developer-reference-layout">
+            <div id="reference-list" class="reference-list" aria-live="polite"></div>
+            <article id="reference-detail" class="reference-detail" aria-live="polite">
+              <p class="empty-state">选择左侧条目查看详细合同。</p>
+            </article>
+          </div>
+          <div id="reference-status" class="developer-status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="fallbacks">
+        <div class="container">
+          <div class="section-heading">
+            <p class="eyebrow">05 · Compatibility</p>
+            <h2>回退与兼容</h2>
+            <p class="section-lead">能力不存在、未协商或暂时不可用时，Host 应保持可解释、可恢复和 fail-closed。</p>
+          </div>
+          <div class="developer-grid" id="fallback-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>moder-core · MBP v1</span>
+        <a href="index.html">返回项目首页</a>
+      </div>
+    </footer>
+  </body>
+</html>

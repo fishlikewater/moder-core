@@ -135,6 +135,56 @@ fn doctor_report(
   "\"}}"
 }
 
+fn json_string_array(values : Array[String]) -> String {
+  values.map(fn(value) { Json::string(value).stringify() }).join(",").to_string()
+}
+
+pub fn offline_capabilities_report() -> String {
+  let methods = @protocol.catalog_methods.map(fn(entry) { entry.name })
+  let events = @protocol.catalog_events.map(fn(entry) { entry.name })
+  "{\"protocolVersion\":" +
+  Json::string(@protocol.catalog_protocol_version).stringify() +
+  ",\"catalogVersion\":" +
+  @protocol.catalog_version.to_string() +
+  ",\"offline\":true,\"capabilities\":[{\"name\":\"protocol\",\"supported\":true,\"available\":true,\"reason\":\"\",\"methods\":[" +
+  json_string_array(methods) +
+  "],\"events\":[" +
+  json_string_array(events) +
+  "]}]}"
+}
+
+pub fn offline_schema_report() -> String {
+  let methods = @protocol.catalog_methods.map(fn(entry) { entry.name })
+  let events = @protocol.catalog_events.map(fn(entry) { entry.name })
+  let errors = @protocol.catalog_errors.map(fn(entry) { entry.code.to_string() })
+  "{\"protocolVersion\":" +
+  Json::string(@protocol.catalog_protocol_version).stringify() +
+  ",\"catalogVersion\":" +
+  @protocol.catalog_version.to_string() +
+  ",\"offline\":true" +
+  ",\"schemaSha256\":" +
+  Json::string(@protocol.catalog_schema_sha256).stringify() +
+  ",\"methods\":[" +
+  json_string_array(methods) +
+  "],\"events\":[" +
+  json_string_array(events) +
+  "],\"errorCodes\":[" +
+  errors.join(",").to_string() +
+  "]}"
+}
+
+pub fn offline_diagnostics_report() -> String {
+  "{\"ok\":true,\"offline\":true,\"protocolVersion\":" +
+  Json::string(@protocol.protocol_version).stringify() +
+  ",\"sandbox\":{\"available\":" +
+  @platform.sandbox_available().to_string() +
+  ",\"reason\":" +
+  Json::string(@platform.sandbox_unavailable_reason()).stringify() +
+  "},\"sessionRootConfigured\":" +
+  session_root_is_explicit().to_string() +
+  ",\"network\":\"not_used\",\"credentials\":\"not_read\",\"commands\":\"not_executed\"}"
+}
+
 pub async fn run_serve_loop(
   server : @protocol.Server,
   read_line : async () -> String?,
@@ -279,6 +329,10 @@ pub async fn run_cli(argv : Array[String]) -> Int32 {
     return 0
   }
   if command == "doctor" {
+    if arg_at(argv, 2) == "--offline" {
+      @stdio.stdout.text.write(offline_diagnostics_report() + "\n")
+      return 0
+    }
     let version = @platform.build_version
     let platform = host_platform()
     let arch = host_arch()
@@ -288,8 +342,24 @@ pub async fn run_cli(argv : Array[String]) -> Int32 {
     )
     return 0
   }
+  if command == "capabilities" {
+    if arg_at(argv, 2) != "--json" {
+      @stdio.stderr.text.write("moder-core: capabilities requires --json\n")
+      return 2
+    }
+    @stdio.stdout.text.write(offline_capabilities_report() + "\n")
+    return 0
+  }
+  if command == "schema" {
+    if arg_at(argv, 2) != "--json" {
+      @stdio.stderr.text.write("moder-core: schema requires --json\n")
+      return 2
+    }
+    @stdio.stdout.text.write(offline_schema_report() + "\n")
+    return 0
+  }
   @stdio.stderr.text.write(
-    "usage: moder-core <serve --stdio | version | doctor>\n",
+    "usage: moder-core <serve --stdio | version | doctor [--offline] | capabilities --json | schema --json>\n",
   )
   2
 }

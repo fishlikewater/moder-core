@@ -40,7 +40,7 @@
         "protocolVersion": { "const": "mbp/1" }, "clientInfo": { "$ref": "#/$defs/identity" },
         "workspace": { "type": "object", "properties": { "id": { "$ref": "#/$defs/text" }, "root": { "$ref": "#/$defs/nonBlank" } } },
         "capabilities": { "type": "object", "properties": {
-          "pluginTools": { "type": "boolean" }, "hostInteractions": { "type": "boolean" }, "product": { "type": "string" }
+          "pluginTools": { "type": "boolean" }, "hostInteractions": { "type": "boolean" }, "capabilityDiscovery": { "type": "boolean" }, "product": { "type": "string" }
         } },
         "config": { "type": "object", "properties": { "language": { "type": "string" } } },
         "agentProfile": { "$ref": "#/$defs/profile" }
@@ -60,6 +60,7 @@
             "agentProfile": { "type": "boolean" }, "sessionToolPolicy": { "type": "boolean" },
             "jobs": { "type": "boolean" }, "executionPolicy": { "type": "boolean" }, "contextControl": { "type": "boolean" },
             "parallelReadOnlyTools": { "type": "boolean" }, "sandbox": { "type": "boolean" },
+            "capabilityDiscovery": { "type": "boolean" },
             "turnInfo": { "type": "object", "properties": { "completionDetails": { "type": "boolean" }, "idempotency": { "type": "boolean" } } },
             "sessionInfo": { "type": "object", "properties": { "historyRevision": { "type": "boolean" }, "rewindPreview": { "type": "boolean" } } },
             "runtimeInfo": { "type": "object", "properties": { "requestTimeouts": { "type": "boolean" }, "shellLimits": { "type": "boolean" }, "runBudget": { "type": "boolean" }, "goalUpdate": { "type": "boolean" }, "goalComplete": { "type": "boolean" } } },
@@ -165,6 +166,36 @@
                 "optionsSchema": { "type": "object", "maxProperties": 16, "additionalProperties": { "$ref": "#/$defs/mediaOptionConstraint" } }
               } } } } } }
       }
+    },
+    "capability": {
+      "type": "object", "required": ["name", "supported", "available", "reason", "sources", "scope", "methods", "constraints"], "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/nonBlank", "maxLength": 64 },
+        "supported": { "type": "boolean" }, "available": { "type": "boolean" },
+        "reason": { "type": "string", "maxLength": 128 },
+        "sources": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/nonBlank", "maxLength": 64 } },
+        "scope": { "enum": ["core", "runtime", "platform", "session", "model"] },
+        "methods": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/nonBlank", "maxLength": 128 } },
+        "constraints": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/nonBlank", "maxLength": 256 } }
+      },
+      "allOf": [
+        { "if": { "properties": { "supported": { "const": false } } }, "then": { "properties": { "available": { "const": false } } } },
+        { "if": { "properties": { "available": { "const": true } } }, "then": { "properties": { "reason": { "const": "" } } } },
+        { "if": { "properties": { "available": { "const": false } } }, "then": { "properties": { "reason": { "minLength": 1 } } } }
+      ]
+    },
+    "capabilityList": {
+      "type": "object", "required": ["capabilities", "hasMore"], "additionalProperties": false, "properties": {
+        "capabilities": { "type": "array", "items": { "$ref": "#/$defs/capability" } },
+        "nextCursor": { "$ref": "#/$defs/nonBlank" }, "hasMore": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "properties": { "hasMore": { "const": true } } }, "then": { "required": ["nextCursor"] } },
+        { "if": { "properties": { "hasMore": { "const": false } } }, "then": { "properties": { "nextCursor": false } } }
+      ]
+    },
+    "capabilityGet": {
+      "type": "object", "required": ["capability"], "additionalProperties": false, "properties": { "capability": { "$ref": "#/$defs/capability" } }
     },
     "mediaImage": {
       "type": "object", "required": ["artifactPath", "mimeType", "sizeBytes"],
@@ -619,6 +650,8 @@
         { "properties": { "method": { "const": "server/ping" }, "result": { "type": "object", "required": ["now"], "properties": { "now": { "$ref": "#/$defs/count" } } } } },
         { "properties": { "method": { "const": "server/info" }, "result": { "$ref": "#/$defs/server", "type": "object", "required": ["uptimeMs"], "properties": { "uptimeMs": { "$ref": "#/$defs/count" } } } } },
         { "properties": { "method": { "const": "server/shutdown" }, "params": { "type": "object", "properties": { "reason": { "type": "string" } } }, "result": { "type": "object" } } },
+        { "properties": { "method": { "const": "capabilities/list" }, "params": { "type": "object", "additionalProperties": false, "properties": { "cursor": { "$ref": "#/$defs/nonBlank" }, "limit": { "type": "integer", "minimum": 1, "maximum": 64 } } }, "result": { "$ref": "#/$defs/capabilityList" } } },
+        { "properties": { "method": { "const": "capabilities/get" }, "params": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "$ref": "#/$defs/nonBlank" }, "sessionId": { "$ref": "#/$defs/text" }, "model": { "type": "object", "additionalProperties": false, "required": ["providerId", "modelId"], "properties": { "providerId": { "$ref": "#/$defs/text" }, "modelId": { "$ref": "#/$defs/text" } } } } }, "result": { "$ref": "#/$defs/capabilityGet" } } },
         { "properties": { "method": { "const": "config/providers/set" },
           "params": { "type": "object", "required": ["providers"], "properties": { "providers": { "type": "array", "items": { "$ref": "#/$defs/provider" } } } },
           "result": { "$ref": "#/$defs/applied", "type": "object", "required": ["providers"], "properties": { "providers": { "$ref": "#/$defs/names" } } } } },

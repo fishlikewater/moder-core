@@ -71,7 +71,9 @@ jobs:
           fi
 
       - name: Check
-        run: moon check --target native --deny-warn
+        run: |
+          node scripts/generate-mbp.mjs --check
+          moon check --target native --deny-warn
 
       - name: Verify platform sandbox test registration
         if: runner.os != 'Windows'
@@ -152,11 +154,19 @@ jobs:
         run: |
           node -e "require('node:fs').rmSync('dist', { recursive: true, force: true })"
 
+      - name: Install TypeScript SDK dependencies
+        run: npm --prefix sdk/typescript ci
+
+      - name: Verify TypeScript SDK
+        run: |
+          npm --prefix sdk/typescript run typecheck
+          npm --prefix sdk/typescript test
+
       - name: Build package
         run: node scripts/build.mjs --json
 
       - name: Test build scripts
-        run: node --test scripts/test/build.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs
+        run: node --test scripts/test/build.test.mjs scripts/test/generate-mbp.test.mjs scripts/test/verify-release.test.mjs scripts/test/live-provider-test.test.mjs scripts/test/mbp-compat.test.mjs scripts/test/mbp-diagnostics.test.mjs scripts/test/mbp-docs.test.mjs
 
       - name: Verify platform smoke test and package contract
         run: node scripts/verify-release.mjs --dir dist --current

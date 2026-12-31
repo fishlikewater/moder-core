@@ -1,0 +1,394 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildCatalog,
+  checkGenerated,
+  generatedPaths,
+  renderCatalog,
+  renderCatalogMoonbit,
+  writeGenerated,
+} from "../generate-mbp.mjs";
+
+const REPOSITORY_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
+
+function temporaryRoot(prefix) {
+  return mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function copySources(root) {
+  mkdirSync(path.join(root, "schema"), { recursive: true });
+  mkdirSync(path.join(root, "fixtures", "mbp"), { recursive: true });
+  mkdirSync(path.join(root, "docs", "assets"), { recursive: true });
+  cpSync(
+    path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"),
+    path.join(root, "schema", "mbp-v1.schema.json"),
+  );
+  for (const name of ["developers.html", "index.html"]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "docs", name),
+      path.join(root, "docs", name),
+    );
+  }
+  cpSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "developers.js"),
+    path.join(root, "docs", "assets", "developers.js"),
+  );
+  cpSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "playground.js"),
+    path.join(root, "docs", "assets", "playground.js"),
+  );
+  cpSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"),
+    path.join(root, "docs", "assets", "styles.css"),
+  );
+  for (const name of [
+    "config.json",
+    "envelopes.json",
+    "errors.json",
+    "events.json",
+    "goal.json",
+    "initialize.json",
+    "media.json",
+    "reverse-requests.json",
+    "server.json",
+    "session.json",
+    "turn.json",
+    "workflow.json",
+  ]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "fixtures", "mbp", name),
+      path.join(root, "fixtures", "mbp", name),
+    );
+  }
+}
+
+test("MBP catalog is deterministic and covers schema methods, events, errors", () => {
+  const first = buildCatalog(REPOSITORY_ROOT);
+  const second = buildCatalog(REPOSITORY_ROOT);
+  const schema = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"), {
+      encoding: "utf8",
+    }),
+  );
+  const schemaMethodNames = new Set(
+    schema.$defs.method.oneOf.flatMap((branch) => {
+      const method = branch.properties?.method;
+      if (typeof method?.const === "string") {
+        return [method.const];
+      }
+      return method?.enum || [];
+    }),
+  );
+  const expectedMethodNames = [...schemaMethodNames].sort();
+  const expectedEventNames = schema.$defs.notification.allOf
+    .map((branch) => branch.if?.properties?.method?.const)
+    .sort();
+  const expectedErrorCodes = [...schema.$defs.error.properties.code.enum].sort(
+    (left, right) => left - right,
+  );
+  const expectedReverseNames = expectedMethodNames.filter((name) => name.startsWith("host/"));
+  assert.equal(renderCatalog(first), renderCatalog(second));
+  assert.equal(renderCatalogMoonbit(first), renderCatalogMoonbit(second));
+  assert.equal(first.protocolVersion, "mbp/1");
+  assert.equal(first.methods.length, schemaMethodNames.size);
+  assert.equal(first.events.length, schema.$defs.notification.allOf.length);
+  assert.equal(first.errors.length, schema.$defs.error.properties.code.enum.length);
+  assert.deepEqual(first.methods.map((method) => method.name), expectedMethodNames);
+  assert.deepEqual(first.events.map((event) => event.name), expectedEventNames);
+  assert.deepEqual(first.errors.map((error) => error.code), expectedErrorCodes);
+  assert.deepEqual(
+    first.reverseRequests.map((request) => request.name),
+    expectedReverseNames,
+  );
+  assert.equal(
+    first.errors.find((error) => error.code === -32600).examples.length > 0,
+    true,
+  );
+  assert.equal(first.methods.some((method) => method.name === "goal/update"), true);
+  assert.equal(first.methods.some((method) => method.name === "host/tool/invoke"), true);
+  assert.equal(first.events.some((event) => event.name === "media/completed"), true);
+  assert.equal(first.errors.some((error) => error.code === -32014), true);
+  assert.equal(first.negativeExamples.some((example) => example.case === "invalid_request"), true);
+  assert.equal(first.negativeExamples.some((example) => example.case === "method_not_found"), true);
+});
+
+test("generated public references redact sensitive fixture keys and URLs", () => {
+  const catalog = readFileSync(
+    path.join(REPOSITORY_ROOT, "schema", "mbp-catalog.json"),
+    { encoding: "utf8" },
+  );
+  const reference = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "mbp-reference.generated.json"),
+    { encoding: "utf8" },
+  );
+  for (const text of [catalog, reference]) {
+    assert.doesNotMatch(text, /"(?:baseUrl|url|objective|providerOptions)"\s*:/i);
+    assert.doesNotMatch(text, /https?:\/\//i);
+  }
+});
+
+test("MBP catalog generation detects duplicate schema methods and dangling fixture methods", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-");
+  try {
+    copySources(root);
+    const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
+    const schema = JSON.parse(readFileSync(schemaPath, { encoding: "utf8" }));
+    schema.$defs.method.oneOf.push(schema.$defs.method.oneOf[0]);
+    writeFileSync(schemaPath, JSON.stringify(schema, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /duplicate method/);
+
+    const cleanRoot = temporaryRoot("moder-core-mbp-catalog-clean-");
+    try {
+      copySources(cleanRoot);
+      const fixturePath = path.join(cleanRoot, "fixtures", "mbp", "goal.json");
+      const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+      fixture.cases[0].frame.method = "unknown/not-in-schema";
+      fixture.cases[0].response = { jsonrpc: "2.0", id: 1, result: {} };
+      writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+      assert.throws(() => buildCatalog(cleanRoot), /unknown method/);
+    } finally {
+      rmSync(cleanRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects dangling references and direction drift", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-contract-");
+  try {
+    copySources(root);
+    const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
+    const schema = JSON.parse(readFileSync(schemaPath, { encoding: "utf8" }));
+    schema.$defs.method.oneOf[0].properties.result.$ref = "#/$defs/missing";
+    writeFileSync(schemaPath, JSON.stringify(schema, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /dangling schema reference/);
+
+    const directionRoot = temporaryRoot("moder-core-mbp-catalog-direction-");
+    try {
+      copySources(directionRoot);
+      const fixturePath = path.join(directionRoot, "fixtures", "mbp", "reverse-requests.json");
+      const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+      const item = fixture.cases.find((entry) => entry.name === "host_tool_list");
+      item.direction = "bridge->core";
+      writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+      assert.throws(() => buildCatalog(directionRoot), /direction mismatch/);
+    } finally {
+      rmSync(directionRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects fixture frames or responses that violate the schema", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-invalid-fixture-");
+  try {
+    copySources(root);
+    const fixturePath = path.join(root, "fixtures", "mbp", "goal.json");
+    const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+    const item = fixture.cases.find((entry) => entry.name === "goal_set");
+    item.response.result = {};
+    writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /frame\/response pair does not satisfy MBP schema/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects mismatched request and response ids", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-id-pair-");
+  try {
+    copySources(root);
+    const fixturePath = path.join(root, "fixtures", "mbp", "goal.json");
+    const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+    const item = fixture.cases.find((entry) => entry.name === "goal_set");
+    item.response.id = 999;
+    writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /response id does not match frame id/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects request cases without responses", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-missing-response-");
+  try {
+    copySources(root);
+    const fixturePath = path.join(root, "fixtures", "mbp", "goal.json");
+    const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+    const item = fixture.cases.find((entry) => entry.name === "goal_set");
+    delete item.response;
+    writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /request with id is missing a response/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects duplicate fixture cases and method notification collisions", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-duplicates-");
+  try {
+    copySources(root);
+    const fixturePath = path.join(root, "fixtures", "mbp", "goal.json");
+    const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+    fixture.cases[1].name = fixture.cases[0].name;
+    writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /duplicate fixture case name/);
+
+    const collisionRoot = temporaryRoot("moder-core-mbp-catalog-collision-");
+    try {
+      copySources(collisionRoot);
+      const schemaPath = path.join(collisionRoot, "schema", "mbp-v1.schema.json");
+      const schema = JSON.parse(readFileSync(schemaPath, { encoding: "utf8" }));
+      schema.$defs.notification.allOf[0].if.properties.method.const = "initialize";
+      writeFileSync(schemaPath, JSON.stringify(schema, null, 2) + "\n", { encoding: "utf8" });
+      assert.throws(() => buildCatalog(collisionRoot), /method and notification share a name/);
+    } finally {
+      rmSync(collisionRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("MBP catalog rejects nested dangling refs and invalid fixture metadata", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-metadata-");
+  try {
+    copySources(root);
+    const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
+    const schema = JSON.parse(readFileSync(schemaPath, { encoding: "utf8" }));
+    schema.$defs.goal.properties.objective.$ref = "#/$defs/missingNested";
+    writeFileSync(schemaPath, JSON.stringify(schema, null, 2) + "\n", { encoding: "utf8" });
+    assert.throws(() => buildCatalog(root), /dangling schema reference/);
+
+    const versionRoot = temporaryRoot("moder-core-mbp-catalog-version-");
+    try {
+      copySources(versionRoot);
+      const fixturePath = path.join(versionRoot, "fixtures", "mbp", "goal.json");
+      const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+      fixture.protocolVersion = "mbp/2";
+      writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+      assert.throws(() => buildCatalog(versionRoot), /unsupported protocolVersion/);
+    } finally {
+      rmSync(versionRoot, { recursive: true, force: true });
+    }
+
+    const directionRoot = temporaryRoot("moder-core-mbp-catalog-metadata-direction-");
+    try {
+      copySources(directionRoot);
+      const fixturePath = path.join(directionRoot, "fixtures", "mbp", "goal.json");
+      const fixture = JSON.parse(readFileSync(fixturePath, { encoding: "utf8" }));
+      fixture.cases[0].direction = "invalid-direction";
+      writeFileSync(fixturePath, JSON.stringify(fixture, null, 2) + "\n", { encoding: "utf8" });
+      assert.throws(() => buildCatalog(directionRoot), /invalid direction/);
+    } finally {
+      rmSync(directionRoot, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generated catalog files are checked for drift", () => {
+  const root = temporaryRoot("moder-core-mbp-catalog-output-");
+  try {
+    copySources(root);
+    writeGenerated(root);
+    assert.equal(checkGenerated(root).ok, true);
+    const paths = generatedPaths(root);
+    writeFileSync(paths.catalog, `${readFileSync(paths.catalog, { encoding: "utf8" })} `, {
+      encoding: "utf8",
+    });
+    const checked = checkGenerated(root);
+    assert.equal(checked.ok, false);
+    assert.deepEqual(checked.stale, ["schema/mbp-catalog.json"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generated TypeScript types retain object fields and reject invalid field types", () => {
+  const generated = readFileSync(
+    path.join(REPOSITORY_ROOT, "sdk", "typescript", "src", "types.generated.ts"),
+    { encoding: "utf8" },
+  );
+  assert.match(generated, /export type Schema_capability = \{\s+"name": Schema_nonBlank;/);
+  assert.doesNotMatch(generated, /Schema_capability = JsonValue/);
+
+  const sdkRoot = path.join(REPOSITORY_ROOT, "sdk", "typescript");
+  const compiler = path.join(
+    sdkRoot,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "tsc.cmd" : "tsc",
+  );
+  assert.equal(existsSync(compiler), true, "TypeScript compiler must be installed");
+  const root = mkdtempSync(path.join(sdkRoot, ".tmp-generated-types-"));
+  const config = path.join(root, "tsconfig.json");
+  const source = path.join(root, "input.ts");
+  try {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        files: ["input.ts"],
+      }),
+      { encoding: "utf8" },
+    );
+    const valid = `import type { Schema_capability } from "../src/types.generated.js";
+const capability: Schema_capability = {
+  name: "protocol",
+  supported: true,
+  available: true,
+  reason: "",
+  sources: [],
+  scope: "core",
+  methods: [],
+  constraints: [],
+};
+void capability;
+`;
+    writeFileSync(source, valid, { encoding: "utf8" });
+    const spawnOptions = {
+      cwd: root,
+      encoding: "utf8",
+      shell: process.platform === "win32",
+    };
+    const validResult = spawnSync(compiler, ["-p", config], spawnOptions);
+    assert.equal(validResult.status, 0, validResult.stderr);
+
+    writeFileSync(source, valid.replace("supported: true", 'supported: "yes"'), {
+      encoding: "utf8",
+    });
+    const invalidResult = spawnSync(compiler, ["-p", config], spawnOptions);
+    assert.notEqual(invalidResult.status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

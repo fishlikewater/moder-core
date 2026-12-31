@@ -570,6 +570,47 @@ async test "request options schema distinguishes named tools and structured form
   }
 }
 
+async test "capability schema rejects contradictory states and unknown result fields" {
+  let root = @json.parse(@fs.read_text(schema_test_locate()))
+  let definitions = schema_test_field(root, "$defs")
+  let capability = schema_test_field(definitions, "capability")
+  let valid : Json = {
+    "name": "sandbox",
+    "supported": true,
+    "available": false,
+    "reason": "sandbox_unavailable",
+    "sources": ["platform"],
+    "scope": "platform",
+    "methods": ["workspace/configure"],
+    "constraints": ["unsupported platforms fail closed"],
+  }
+  @test.assert_eq(schema_test_valid(root, capability, valid, "capability"), true)
+  let contradictory : Json = {
+    "name": "sandbox",
+    "supported": false,
+    "available": true,
+    "reason": "",
+    "sources": ["platform"],
+    "scope": "platform",
+    "methods": [],
+    "constraints": [],
+  }
+  @test.assert_eq(schema_test_valid(root, capability, contradictory, "capability"), false)
+  let unknown_field : Json = {
+    "capabilities": [],
+    "hasMore": false,
+    "extra": true,
+  }
+  let list_schema = schema_test_field(definitions, "capabilityList")
+  @test.assert_eq(schema_test_valid(root, list_schema, unknown_field, "capabilityList"), false)
+  let missing_cursor : Json = { "capabilities": [], "hasMore": true }
+  @test.assert_eq(schema_test_valid(root, list_schema, missing_cursor, "capabilityList"), false)
+  let stale_cursor : Json = {
+    "capabilities": [], "hasMore": false, "nextCursor": "2",
+  }
+  @test.assert_eq(schema_test_valid(root, list_schema, stale_cursor, "capabilityList"), false)
+}
+
 async test "schema accepts legacy image models and validates actual media frames" {
   let schema_path = schema_test_locate()
   let root = try @json.parse(@fs.read_text(schema_path)) catch {

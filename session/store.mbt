@@ -433,6 +433,34 @@ pub async fn SessionStore::ensure_loaded(self : SessionStore) -> Unit {
   self.ensure_loaded_unlocked()
 }
 
+pub async fn SessionStore::load_meta(
+  self : SessionStore,
+  session_id : String,
+) -> SessionMeta? {
+  if !is_safe_session_id(session_id) {
+    return None
+  }
+  self.lock.acquire()
+  defer { self.lock.release() }
+  match self.sessions.get(session_id) {
+    Some(meta) => return Some(meta)
+    None => ()
+  }
+  let path = self.meta_path(session_id)
+  let exists = try @fs.exists(@platform.to_os_path(path)) catch { _ => false }
+  if !exists {
+    return None
+  }
+  let text = try @fs.read_text(@platform.to_os_path(path)) catch { _ => return None }
+  match parse_session_meta(text) {
+    Some(meta) if meta.session_id == session_id => {
+      self.sessions.set(session_id, meta)
+      Some(meta)
+    }
+    _ => None
+  }
+}
+
 async fn SessionStore::record_job_snapshots_impl(
   self : SessionStore,
   updates : Array[JobSnapshotUpdate],

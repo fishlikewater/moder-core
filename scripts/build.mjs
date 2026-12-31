@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeBuildInfo } from "./build-info.mjs";
+import { checkGenerated } from "./generate-mbp.mjs";
 import { checkVersion } from "./version-check.mjs";
 import { packCorePackage, sha256Buffer, unpackCorePackage } from "./package-format.mjs";
 
@@ -163,14 +164,48 @@ export function hashFixtureCorpus(root) {
 }
 
 export function releaseContract(root) {
-  const schemaPath = path.join(root, "schema", "mbp-v1.schema.json");
-  if (!existsSync(schemaPath)) {
-    throw new Error(`MBP schema not found: ${schemaPath}`);
+  const generated = checkGenerated(root);
+  if (!generated.ok) {
+    throw new Error(`MBP generated files are stale: ${generated.stale.join(", ")}`);
+  }
+  const requiredContracts = [
+    ["schema", "schema/mbp-v1.schema.json"],
+    ["catalog", "schema/mbp-catalog.json"],
+    ["sdkTypes", "sdk/typescript/src/types.generated.ts"],
+    ["developerReference", "docs/assets/mbp-reference.generated.json"],
+    ["readme", "README.md"],
+    ["changelog", "CHANGELOG.md"],
+    ["fixtureReadme", "fixtures/mbp/README.md"],
+    ["developerPage", "docs/developers.html"],
+    ["developerScript", "docs/assets/developers.js"],
+    ["playgroundScript", "docs/assets/playground.js"],
+    ["siteStyles", "docs/assets/styles.css"],
+    ["siteIndex", "docs/index.html"],
+    ["sdkPackage", "sdk/typescript/package.json"],
+    ["sdkLockfile", "sdk/typescript/package-lock.json"],
+    ["sdkTsconfig", "sdk/typescript/tsconfig.json"],
+    ["sdkReadme", "sdk/typescript/README.md"],
+    ["sdkQuickstart", "sdk/typescript/examples/quickstart.ts"],
+    ["sdkTest", "sdk/typescript/test/client.test.mjs"],
+    ["sdkClient", "sdk/typescript/src/client.ts"],
+    ["sdkTransport", "sdk/typescript/src/transport.ts"],
+  ];
+  const files = new Map();
+  for (const [key, relativePath] of requiredContracts) {
+    const file = path.join(root, relativePath);
+    if (!existsSync(file)) {
+      throw new Error(`MBP contract file not found: ${relativePath}`);
+    }
+    files.set(key, { relativePath, content: readFileSync(file) });
   }
   const fixtures = hashFixtureCorpus(root);
+  const contract = {};
+  for (const [key] of requiredContracts) {
+    contract[key] = files.get(key).relativePath;
+    contract[`${key}Sha256`] = sha256Buffer(files.get(key).content);
+  }
   return {
-    schema: "schema/mbp-v1.schema.json",
-    schemaSha256: sha256Buffer(readFileSync(schemaPath)),
+    ...contract,
     fixtures: "fixtures/mbp",
     fixturesSha256: fixtures.sha256,
     fixtureCount: fixtures.files,

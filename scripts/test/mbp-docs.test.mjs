@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildCatalog,
+  buildDeveloperReference,
+  checkGenerated,
+  generatedPaths,
+  renderDeveloperReference,
+  validateDeveloperPageSources,
+  writeGenerated,
+} from "../generate-mbp.mjs";
+
+const REPOSITORY_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
+
+function temporaryRoot(prefix) {
+  return mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function copySources(root) {
+  mkdirSync(path.join(root, "schema"), { recursive: true });
+  mkdirSync(path.join(root, "fixtures", "mbp"), { recursive: true });
+  mkdirSync(path.join(root, "docs", "assets"), { recursive: true });
+  cpSync(
+    path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"),
+    path.join(root, "schema", "mbp-v1.schema.json"),
+  );
+  for (const name of ["developers.html", "index.html"]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "docs", name),
+      path.join(root, "docs", name),
+    );
+  }
+  for (const name of ["developers.js", "playground.js", "styles.css"]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "docs", "assets", name),
+      path.join(root, "docs", "assets", name),
+    );
+  }
+  for (const name of [
+    "config.json",
+    "envelopes.json",
+    "errors.json",
+    "events.json",
+    "goal.json",
+    "initialize.json",
+    "media.json",
+    "reverse-requests.json",
+    "server.json",
+    "session.json",
+    "turn.json",
+    "workflow.json",
+  ]) {
+    cpSync(
+      path.join(REPOSITORY_ROOT, "fixtures", "mbp", name),
+      path.join(root, "fixtures", "mbp", name),
+    );
+  }
+}
+
+test("developer reference is a complete deterministic projection of the MBP catalog", () => {
+  const catalog = buildCatalog(REPOSITORY_ROOT);
+  const first = buildDeveloperReference(catalog);
+  const second = buildDeveloperReference(catalog);
+
+  assert.equal(renderDeveloperReference(first), renderDeveloperReference(second));
+  assert.equal(first.protocolVersion, "mbp/1");
+  assert.equal(first.source.catalogPath, "schema/mbp-catalog.json");
+  assert.equal(first.methods.length, catalog.methods.length);
+  assert.equal(first.events.length, catalog.events.length);
+  assert.equal(first.errors.length, catalog.errors.length);
+  assert.deepEqual(
+    first.methods.map((entry) => entry.name),
+    catalog.methods.map((entry) => entry.name),
+  );
+  assert.deepEqual(
+    first.events.map((entry) => entry.name),
+    catalog.events.map((entry) => entry.name),
+  );
+  assert.deepEqual(
+    first.errors.map((entry) => entry.code),
+    catalog.errors.map((entry) => entry.code),
+  );
+  assert.ok(first.capabilities.some((entry) => entry.id === "capability-discovery"));
+  assert.ok(first.quickstarts.some((entry) => entry.id === "minimal-conversation"));
+  assert.ok(first.fallbacks.some((entry) => entry.id === "old-core"));
+  const expectedErrorTitles = new Map([
+    [-32006, "模型配置无效"],
+    [-32007, "工具调用失败"],
+    [-32009, "请求负载过大"],
+    [-32010, "资源繁忙"],
+    [-32011, "请求被 Hook 阻断"],
+    [-32013, "媒体任务不存在"],
+  ]);
+  for (const [code, title] of expectedErrorTitles) {
+    assert.equal(first.errors.find((entry) => entry.code === code)?.title, title);
+  }
+  for (const method of first.methods) {
+    assert.ok(method.prerequisites.length > 0);
+    assert.ok(method.fallback.length > 0);
+    assert.ok(Array.isArray(method.errorRefs));
+    assert.ok(method.constraints.length > 0);
+    assert.ok(Array.isArray(method.examples));
+  }
+});
+
+test("generated developer reference participates in drift checking", () => {
+  const root = temporaryRoot("moder-core-mbp-docs-output-");
+  try {
+    copySources(root);
+    writeGenerated(root);
+    const paths = generatedPaths(root);
+    assert.equal(existsSync(paths.reference), true);
+    assert.equal(checkGenerated(root).ok, true);
+    writeFileSync(
+      paths.reference,
+      `${readFileSync(paths.reference, { encoding: "utf8" })} `,
+      { encoding: "utf8" },
+    );
+    const checked = checkGenerated(root);
+    assert.equal(checked.ok, false);
+    assert.ok(checked.stale.includes("docs/assets/mbp-reference.generated.json"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("developer page is offline, linked to the generated reference, and exposes fallback states", () => {
+  const page = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "developers.html"),
+    { encoding: "utf8" },
+  );
+  const script = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "developers.js"),
+    { encoding: "utf8" },
+  );
+  assert.match(page, /assets\/developers\.js/);
+  assert.match(script, /assets\/mbp-reference\.generated\.json/);
+  assert.match(page, /能力地图/);
+  assert.match(page, /最小对话/);
+  assert.match(page, /回退/);
+  const hero = page.match(/<section class="developer-hero">([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(hero);
+  assert.match(hero, /<h1>开发者中心 · MBP v1<\/h1>/);
+  assert.doesNotMatch(hero, /class="eyebrow"/);
+  assert.doesNotMatch(page, /https?:\/\//);
+  const referenceUrlMatch = script.match(/const referenceUrl = "([^"]+)";/);
+  assert.ok(referenceUrlMatch);
+  assert.match(referenceUrlMatch[1], /^assets\/[A-Za-z0-9._-]+\.json$/);
+  assert.match(script, /fetch\(localReferenceUrl\(referenceUrl\),/);
+  assert.match(script, /const fixtureHref = \(fixture\) =>/);
+  assert.match(script, /return `\.\.\/fixtures\/mbp\/\$\{encodeURIComponent\(fixture\)\}`;/);
+  assert.doesNotMatch(script, /\bfetch\s*\(\s*["'`](?!assets\/mbp-reference\.generated\.json)/);
+  assert.doesNotMatch(script, /\b(?:child_process|exec|spawn|shell)\b/i);
+  assert.doesNotMatch(script, /\b(?:apiKey|Authorization|Bearer)\b/);
+  assert.match(script, /加载失败/);
+  assert.match(script, /没有匹配结果/);
+  assert.match(script, /错误引用/);
+  assert.match(script, /错误样例/);
+  assert.match(script, /约束/);
+  assert.doesNotThrow(() => validateDeveloperPageSources(REPOSITORY_ROOT));
+  for (const url of [...page.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((match) => match[1])) {
+    assert.doesNotMatch(url, /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/|\/)/);
+    assert.doesNotMatch(url, /(?:^|\/)\.\.(?:\/|$)/);
+  }
+  const reference = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "docs", "assets", "mbp-reference.generated.json"), {
+      encoding: "utf8",
+    }),
+  );
+  for (const example of reference.methods.concat(reference.events).flatMap((entry) => entry.examples || [])) {
+    assert.equal(
+      existsSync(path.join(REPOSITORY_ROOT, "fixtures", "mbp", example.fixture)),
+      true,
+      `fixture target is missing: ${example.fixture}`,
+    );
+  }
+  assert.throws(
+    () =>
+      validateDeveloperPageSources(REPOSITORY_ROOT, {
+        page: page.replace("assets/developers.js", "//evil.example/developers.js"),
+      }),
+    /unsafe asset URL|missing asset/,
+  );
+  assert.throws(
+    () =>
+      validateDeveloperPageSources(REPOSITORY_ROOT, {
+        script: script.replace(
+          'const referenceUrl = "assets/mbp-reference.generated.json";',
+          'const referenceUrl = "//evil.example/reference.json";',
+        ),
+      }),
+    /local generated JSON asset/,
+  );
+  assert.throws(
+    () =>
+      validateDeveloperPageSources(REPOSITORY_ROOT, {
+        script: script.replace(
+          'const referenceUrl = "assets/mbp-reference.generated.json";',
+          'const referenceUrl = "assets/missing-reference.json";',
+        ),
+      }),
+    /point to the generated reference/,
+  );
+  assert.throws(
+    () =>
+      validateDeveloperPageSources(REPOSITORY_ROOT, {
+        script: script.replace(
+          "return value;",
+          'return new URL(value, "https://evil.example").href;',
+        ),
+      }),
+    /helper must return the local reference URL/,
+  );
+  assert.throws(
+    () =>
+      validateDeveloperPageSources(REPOSITORY_ROOT, {
+        script: script.replace(
+          String.raw`if (!/^[A-Za-z0-9._-]+\.json$/.test(fixture))`,
+          "if (!/.*/.test(fixture))",
+        ),
+      }),
+    /fixture filename guard is missing/,
+  );
+});
+
+test("developer entry is reachable from the public documentation home", () => {
+  const page = readFileSync(path.join(REPOSITORY_ROOT, "docs", "index.html"), {
+    encoding: "utf8",
+  });
+  const readme = readFileSync(path.join(REPOSITORY_ROOT, "README.md"), {
+    encoding: "utf8",
+  });
+  assert.match(page, /developers\.html/);
+  assert.match(readme, /developers\.html|开发者中心/);
+});
