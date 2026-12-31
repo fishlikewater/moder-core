@@ -29,6 +29,16 @@ const REPOSITORY_ROOT = path.resolve(
   "..",
   "..",
 );
+const DEVELOPER_REFERENCE = JSON.parse(
+  readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "mbp-reference.generated.json"),
+    { encoding: "utf8" },
+  ),
+);
+const DEVELOPER_SCRIPT = readFileSync(
+  path.join(REPOSITORY_ROOT, "docs", "assets", "developers.js"),
+  { encoding: "utf8" },
+);
 
 function temporaryRoot(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -73,6 +83,258 @@ function copySources(root) {
       path.join(root, "fixtures", "mbp", name),
     );
   }
+}
+
+const HTML_ENTITIES = new Map([
+  ["&amp;", "&"],
+  ["&lt;", "<"],
+  ["&gt;", ">"],
+  ["&quot;", '"'],
+  ["&#39;", "'"],
+]);
+
+function decodeHtml(value) {
+  return String(value).replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => HTML_ENTITIES.get(entity));
+}
+
+function normalizeEvent(event) {
+  if (!event.target) {
+    event.target = null;
+  }
+  if (typeof event.preventDefault !== "function") {
+    event.preventDefault = () => {
+      event.defaultPrevented = true;
+    };
+  }
+  return event;
+}
+
+function createDeveloperButton(attributes, owner) {
+  const classes = new Set(String(attributes.get("class") || "").split(/\s+/).filter(Boolean));
+  const dataset = {};
+  if (attributes.has("data-reference-key")) {
+    dataset.referenceKey = attributes.get("data-reference-key");
+  }
+  const button = {
+    tagName: "BUTTON",
+    dataset,
+    focused: false,
+    classList: {
+      contains: (name) => classes.has(name),
+      toggle: (name, force) => {
+        const active = force === undefined ? !classes.has(name) : Boolean(force);
+        if (active) {
+          classes.add(name);
+        } else {
+          classes.delete(name);
+        }
+        return active;
+      },
+    },
+    setAttribute: (name, value) => {
+      attributes.set(name, String(value));
+    },
+    removeAttribute: (name) => {
+      attributes.delete(name);
+    },
+    getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+    closest: (selector) =>
+      selector === "[data-reference-key]" && dataset.referenceKey ? button : null,
+    focus: () => {
+      button.focused = true;
+      owner.ownerDocument.activeElement = button;
+    },
+    click: () => {
+      owner.dispatchEvent({ type: "click", target: button });
+    },
+  };
+  return button;
+}
+
+function createDeveloperHarness(fetchImpl) {
+  const elements = new Map();
+  const documentListeners = new Map();
+  const fetchCalls = [];
+  const document = {
+    activeElement: null,
+    addEventListener: (type, listener) => {
+      const listeners = documentListeners.get(type) || [];
+      listeners.push(listener);
+      documentListeners.set(type, listeners);
+    },
+    dispatchEvent: (rawEvent) => {
+      const event = normalizeEvent(rawEvent);
+      for (const listener of documentListeners.get(event.type) || []) {
+        listener(event);
+      }
+      return !event.defaultPrevented;
+    },
+  };
+  const createElement = (id) => {
+    const listeners = new Map();
+    const classes = new Set();
+    const element = {
+      id,
+      tagName: id === "reference-kind" ? "SELECT" : id === "reference-search" ? "INPUT" : "DIV",
+      value: id === "reference-kind" ? "all" : "",
+      textContent: "",
+      _innerHTML: "",
+      scrollTop: 0,
+      focused: false,
+      selected: false,
+      selectCalls: 0,
+      buttons: [],
+      ownerDocument: document,
+      classList: {
+        contains: (name) => classes.has(name),
+        add: (name) => classes.add(name),
+        remove: (name) => classes.delete(name),
+        toggle: (name, force) => {
+          const active = force === undefined ? !classes.has(name) : Boolean(force);
+          if (active) {
+            classes.add(name);
+          } else {
+            classes.delete(name);
+          }
+          return active;
+        },
+      },
+      addEventListener: (type, listener) => {
+        const entries = listeners.get(type) || [];
+        entries.push(listener);
+        listeners.set(type, entries);
+      },
+      dispatchEvent: (rawEvent) => {
+        const event = normalizeEvent(rawEvent);
+        if (!event.target || event.target === document) {
+          event.target = element;
+        }
+        for (const listener of listeners.get(event.type) || []) {
+          listener(event);
+        }
+        return !event.defaultPrevented;
+      },
+      focus: () => {
+        element.focused = true;
+        document.activeElement = element;
+      },
+      select: () => {
+        element.selectCalls += 1;
+      },
+      querySelectorAll: (selector) =>
+        selector === "[data-reference-key]" ? element.buttons : [],
+    };
+    const innerHtml = {
+      get: () => element._innerHTML,
+      set: (value) => {
+        element._innerHTML = String(value);
+        element.buttons = [];
+        if (id !== "reference-list") {
+          return;
+        }
+        for (const match of element._innerHTML.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+          const attributes = new Map();
+          for (const attribute of match[1].matchAll(/([A-Za-z0-9_-]+)="([^"]*)"/g)) {
+            attributes.set(attribute[1], decodeHtml(attribute[2]));
+          }
+          element.buttons.push(createDeveloperButton(attributes, element));
+        }
+      },
+    };
+    Object.defineProperty(element, "innerHTML", innerHtml);
+    return element;
+  };
+  for (const id of [
+    "reference-list",
+    "reference-detail",
+    "reference-search",
+    "reference-kind",
+    "reference-status",
+    "reference-meta",
+    "capability-list",
+    "quickstart-list",
+    "fallback-list",
+  ]) {
+    elements.set(id, createElement(id));
+  }
+  document.getElementById = (id) => elements.get(id) || null;
+  const context = vm.createContext({
+    document,
+    console: { log() {}, warn() {}, error() {} },
+    fetch: async (url, options) => {
+      fetchCalls.push({ url, options });
+      return fetchImpl(url, options);
+    },
+  });
+  vm.runInContext(DEVELOPER_SCRIPT, context);
+  return {
+    document,
+    fetchCalls,
+    ready: new Promise((resolve, reject) => {
+      let settled = false;
+      const poll = () => {
+        const state = elements.get("reference-status").textContent;
+        if (state === "没有匹配结果" || state === "加载失败" || /^显示 \d+ 个协议条目$/.test(state)) {
+          settled = true;
+          resolve();
+          return;
+        }
+        if (!settled) {
+          setTimeout(poll, 1);
+        }
+      };
+      setTimeout(() => {
+        if (!settled) {
+          reject(new Error("developer reference script did not finish rendering"));
+        }
+      }, 1000);
+      poll();
+    }),
+    byId: (id) => elements.get(id),
+  };
+}
+
+function tableRows(markup) {
+  return [...markup.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g)].map(([, body]) =>
+    [...body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
+      [...row.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(([, cell]) =>
+        decodeHtml(cell.replace(/<[^>]+>/g, "")).trim(),
+      ),
+    ),
+  );
+}
+
+function completeSchema(markup) {
+  const block = markup.match(
+    /<details class="inline-details">[\s\S]*?<pre\b[^>]*><code>([\s\S]*?)<\/code><\/pre>/,
+  );
+  assert.ok(block, "complete JSON Schema disclosure is missing");
+  return JSON.parse(decodeHtml(block[1]));
+}
+
+function fixtureSample(markup) {
+  const block = markup.match(
+    /<h4>fixture 样例<\/h4>[\s\S]*?<pre\b[^>]*><code>([\s\S]*?)<\/code><\/pre>/,
+  );
+  assert.ok(block, "fixture sample code block is missing");
+  return JSON.parse(decodeHtml(block[1]));
+}
+
+function selectEntry(harness, key, query) {
+  const search = harness.byId("reference-search");
+  const list = harness.byId("reference-list");
+  search.value = query;
+  search.dispatchEvent({ type: "input" });
+  const button = list
+    .querySelectorAll("[data-reference-key]")
+    .find((entry) => entry.dataset.referenceKey === key);
+  assert.ok(button, `entry ${key} is missing from query ${JSON.stringify(query)}`);
+  button.click();
+  const current = list
+    .querySelectorAll("[data-reference-key]")
+    .find((entry) => entry.getAttribute("aria-current") === "true");
+  assert.equal(current?.dataset.referenceKey, key);
+  return harness.byId("reference-detail").innerHTML;
 }
 
 test("developer reference is a complete deterministic projection of the MBP catalog", () => {
@@ -307,6 +569,49 @@ test("developer guide shows a coherent Host request sequence before the referenc
   assert.ok(turn.params.input.text);
 });
 
+test("developer guide uses a compact documentation layout with queryable schema details", () => {
+  const page = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "developers.html"),
+    { encoding: "utf8" },
+  );
+  const script = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "developers.js"),
+    { encoding: "utf8" },
+  );
+  const styles = readFileSync(
+    path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"),
+    { encoding: "utf8" },
+  );
+  const sidebar = page.match(/<aside class="dev-sidebar"[\s\S]*?<\/aside>/)?.[0];
+  assert.ok(sidebar, "documentation layout must expose a page directory");
+  const tocTargets = [...sidebar.matchAll(/href="#([^"]+)"/g)].map(([, target]) => target);
+  for (const target of ["quickstarts", "reference", "capabilities", "playground", "fallbacks"]) {
+    assert.ok(tocTargets.includes(target), `page directory is missing #${target}`);
+    assert.match(page, new RegExp(`\\bid="${target}"`));
+  }
+  assert.match(page, /class="[^"]*\bdev-layout\b[^"]*"/);
+  assert.equal((page.match(/class="integration-step"/g) || []).length, 4);
+  for (const legacy of ["developer-callout", "developer-card", "quickstart-card", "quickstart-grid", "developer-grid"]) {
+    assert.doesNotMatch(page, new RegExp(`class="(?:[^"]*\\s)?${legacy}(?:\\s[^"]*)?"`));
+    assert.doesNotMatch(styles, new RegExp(`^\\.${legacy}\\b`, "m"));
+  }
+  const heroRule = styles.match(/^\.developer-hero\s*\{([^}]*)\}/m)?.[1];
+  assert.ok(heroRule, "developer hero style is missing");
+  assert.doesNotMatch(heroRule, /gradient|5\.5rem/);
+  assert.match(styles, /^\.dev-layout\s*\{[^}]*display:\s*grid;/m);
+  assert.match(styles, /^\.doc-fold summary\s*\{[^}]*min-height:\s*44px;/m);
+  assert.match(script, /Schema 字段/);
+  assert.match(script, /完整 JSON Schema/);
+  assert.match(script, /fixture 样例/);
+  assert.match(script, /entry\.paramsSchema/);
+  assert.match(script, /entry\.resultSchema/);
+  assert.match(script, /frame: firstExample\.frame/);
+  assert.match(script, /list\.addEventListener\("click"/);
+  assert.match(script, /event\.key === "\/"/);
+  assert.match(script, /event\.key === "Escape"/);
+  assert.match(script, /ArrowDown/);
+});
+
 test("shared documentation controls keep touch targets and focus affordances", () => {
   const styles = readFileSync(
     path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"),
@@ -370,4 +675,292 @@ test("developer page switches the saved theme once per click", () => {
   reopened.button.dispatchEvent(new Event("click"));
   assert.equal(reopened.root.dataset.theme, "dark");
   assert.equal(storage.get("moder-theme"), "dark");
+});
+
+test("developer reference script renders, filters, selects, and navigates by keyboard", async () => {
+  const harness = createDeveloperHarness(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => JSON.parse(JSON.stringify(DEVELOPER_REFERENCE)),
+  }));
+  await harness.ready;
+
+  const list = harness.byId("reference-list");
+  const detail = harness.byId("reference-detail");
+  const search = harness.byId("reference-search");
+  const kind = harness.byId("reference-kind");
+  const status = harness.byId("reference-status");
+  const meta = harness.byId("reference-meta");
+  const totalEntries =
+    DEVELOPER_REFERENCE.methods.length + DEVELOPER_REFERENCE.events.length + DEVELOPER_REFERENCE.errors.length;
+  const entries = new Map([
+    ...DEVELOPER_REFERENCE.methods.map((entry) => [`method:${entry.name}`, entry]),
+    ...DEVELOPER_REFERENCE.events.map((entry) => [`event:${entry.name}`, entry]),
+    ...DEVELOPER_REFERENCE.errors.map((entry) => [`error:${entry.code}`, entry]),
+  ]);
+
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(harness.fetchCalls[0].url, "assets/mbp-reference.generated.json");
+  assert.equal(harness.fetchCalls[0].options.cache, "no-store");
+  assert.match(meta.textContent, /^mbp\/1 · 目录 v\d+/);
+  assert.ok(meta.textContent.includes(`${DEVELOPER_REFERENCE.methods.length} 个方法`));
+  assert.equal(
+    (harness.byId("capability-list").innerHTML.match(/<details class="doc-fold">/g) || []).length,
+    DEVELOPER_REFERENCE.capabilities.length,
+  );
+  assert.equal(
+    (harness.byId("quickstart-list").innerHTML.match(/<details class="doc-fold">/g) || []).length,
+    DEVELOPER_REFERENCE.quickstarts.length,
+  );
+  assert.equal(
+    (harness.byId("fallback-list").innerHTML.match(/<details class="doc-fold">/g) || []).length,
+    DEVELOPER_REFERENCE.fallbacks.length,
+  );
+  assert.equal(status.textContent, `显示 ${totalEntries} 个协议条目`);
+  assert.equal(status.classList.contains("is-error"), false);
+
+  const initialButtons = list.querySelectorAll("[data-reference-key]");
+  assert.equal(initialButtons.length, totalEntries);
+  assert.equal(initialButtons.filter((button) => button.getAttribute("aria-current") === "true").length, 1);
+  assert.equal(initialButtons[0].dataset.referenceKey, "method:capabilities/get");
+  assert.equal(initialButtons[0].getAttribute("aria-current"), "true");
+  assert.ok(detail.innerHTML.includes(entries.get("method:capabilities/get").title));
+
+  const secondButton = initialButtons[1];
+  secondButton.click();
+  assert.equal(secondButton.getAttribute("aria-current"), "true");
+  assert.equal(initialButtons[0].getAttribute("aria-current"), null);
+  assert.equal(secondButton.classList.contains("is-active"), true);
+  assert.ok(detail.innerHTML.includes(entries.get(secondButton.dataset.referenceKey).title));
+
+  const slashEvent = {
+    type: "keydown",
+    key: "/",
+    target: { tagName: "BODY", isContentEditable: false },
+    defaultPrevented: false,
+  };
+  harness.document.dispatchEvent(slashEvent);
+  assert.equal(harness.document.activeElement, search);
+  assert.equal(search.focused, true);
+  assert.equal(search.selectCalls, 1);
+  assert.equal(slashEvent.defaultPrevented, true);
+  harness.document.dispatchEvent({
+    type: "keydown",
+    key: "/",
+    target: { tagName: "INPUT", isContentEditable: false },
+  });
+  assert.equal(search.selectCalls, 1);
+
+  search.value = "session/setModel";
+  search.dispatchEvent({ type: "input" });
+  const filtered = list.querySelectorAll("[data-reference-key]");
+  assert.ok(filtered.length >= 1 && filtered.length < totalEntries);
+  assert.ok(filtered.some((button) => button.dataset.referenceKey === "method:session/setModel"));
+  const setModelButton = filtered.find((button) => button.dataset.referenceKey === "method:session/setModel");
+  setModelButton.click();
+  assert.equal(
+    list
+      .querySelectorAll("[data-reference-key]")
+      .find((button) => button.getAttribute("aria-current") === "true")?.dataset.referenceKey,
+    "method:session/setModel",
+  );
+  assert.ok(detail.innerHTML.includes(entries.get("method:session/setModel").title));
+
+  search.dispatchEvent({ type: "keydown", key: "Escape" });
+  assert.equal(search.value, "");
+  assert.equal(list.querySelectorAll("[data-reference-key]").length, totalEntries);
+  assert.equal(status.textContent, `显示 ${totalEntries} 个协议条目`);
+
+  const allButtons = list.querySelectorAll("[data-reference-key]");
+  const selectedIndex = allButtons.findIndex(
+    (button) => button.dataset.referenceKey === "method:session/setModel",
+  );
+  assert.ok(selectedIndex >= 0);
+  const nextIndex = Math.min(allButtons.length - 1, selectedIndex + 1);
+  const previousIndex = Math.max(0, selectedIndex - 1);
+  const downEvent = { type: "keydown", key: "ArrowDown", defaultPrevented: false };
+  list.dispatchEvent(downEvent);
+  assert.equal(downEvent.defaultPrevented, true);
+  assert.equal(harness.document.activeElement.dataset.referenceKey, allButtons[nextIndex].dataset.referenceKey);
+  assert.equal(allButtons[nextIndex].getAttribute("aria-current"), "true");
+  assert.equal(allButtons[selectedIndex].getAttribute("aria-current"), null);
+  assert.ok(detail.innerHTML.includes(entries.get(allButtons[nextIndex].dataset.referenceKey).title));
+
+  list.dispatchEvent({ type: "keydown", key: "ArrowUp" });
+  assert.equal(harness.document.activeElement.dataset.referenceKey, allButtons[selectedIndex].dataset.referenceKey);
+  assert.equal(allButtons[selectedIndex].getAttribute("aria-current"), "true");
+  assert.equal(allButtons[selectedIndex].getAttribute("aria-current"), "true");
+  const boundaryButtons = list.querySelectorAll("[data-reference-key]");
+  assert.equal(boundaryButtons[previousIndex].dataset.referenceKey, allButtons[previousIndex].dataset.referenceKey);
+
+  kind.value = "errors";
+  kind.dispatchEvent({ type: "change" });
+  const errorButtons = list.querySelectorAll("[data-reference-key]");
+  assert.equal(errorButtons.length, DEVELOPER_REFERENCE.errors.length);
+  assert.ok(errorButtons.every((button) => button.dataset.referenceKey.startsWith("error:")));
+  kind.value = "all";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(list.querySelectorAll("[data-reference-key]").length, totalEntries);
+
+  search.value = "__no_such_protocol_entry__";
+  search.dispatchEvent({ type: "input" });
+  assert.equal(status.textContent, "没有匹配结果");
+  assert.equal(status.classList.contains("is-error"), true);
+  assert.match(list.innerHTML, /没有匹配结果/);
+  assert.match(list.innerHTML, /empty-state/);
+  assert.match(detail.innerHTML, /empty-state/);
+  assert.equal(list.querySelectorAll("[data-reference-key]").length, 0);
+
+  search.value = "";
+  search.dispatchEvent({ type: "input" });
+  assert.equal(status.textContent, `显示 ${totalEntries} 个协议条目`);
+  assert.equal(status.classList.contains("is-error"), false);
+  assert.equal(list.querySelectorAll("[data-reference-key]").length, totalEntries);
+});
+
+test("developer reference script expands composed, empty, branch, and true schemas with fixtures", async () => {
+  const harness = createDeveloperHarness(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => JSON.parse(JSON.stringify(DEVELOPER_REFERENCE)),
+  }));
+  await harness.ready;
+
+  const delta = selectEntry(harness, "event:message/delta", "message/delta");
+  assert.match(delta, /<h4>事件字段<\/h4>/);
+  assert.match(delta, /<details class="inline-details">/);
+  const deltaRows = tableRows(delta)[0];
+  assert.deepEqual(
+    deltaRows.map(([name, type, required]) => [name, type, required]),
+    [
+      ["sessionId", "string", "必填"],
+      ["turnId", "string", "必填"],
+    ],
+  );
+  assert.ok(deltaRows[0][3].includes("minLength: 1"));
+  assert.equal(completeSchema(delta).allOf.length, 2);
+
+  const emptyStatus = selectEntry(harness, "method:mcp/status", "mcp/status");
+  assert.equal(tableRows(emptyStatus).length, 0);
+  assert.match(emptyStatus, /无参数/);
+  assert.match(emptyStatus, /maxProperties: 0/);
+  assert.doesNotMatch(emptyStatus, /组合或引用约束/);
+  assert.deepEqual(completeSchema(emptyStatus), { type: "object", maxProperties: 0 });
+
+  const looseObject = selectEntry(harness, "method:media/edit", "media/edit");
+  assert.equal(tableRows(looseObject).length, 0);
+  assert.match(looseObject, /空对象：未声明固定字段/);
+  assert.doesNotMatch(looseObject, /组合或引用约束/);
+
+  const setModel = selectEntry(harness, "method:session/setModel", "session/setModel");
+  assert.deepEqual(
+    tableRows(setModel)[0].map(([name, , required]) => [name, required]),
+    [
+      ["sessionId", "必填"],
+      ["providerId", "必填"],
+      ["modelId", "必填"],
+    ],
+  );
+
+  const invoke = selectEntry(harness, "method:host/tool/invoke", "host/tool/invoke");
+  assert.deepEqual(
+    tableRows(invoke)[0].map(([name]) => name),
+    ["sessionId", "turnId", "callId", "tool"],
+  );
+  const branches = [...invoke.matchAll(/<section class="schema-branch">([\s\S]*?)<\/section>/g)].map(
+    ([, branch]) => branch,
+  );
+  assert.equal(branches.length, 2);
+  assert.match(invoke, /按 <code>oneOf<\/code> 互斥分支展示/);
+  assert.ok(branches[0].includes("分支 1 · 固定值 ok = true，isError = false · 必填 output"));
+  assert.ok(branches[1].includes("分支 2 · 固定值 ok = false，isError = true · 必填 error"));
+  const successRows = tableRows(branches[0])[0];
+  assert.deepEqual(
+    successRows.map(([name, , required]) => [name, required]),
+    [
+      ["ok", "必填"],
+      ["isError", "必填"],
+      ["output", "必填"],
+      ["truncated", "可选"],
+      ["artifactPath", "可选"],
+    ],
+  );
+  const errorRows = tableRows(branches[1])[0];
+  assert.deepEqual(
+    errorRows.map(([name, , required]) => [name, required]),
+    [
+      ["ok", "必填"],
+      ["isError", "必填"],
+      ["error", "必填"],
+    ],
+  );
+
+  const interrupt = selectEntry(harness, "method:turn/interrupt", "turn/interrupt");
+  assert.match(interrupt, /无额外约束/);
+  assert.match(interrupt, /任意 JSON 值均满足/);
+  assert.match(interrupt, /Schema 为 <code>true<\/code>/);
+  assert.deepEqual(
+    tableRows(interrupt)[0].map(([name]) => name),
+    ["sessionId"],
+  );
+
+  const fixture = selectEntry(harness, "method:capabilities/list", "capabilities/list");
+  const sample = fixtureSample(fixture);
+  assert.equal(sample.fixture, "server.json#capabilities_list");
+  assert.equal(sample.frame.method, "capabilities/list");
+  assert.ok(sample.response);
+  assert.ok(Array.isArray(sample.response.result.capabilities));
+  assert.match(fixture, /fixture 样例/);
+});
+
+test("developer reference script reports fetch failures with an error state", async () => {
+  const failures = [
+    ["503", async () => ({ ok: false, status: 503 })],
+    ["rejected", async () => {
+      throw new Error("offline");
+    }],
+  ];
+  for (const [name, fetchImpl] of failures) {
+    const harness = createDeveloperHarness(fetchImpl);
+    await harness.ready;
+    const list = harness.byId("reference-list");
+    const detail = harness.byId("reference-detail");
+    const status = harness.byId("reference-status");
+    assert.equal(harness.fetchCalls.length, 1, name);
+    assert.equal(harness.fetchCalls[0].url, "assets/mbp-reference.generated.json", name);
+    assert.equal(harness.byId("reference-meta").textContent, "协议快照加载失败", name);
+    assert.equal(status.textContent, "加载失败", name);
+    assert.equal(status.classList.contains("is-error"), true, name);
+    assert.match(harness.byId("capability-list").innerHTML, /加载失败/, name);
+    assert.match(harness.byId("capability-list").innerHTML, /is-error/, name);
+    assert.equal(harness.byId("quickstart-list").innerHTML, "", name);
+    assert.equal(harness.byId("fallback-list").innerHTML, "", name);
+    assert.match(list.innerHTML, /加载失败/, name);
+    assert.match(list.innerHTML, /is-error/, name);
+    assert.match(detail.innerHTML, /empty-state/, name);
+    assert.equal(list.querySelectorAll("[data-reference-key]").length, 0, name);
+  }
+});
+
+test("developer transport ids and shared footer stay aligned with protocol and home baseline", () => {
+  const page = readFileSync(path.join(REPOSITORY_ROOT, "docs", "developers.html"), "utf8");
+  const styles = readFileSync(path.join(REPOSITORY_ROOT, "docs", "assets", "styles.css"), "utf8");
+  assert.match(
+    page,
+    /持续读取 stdout 并按 <code>id<\/code> 关联响应；普通请求\/响应 <code>id<\/code> 可为整数或非空字符串，/,
+  );
+  assert.doesNotMatch(page, /按整数 <code>id<\/code> 关联响应/);
+  assert.match(page, /<code>m-&lt;n&gt;<\/code>/);
+  assert.match(
+    styles,
+    /^\.site-footer \{\s*padding: 2rem 0;\s*border-top: 1px solid var\(--border\);\s*\}/m,
+  );
+  const footerInner = styles.match(/^\.footer-inner \{([^}]*)\}/m)?.[1];
+  assert.ok(footerInner, "shared footer-inner rule is missing");
+  assert.match(footerInner, /color: var\(--muted\);/);
+  assert.doesNotMatch(footerInner, /var\(--text-soft\)/);
+  assert.match(
+    styles,
+    /@media \(max-width: 620px\) \{\s*\.footer-inner \{\s*align-items: stretch;\s*flex-direction: column;/,
+  );
 });
