@@ -8,23 +8,37 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const CORE_BINARY = process.env.MODER_CORE_BINARY ||
-  path.join(
-    ROOT,
-    "_build",
-    "native",
-    "release",
-    "build",
-    "cmd",
-    "main",
-    process.platform === "win32" ? "main.exe" : "main",
-  );
+const binaryName = process.platform === "win32" ? "moder-core.exe" : "moder-core";
+const platformName = process.platform === "win32"
+  ? "win32"
+  : process.platform === "darwin"
+    ? "darwin"
+    : "linux";
+const architectureName = process.arch === "arm64" ? "arm64" : "x64";
+const CORE_BINARY_CANDIDATES = process.env.MODER_CORE_BINARY
+  ? [process.env.MODER_CORE_BINARY]
+  : [
+      path.join(ROOT, "dist", `${platformName}-${architectureName}`, binaryName),
+      path.join(
+        ROOT,
+        "_build",
+        "native",
+        "release",
+        "build",
+        "cmd",
+        "main",
+        process.platform === "win32" ? "main.exe" : "main",
+      ),
+    ];
 
 function requireCoreBinary() {
-  if (!existsSync(CORE_BINARY)) {
-    throw new Error(`compatibility matrix requires native Core artifact: ${CORE_BINARY}`);
+  const coreBinary = CORE_BINARY_CANDIDATES.find((candidate) => existsSync(candidate));
+  if (!coreBinary) {
+    throw new Error(
+      `compatibility matrix requires native Core artifact: ${CORE_BINARY_CANDIDATES.join(", ")}`,
+    );
   }
-  return CORE_BINARY;
+  return coreBinary;
 }
 
 test("SDK, catalog, schema and developer reference share one protocol snapshot", () => {
