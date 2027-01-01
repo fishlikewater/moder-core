@@ -727,3 +727,147 @@ async test "capability discovery params match pagination and nonblank runtime ru
     Json::string(""),
   )
 }
+
+async test "capability nonblank accepts unicode beyond ascii trim and rejects ascii blanks" {
+  let root = @fs.tmpdir(prefix="moder-capability-unicode-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
+  )
+  for blank in ["", " ", "\\t", "\\n", "\\r", " \\t\\r\\n "] {
+    let invalid_session = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
+      blank +
+      "\"}}",
+    )
+    @test.assert_eq(json_error_code(invalid_session), -32602)
+    let invalid_provider = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"" +
+      blank +
+      "\",\"modelId\":\"m1\"}}}",
+    )
+    @test.assert_eq(json_error_code(invalid_provider), -32602)
+    let invalid_model = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"" +
+      blank +
+      "\"}}}",
+    )
+    @test.assert_eq(json_error_code(invalid_model), -32602)
+  }
+  for escaped in [
+    "\\u000B",
+    "\\u000C",
+    "\\u0085",
+    "\\u00A0",
+    "\\u1680",
+    "\\u2000",
+    "\\u200A",
+    "\\u2028",
+    "\\u2029",
+    "\\u202F",
+    "\\u205F",
+    "\\u3000",
+    "\\uFEFF",
+  ] {
+    let configured = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"" +
+      escaped +
+      "\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"" +
+      escaped +
+      "\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    match configured {
+      Object(response) => @test.assert_eq(response.contains("error"), false)
+      _ => abort("unicode provider configuration response must be a JSON object")
+    }
+    let model_response = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"" +
+      escaped +
+      "\",\"modelId\":\"" +
+      escaped +
+      "\"}}}",
+    )
+    match model_response {
+      Object(response) => @test.assert_eq(response.contains("error"), false)
+      _ => abort("unicode model capability response must be a JSON object")
+    }
+    let model_capability = json_field(
+      json_field(model_response, "result"),
+      "capability",
+    )
+    @test.assert_eq(
+      json_field(model_capability, "scope"),
+      Json::string("model"),
+    )
+    @test.assert_eq(
+      json_field(model_capability, "available"),
+      Json::boolean(true),
+    )
+    @test.assert_eq(
+      json_field(model_capability, "reason"),
+      Json::string(""),
+    )
+    if escaped == "\\u000B" || escaped == "\\u000C" {
+      let lexical_session = run_line(
+        server,
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
+        escaped +
+        "\"}}",
+      )
+      @test.assert_eq(
+        json_error_code(lexical_session),
+        @protocol.err_session_not_found,
+      )
+    } else {
+      let session_created = run_line(
+        server,
+        "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"" +
+        escaped +
+        "\",\"model\":{\"providerId\":\"" +
+        escaped +
+        "\",\"modelId\":\"" +
+        escaped +
+        "\"}}}",
+      )
+      match session_created {
+        Object(response) => @test.assert_eq(response.contains("error"), false)
+        _ => abort("unicode session creation response must be a JSON object")
+      }
+      let session_response = run_line(
+        server,
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
+        escaped +
+        "\"}}",
+      )
+      match session_response {
+        Object(response) => @test.assert_eq(response.contains("error"), false)
+        _ => abort("unicode session capability response must be a JSON object")
+      }
+      let session_capability = json_field(
+        json_field(session_response, "result"),
+        "capability",
+      )
+      @test.assert_eq(
+        json_field(session_capability, "scope"),
+        Json::string("session"),
+      )
+      @test.assert_eq(
+        json_field(session_capability, "available"),
+        Json::boolean(true),
+      )
+      @test.assert_eq(
+        json_field(session_capability, "reason"),
+        Json::string(""),
+      )
+    }
+  }
+}

@@ -319,6 +319,66 @@ test("offline playground enforces oneOf exactly-one and Unicode code point lengt
     () => playground.validateFrame(probeFrame(emoji), exactLength),
     /E_MIN_LENGTH at \$\.params/,
   );
+
+  for (const value of [
+    "\u000B",
+    "\u000C",
+    "\u0085",
+    "\u00A0",
+    "\u1680",
+    "\u2000",
+    "\u200A",
+    "\u2028",
+    "\u2029",
+    "\u202F",
+    "\u205F",
+    "\u3000",
+    "\uFEFF",
+    " \t\u00A0\r\n ",
+  ]) {
+    const label =
+      [...value].length === 1
+        ? `U+${value.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`
+        : "mixed";
+    assert.doesNotThrow(
+      () => validate("capabilities/get", { name: "tools", sessionId: value }),
+      `sessionId ${label}`,
+    );
+    assert.doesNotThrow(
+      () =>
+        validate("capabilities/get", {
+          name: "tools",
+          model: { providerId: value, modelId: value },
+        }),
+      `providerId/modelId ${label}`,
+    );
+  }
+  for (const blank of ["", " ", "\t", "\n", "\r", " \t\r\n "]) {
+    const label = JSON.stringify(blank);
+    assert.throws(
+      () => validate("capabilities/get", { name: "tools", sessionId: blank }),
+      /E_PATTERN at \$\.params\.sessionId/,
+      `sessionId ${label}`,
+    );
+    assert.throws(
+      () =>
+        validate("capabilities/get", {
+          name: "tools",
+          model: { providerId: blank, modelId: "m1" },
+        }),
+      /E_PATTERN at \$\.params\.model\.providerId/,
+      `providerId ${label}`,
+    );
+    assert.throws(
+      () =>
+        validate("capabilities/get", {
+          name: "tools",
+          model: { providerId: "p1", modelId: blank },
+        }),
+      /E_PATTERN at \$\.params\.model\.modelId/,
+      `modelId ${label}`,
+    );
+  }
 });
 
 test("offline playground enforces authoritative request envelope ids and forbidden fields", () => {

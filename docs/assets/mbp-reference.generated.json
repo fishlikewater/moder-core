@@ -5,7 +5,7 @@
   "source": {
     "catalogPath": "schema/mbp-catalog.json",
     "schemaPath": "schema/mbp-v1.schema.json",
-    "schemaSha256": "f718393b8dd4132f1658d4b00c2db7759d2626ab2a3cb2492bc89b157dc823ab",
+    "schemaSha256": "c85d1375d4db9de21cf7f82e6843e1472fa5896c28f90f7f8f7d6bb45b942a2b",
     "fixtures": [
       {
         "path": "fixtures/mbp/config.json",
@@ -221,11 +221,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -248,7 +248,7 @@
                       "properties": {
                         "jobId": {
                           "type": "string",
-                          "pattern": "\\S"
+                          "pattern": "[^\\t\\n\\r ]"
                         }
                       }
                     }
@@ -646,11 +646,11 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "sessionId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "model": {
             "type": "object",
@@ -661,11 +661,11 @@
             "properties": {
               "providerId": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               },
               "modelId": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               }
             },
             "additionalProperties": false
@@ -694,7 +694,7 @@
             "properties": {
               "name": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 64
               },
               "supported": {
@@ -713,7 +713,7 @@
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 64
                 }
               },
@@ -731,7 +731,7 @@
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 128
                 }
               },
@@ -740,7 +740,7 @@
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 256
                 }
               }
@@ -923,7 +923,7 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 64
                 },
                 "supported": {
@@ -942,7 +942,7 @@
                   "uniqueItems": true,
                   "items": {
                     "type": "string",
-                    "pattern": "\\S",
+                    "pattern": "[^\\t\\n\\r ]",
                     "maxLength": 64
                   }
                 },
@@ -960,7 +960,7 @@
                   "uniqueItems": true,
                   "items": {
                     "type": "string",
-                    "pattern": "\\S",
+                    "pattern": "[^\\t\\n\\r ]",
                     "maxLength": 128
                   }
                 },
@@ -969,7 +969,7 @@
                   "uniqueItems": true,
                   "items": {
                     "type": "string",
-                    "pattern": "\\S",
+                    "pattern": "[^\\t\\n\\r ]",
                     "maxLength": 256
                   }
                 }
@@ -1029,7 +1029,7 @@
           },
           "nextCursor": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "hasMore": {
             "type": "boolean"
@@ -1192,7 +1192,7 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "transport": {
                   "enum": [
@@ -1205,7 +1205,7 @@
                 },
                 "command": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "args": {
                   "type": "array",
@@ -1221,11 +1221,11 @@
                 },
                 "cwd": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "url": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "headers": {
                   "type": "object",
@@ -1666,7 +1666,7 @@
                     "properties": {
                       "id": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -1685,13 +1685,13 @@
                         "allOf": [
                           {
                             "type": "string",
-                            "pattern": "\\S"
+                            "pattern": "[^\\t\\n\\r ]"
                           }
                         ]
                       },
                       "protocolFamily": {
                         "type": "string",
-                        "pattern": "\\S",
+                        "pattern": "[^\\t\\n\\r ]",
                         "maxLength": 64
                       },
                       "kinds": {
@@ -2883,7 +2883,7 @@
           },
           "objective": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "replace": {
             "type": "boolean"
@@ -3938,11 +3938,11 @@
                   },
                   "category": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   },
                   "providerCode": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   }
                 }
               }
@@ -4449,7 +4449,7 @@
               },
               "root": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               }
             }
           },
@@ -4487,7 +4487,7 @@
             "properties": {
               "systemPrompt": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               },
               "toolSources": {
                 "type": "array",
@@ -4741,11 +4741,11 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "reason": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -4917,11 +4917,11 @@
                             },
                             "category": {
                               "type": "string",
-                              "pattern": "\\S"
+                              "pattern": "[^\\t\\n\\r ]"
                             },
                             "providerCode": {
                               "type": "string",
-                              "pattern": "\\S"
+                              "pattern": "[^\\t\\n\\r ]"
                             }
                           }
                         },
@@ -4939,11 +4939,11 @@
                             },
                             "category": {
                               "type": "string",
-                              "pattern": "\\S"
+                              "pattern": "[^\\t\\n\\r ]"
                             },
                             "providerCode": {
                               "type": "string",
-                              "pattern": "\\S"
+                              "pattern": "[^\\t\\n\\r ]"
                             }
                           }
                         }
@@ -5123,7 +5123,7 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -5210,11 +5210,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   },
@@ -5232,11 +5232,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -5338,11 +5338,11 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "server": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "arguments": {
             "type": "object"
@@ -5656,7 +5656,7 @@
                 },
                 "name": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "description": {
                   "type": "string",
@@ -5747,7 +5747,7 @@
                 },
                 "uri": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "name": {
                   "type": "string",
@@ -5854,11 +5854,11 @@
         "properties": {
           "uri": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "server": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -6050,11 +6050,11 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "reason": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -6104,7 +6104,7 @@
               },
               "reason": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               }
             }
           }
@@ -6222,14 +6222,14 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "supported": {
                   "type": "boolean"
                 },
                 "method": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "reason": {
                   "type": "string",
@@ -6253,15 +6253,15 @@
                     "properties": {
                       "providerId": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "modelId": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "protocolFamily": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "kind": {
                         "enum": [
@@ -6542,7 +6542,7 @@
           },
           "prompt": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 16000
           },
           "count": {
@@ -6552,12 +6552,12 @@
           },
           "size": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 64
           },
           "quality": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 32
           },
           "kind": {
@@ -6585,7 +6585,7 @@
               "properties": {
                 "artifactPath": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 1024
                 }
               },
@@ -6597,17 +6597,17 @@
             "properties": {
               "size": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 64
               },
               "quality": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "aspectRatio": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "durationSeconds": {
@@ -6620,7 +6620,7 @@
           },
           "idempotencyKey": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 128
           },
           "providerOptions": {
@@ -6647,11 +6647,11 @@
             "properties": {
               "providerId": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               },
               "modelId": {
                 "type": "string",
-                "pattern": "\\S"
+                "pattern": "[^\\t\\n\\r ]"
               }
             },
             "additionalProperties": false
@@ -6954,7 +6954,7 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -7014,7 +7014,7 @@
           },
           "prompt": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 16000
           },
           "count": {
@@ -7024,12 +7024,12 @@
           },
           "size": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 64
           },
           "quality": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 32
           },
           "mediaKind": {
@@ -7055,7 +7055,7 @@
           },
           "aspectRatio": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 32
           },
           "durationSeconds": {
@@ -7074,7 +7074,7 @@
               "properties": {
                 "artifactPath": {
                   "type": "string",
-                  "pattern": "\\S",
+                  "pattern": "[^\\t\\n\\r ]",
                   "maxLength": 1024
                 }
               },
@@ -7083,7 +7083,7 @@
           },
           "idempotencyKey": {
             "type": "string",
-            "pattern": "\\S",
+            "pattern": "[^\\t\\n\\r ]",
             "maxLength": 128
           },
           "requestDigest": {
@@ -7237,11 +7237,11 @@
                   },
                   "category": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   },
                   "providerCode": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   }
                 }
               },
@@ -7259,11 +7259,11 @@
                   },
                   "category": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   },
                   "providerCode": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   }
                 }
               }
@@ -9661,18 +9661,18 @@
                               "properties": {
                                 "kind": {
                                   "type": "string",
-                                  "pattern": "\\S"
+                                  "pattern": "[^\\t\\n\\r ]"
                                 },
                                 "path": {
                                   "type": "string",
-                                  "pattern": "\\S"
+                                  "pattern": "[^\\t\\n\\r ]"
                                 },
                                 "mime": {
                                   "type": "string"
                                 },
                                 "name": {
                                   "type": "string",
-                                  "pattern": "\\S"
+                                  "pattern": "[^\\t\\n\\r ]"
                                 },
                                 "sizeBytes": {
                                   "type": "integer",
@@ -10041,11 +10041,11 @@
                               },
                               "category": {
                                 "type": "string",
-                                "pattern": "\\S"
+                                "pattern": "[^\\t\\n\\r ]"
                               },
                               "providerCode": {
                                 "type": "string",
-                                "pattern": "\\S"
+                                "pattern": "[^\\t\\n\\r ]"
                               }
                             }
                           }
@@ -10789,7 +10789,7 @@
                           },
                           "prompt": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 16000
                           },
                           "count": {
@@ -10799,12 +10799,12 @@
                           },
                           "size": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 64
                           },
                           "quality": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "mediaKind": {
@@ -10830,7 +10830,7 @@
                           },
                           "aspectRatio": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "durationSeconds": {
@@ -10849,7 +10849,7 @@
                               "properties": {
                                 "artifactPath": {
                                   "type": "string",
-                                  "pattern": "\\S",
+                                  "pattern": "[^\\t\\n\\r ]",
                                   "maxLength": 1024
                                 }
                               },
@@ -10858,7 +10858,7 @@
                           },
                           "idempotencyKey": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 128
                           },
                           "requestDigest": {
@@ -11012,11 +11012,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               },
@@ -11034,11 +11034,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               }
@@ -11275,7 +11275,7 @@
                           },
                           "prompt": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 16000
                           },
                           "count": {
@@ -11285,12 +11285,12 @@
                           },
                           "size": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 64
                           },
                           "quality": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "mediaKind": {
@@ -11316,7 +11316,7 @@
                           },
                           "aspectRatio": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "durationSeconds": {
@@ -11335,7 +11335,7 @@
                               "properties": {
                                 "artifactPath": {
                                   "type": "string",
-                                  "pattern": "\\S",
+                                  "pattern": "[^\\t\\n\\r ]",
                                   "maxLength": 1024
                                 }
                               },
@@ -11344,7 +11344,7 @@
                           },
                           "idempotencyKey": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 128
                           },
                           "requestDigest": {
@@ -11498,11 +11498,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               },
@@ -11520,11 +11520,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               }
@@ -11762,7 +11762,7 @@
                           },
                           "prompt": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 16000
                           },
                           "count": {
@@ -11772,12 +11772,12 @@
                           },
                           "size": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 64
                           },
                           "quality": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "mediaKind": {
@@ -11803,7 +11803,7 @@
                           },
                           "aspectRatio": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 32
                           },
                           "durationSeconds": {
@@ -11822,7 +11822,7 @@
                               "properties": {
                                 "artifactPath": {
                                   "type": "string",
-                                  "pattern": "\\S",
+                                  "pattern": "[^\\t\\n\\r ]",
                                   "maxLength": 1024
                                 }
                               },
@@ -11831,7 +11831,7 @@
                           },
                           "idempotencyKey": {
                             "type": "string",
-                            "pattern": "\\S",
+                            "pattern": "[^\\t\\n\\r ]",
                             "maxLength": 128
                           },
                           "requestDigest": {
@@ -11985,11 +11985,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               },
@@ -12007,11 +12007,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               }
@@ -12301,11 +12301,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               },
@@ -12323,11 +12323,11 @@
                                   },
                                   "category": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   },
                                   "providerCode": {
                                     "type": "string",
-                                    "pattern": "\\S"
+                                    "pattern": "[^\\t\\n\\r ]"
                                   }
                                 }
                               }
@@ -15096,7 +15096,7 @@
                 },
                 "reason": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 }
               }
             }
@@ -15432,7 +15432,7 @@
           },
           "title": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           }
         }
       },
@@ -15445,7 +15445,7 @@
         "properties": {
           "title": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "titleSource": {
             "const": "custom"
@@ -15556,18 +15556,18 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "path": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "mime": {
                   "type": "string"
                 },
                 "name": {
                   "type": "string",
-                  "pattern": "\\S"
+                  "pattern": "[^\\t\\n\\r ]"
                 },
                 "sizeBytes": {
                   "type": "integer",
@@ -15839,7 +15839,7 @@
                           },
                           "name": {
                             "type": "string",
-                            "pattern": "\\S"
+                            "pattern": "[^\\t\\n\\r ]"
                           }
                         },
                         "additionalProperties": false
@@ -15864,7 +15864,7 @@
                             "properties": {
                               "name": {
                                 "type": "string",
-                                "pattern": "\\S"
+                                "pattern": "[^\\t\\n\\r ]"
                               }
                             },
                             "additionalProperties": false
@@ -16335,7 +16335,7 @@
                       },
                       "name": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     },
                     "additionalProperties": false
@@ -16360,7 +16360,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "\\S"
+                            "pattern": "[^\\t\\n\\r ]"
                           }
                         },
                         "additionalProperties": false
@@ -16481,18 +16481,18 @@
                   "properties": {
                     "kind": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "mime": {
                       "type": "string"
                     },
                     "name": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "sizeBytes": {
                       "type": "integer",
@@ -16615,11 +16615,11 @@
         "properties": {
           "workspaceId": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "root": {
             "type": "string",
-            "pattern": "\\S"
+            "pattern": "[^\\t\\n\\r ]"
           },
           "additionalDirs": {
             "type": "array",
@@ -17792,7 +17792,7 @@
               },
               "prompt": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 16000
               },
               "count": {
@@ -17802,12 +17802,12 @@
               },
               "size": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 64
               },
               "quality": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "mediaKind": {
@@ -17833,7 +17833,7 @@
               },
               "aspectRatio": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "durationSeconds": {
@@ -17852,7 +17852,7 @@
                   "properties": {
                     "artifactPath": {
                       "type": "string",
-                      "pattern": "\\S",
+                      "pattern": "[^\\t\\n\\r ]",
                       "maxLength": 1024
                     }
                   },
@@ -17861,7 +17861,7 @@
               },
               "idempotencyKey": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 128
               },
               "requestDigest": {
@@ -18015,11 +18015,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   },
@@ -18037,11 +18037,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -18332,7 +18332,7 @@
               },
               "prompt": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 16000
               },
               "count": {
@@ -18342,12 +18342,12 @@
               },
               "size": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 64
               },
               "quality": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "mediaKind": {
@@ -18373,7 +18373,7 @@
               },
               "aspectRatio": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "durationSeconds": {
@@ -18392,7 +18392,7 @@
                   "properties": {
                     "artifactPath": {
                       "type": "string",
-                      "pattern": "\\S",
+                      "pattern": "[^\\t\\n\\r ]",
                       "maxLength": 1024
                     }
                   },
@@ -18401,7 +18401,7 @@
               },
               "idempotencyKey": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 128
               },
               "requestDigest": {
@@ -18555,11 +18555,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   },
@@ -18577,11 +18577,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -18890,7 +18890,7 @@
               },
               "prompt": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 16000
               },
               "count": {
@@ -18900,12 +18900,12 @@
               },
               "size": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 64
               },
               "quality": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "mediaKind": {
@@ -18931,7 +18931,7 @@
               },
               "aspectRatio": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 32
               },
               "durationSeconds": {
@@ -18950,7 +18950,7 @@
                   "properties": {
                     "artifactPath": {
                       "type": "string",
-                      "pattern": "\\S",
+                      "pattern": "[^\\t\\n\\r ]",
                       "maxLength": 1024
                     }
                   },
@@ -18959,7 +18959,7 @@
               },
               "idempotencyKey": {
                 "type": "string",
-                "pattern": "\\S",
+                "pattern": "[^\\t\\n\\r ]",
                 "maxLength": 128
               },
               "requestDigest": {
@@ -19113,11 +19113,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   },
@@ -19135,11 +19135,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -20448,11 +20448,11 @@
                   },
                   "category": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   },
                   "providerCode": {
                     "type": "string",
-                    "pattern": "\\S"
+                    "pattern": "[^\\t\\n\\r ]"
                   }
                 }
               }
@@ -20913,11 +20913,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   },
@@ -20935,11 +20935,11 @@
                       },
                       "category": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       },
                       "providerCode": {
                         "type": "string",
-                        "pattern": "\\S"
+                        "pattern": "[^\\t\\n\\r ]"
                       }
                     }
                   }
@@ -21069,18 +21069,18 @@
                   "properties": {
                     "kind": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "mime": {
                       "type": "string"
                     },
                     "name": {
                       "type": "string",
-                      "pattern": "\\S"
+                      "pattern": "[^\\t\\n\\r ]"
                     },
                     "sizeBytes": {
                       "type": "integer",

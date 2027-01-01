@@ -10,7 +10,7 @@
   ],
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
-    "nonBlank": { "type": "string", "pattern": "\\S" },
+    "nonBlank": { "type": "string", "pattern": "[^\\t\\n\\r ]" },
     "strings": { "type": "array", "items": { "type": "string" } },
     "names": { "type": "array", "items": { "$ref": "#/$defs/text" } },
     "stringMap": { "type": "object", "additionalProperties": { "type": "string" } },

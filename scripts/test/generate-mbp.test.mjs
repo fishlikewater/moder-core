@@ -685,7 +685,18 @@ test("capability query schema matches runtime cursor and nonblank constraints", 
     schemaErrors(getFrame("s1", { providerId: " p1 ", modelId: " m1 " })),
     [],
   );
-  for (const invalid of ["", "   ", "\t\n"]) {
+  for (const invalid of [
+    "",
+    " ",
+    "\t",
+    "\n",
+    "\r",
+    "   ",
+    "\t\n",
+    "\r\n",
+    "\n\r",
+    " \t\r\n ",
+  ]) {
     const label = JSON.stringify(invalid);
     assert.notDeepEqual(schemaErrors(getFrame(invalid)), [], `sessionId ${label}`);
     assert.notDeepEqual(
@@ -697,6 +708,51 @@ test("capability query schema matches runtime cursor and nonblank constraints", 
       schemaErrors(getFrame(undefined, { providerId: "p1", modelId: invalid })),
       [],
       `modelId ${label}`,
+    );
+  }
+  const unicodeNonBlank = [
+    "\u000B",
+    "\u000C",
+    "\u0085",
+    "\u00A0",
+    "\u1680",
+    "\u2000",
+    "\u2001",
+    "\u2002",
+    "\u2003",
+    "\u2004",
+    "\u2005",
+    "\u2006",
+    "\u2007",
+    "\u2008",
+    "\u2009",
+    "\u200A",
+    "\u2028",
+    "\u2029",
+    "\u202F",
+    "\u205F",
+    "\u3000",
+    "\uFEFF",
+  ];
+  for (const value of unicodeNonBlank) {
+    const label = `U+${value.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+    assert.deepEqual(schemaErrors(getFrame(value)), [], `sessionId ${label}`);
+    assert.deepEqual(
+      schemaErrors(getFrame(undefined, { providerId: value, modelId: "m1" })),
+      [],
+      `providerId ${label}`,
+    );
+    assert.deepEqual(
+      schemaErrors(getFrame(undefined, { providerId: "p1", modelId: value })),
+      [],
+      `modelId ${label}`,
+    );
+    const padded = ` \t\r\n${value} \t\r\n`;
+    assert.deepEqual(schemaErrors(getFrame(padded)), [], `padded sessionId ${label}`);
+    assert.deepEqual(
+      schemaErrors(getFrame(undefined, { providerId: padded, modelId: value })),
+      [],
+      `padded providerId/modelId ${label}`,
     );
   }
 });

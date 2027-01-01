@@ -250,7 +250,7 @@ fn schema_test_validate(
           }
           match rules.get("pattern") {
             Some(String(pattern)) =>
-              if pattern == "\\S" && text.trim().is_empty() {
+              if pattern == "[^\\t\\n\\r ]" && text.trim().is_empty() {
                 return Some(
                   schema_test_error(path, "does not match pattern"),
                 )
@@ -878,4 +878,44 @@ async test "schema accepts legacy image models and validates actual media frames
     ),
     true,
   )
+}
+
+async test "nonBlank schema matches runtime ascii trim boundaries" {
+  let root = try @json.parse(@fs.read_text(schema_test_locate())) catch {
+    _ => abort("could not parse mbp schema")
+  }
+  let non_blank = schema_test_field(schema_test_field(root, "$defs"), "nonBlank")
+  @test.assert_eq(
+    schema_test_field(non_blank, "pattern"),
+    Json::string("[^\\t\\n\\r ]"),
+  )
+  for blank in ["", " ", "\t", "\n", "\r", "   ", "\t\n", " \t\r\n "] {
+    @test.assert_eq(
+      schema_test_valid(root, non_blank, Json::string(blank), "nonBlank"),
+      false,
+    )
+  }
+  for value in [
+    "s1",
+    " s1 ",
+    "\u{000B}",
+    "\u{000C}",
+    "\u{0085}",
+    "\u{00A0}",
+    "\u{1680}",
+    "\u{2000}",
+    "\u{200A}",
+    "\u{2028}",
+    "\u{2029}",
+    "\u{202F}",
+    "\u{205F}",
+    "\u{3000}",
+    "\u{FEFF}",
+    " \t\u{00A0}\r\n ",
+  ] {
+    @test.assert_eq(
+      schema_test_valid(root, non_blank, Json::string(value), "nonBlank"),
+      true,
+    )
+  }
 }
