@@ -273,6 +273,7 @@ test("does not turn an unreported zero usage sample into measured zero tokens", 
 });
 
 test("keeps known usage and marks a mixed unreported sample incomplete", () => {
+  const snapshots = [];
   for (const order of ["reported-first", "unreported-first"]) {
     const sessionId = "sess-mixed-usage";
     const turnId = "turn-mixed-usage";
@@ -291,6 +292,10 @@ test("keeps known usage and marks a mixed unreported sample incomplete", () => {
       turnId,
       turnUsage: { inputTokens: 30, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       usageComplete: true,
+      providerTelemetry: [
+        { firstTokenMs: 12, retries: 1, requestId: SECRET },
+        { firstTokenMs: 8, retries: 0, requestId: SECRET },
+      ],
     };
     const unreported = {
       sessionId,
@@ -299,6 +304,7 @@ test("keeps known usage and marks a mixed unreported sample incomplete", () => {
       turnId,
       turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       usageComplete: false,
+      providerTelemetry: [{ retries: 2, requestId: SECRET }],
     };
     for (const sample of order === "reported-first" ? [reported, unreported] : [unreported, reported]) {
       trace.observeEvent(event("usage/updated", sample));
@@ -323,9 +329,69 @@ test("keeps known usage and marks a mixed unreported sample incomplete", () => {
       cacheWriteTokens: 0,
     }, order);
     assert.equal(result.metrics.usageComplete, false, order);
+    assert.deepEqual(result.metrics.providerTelemetry, {
+      entries: 3,
+      retries: 3,
+      firstTokenSamples: 2,
+    }, order);
     assert.ok(result.missing.includes("usage_incomplete"), order);
     assert.equal(result.ok, false, order);
+    assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+    snapshots.push({
+      ok: result.ok,
+      issues: result.issues,
+      missing: result.missing,
+      tokens: result.metrics.tokens,
+      usageComplete: result.metrics.usageComplete,
+      providerTelemetry: result.metrics.providerTelemetry,
+      usageRecords: trace.records.filter((record) => record.type === "usage"),
+    });
   }
+  assert.deepEqual(snapshots[1], snapshots[0]);
+});
+
+test("validates usage metadata and turn bindings before treating samples as unreported", () => {
+  const sessionId = "sess-usage-invalid";
+  const turnId = "turn-usage-invalid";
+  function finishWith(overrides) {
+    const trace = createRuntimeTrace({ scenario: "usage-invalid", trial: 1, now: () => 0 });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.observeEvent(event("usage/updated", {
+      sessionId,
+      seq: 2,
+      ts: 2,
+      turnId,
+      turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      usageComplete: false,
+      ...overrides,
+    }));
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 3, ts: 3, turnId, stopReason: "cancelled" }));
+    const result = trace.finish({
+      businessSuccess: false,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted", "cancelledTurn"],
+    });
+    return { trace, result };
+  }
+
+  for (const overrides of [{ providerTelemetry: {} }, { turnId: 42 }]) {
+    const { trace, result } = finishWith(overrides);
+    assert.ok(result.issues.includes("invalid_event"));
+    assert.equal(result.ok, false);
+    assert.equal(result.metrics.tokens, null);
+    assert.deepEqual(result.metrics.providerTelemetry, { entries: 0, retries: 0, firstTokenSamples: 0 });
+    assert.equal(trace.records.some((record) => record.type === "usage"), false);
+  }
+
+  const valid = finishWith({ providerTelemetry: [{ retries: 2, firstTokenMs: 5, requestId: SECRET }] });
+  assert.deepEqual(valid.result.issues, []);
+  assert.equal(valid.result.ok, true);
+  assert.equal(valid.result.metrics.tokens, null);
+  assert.equal(valid.result.metrics.usageComplete, null);
+  assert.deepEqual(valid.result.metrics.providerTelemetry, { entries: 1, retries: 2, firstTokenSamples: 1 });
+  assert.ok(valid.result.missing.includes("usage_not_reported"));
+  assert.equal(valid.trace.records.some((record) => record.type === "usage"), false);
+  assert.deepEqual(findSensitiveMarkers(`${valid.trace.serializeTrace()}${JSON.stringify(valid.result)}`, [SECRET]), []);
 });
 
 test("rejects invalid text deltas while keeping empty text as a no-op", () => {
@@ -333,6 +399,7 @@ test("rejects invalid text deltas while keeping empty text as a no-op", () => {
     const sessionId = "sess-delta";
     const turnId = "turn-delta";
     const trace = createRuntimeTrace({ scenario: "delta", trial: 1, now: () => 0 });
+    trace.noteHostRequest({ sessionId, method: "turn/start" });
     trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
     for (const [index, delta] of deltas.entries()) {
       trace.observeEvent(event("message/delta", {
@@ -351,21 +418,37 @@ test("rejects invalid text deltas while keeping empty text as a no-op", () => {
       turnId,
       stopReason: "end_turn",
     }));
-    return trace.finish({
+    const result = trace.finish({
       businessSuccess: true,
       expectationMatched: true,
-      requiredSignals: ["turnStarted", "turnCompleted", "text"],
+      requiredSignals: ["turnStarted", "turnCompleted", "text", "firstText"],
     });
+    return { trace, result };
   }
 
-  const emptyDelta = finishWithDeltas(["ok", ""]);
-  assert.equal(emptyDelta.ok, true);
-  assert.deepEqual(emptyDelta.issues, []);
-  assert.deepEqual(emptyDelta.missing, []);
+  const emptyOnly = finishWithDeltas([""]);
+  assert.equal(emptyOnly.result.ok, false);
+  assert.deepEqual(emptyOnly.result.issues, []);
+  assert.ok(emptyOnly.result.missing.includes("no_text_delta"));
+  assert.ok(emptyOnly.result.missing.includes("no_first_text_sample"));
+  assert.deepEqual(emptyOnly.result.metrics.firstTextMs, []);
+  assert.equal(
+    emptyOnly.trace.records.some((record) => record.type === "message" && record.action === "first_text"),
+    false,
+  );
+
+  const emptyAfterText = finishWithDeltas(["ok", ""]);
+  assert.equal(emptyAfterText.result.ok, true);
+  assert.deepEqual(emptyAfterText.result.issues, []);
+  assert.deepEqual(emptyAfterText.result.missing, []);
+  assert.equal(
+    emptyAfterText.trace.records.filter((record) => record.type === "message" && record.action === "first_text").length,
+    1,
+  );
 
   const invalidDelta = finishWithDeltas(["ok", 42]);
-  assert.ok(invalidDelta.issues.includes("invalid_event"));
-  assert.equal(invalidDelta.ok, false);
+  assert.ok(invalidDelta.result.issues.includes("invalid_event"));
+  assert.equal(invalidDelta.result.ok, false);
 });
 
 test("links first text, interruption, tools and approval waits to anonymous records", () => {

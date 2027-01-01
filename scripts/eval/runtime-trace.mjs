@@ -98,6 +98,61 @@ function errorClassOf(code) {
   return code;
 }
 
+function parseUsageSample(params) {
+  const turnUsage = params.turnUsage;
+  if (!isPlainObject(turnUsage) || typeof params.usageComplete !== "boolean") {
+    return null;
+  }
+  const tokens = {
+    inputTokens: boundedInt(turnUsage.inputTokens),
+    outputTokens: boundedInt(turnUsage.outputTokens),
+    cacheReadTokens: boundedInt(turnUsage.cacheReadTokens),
+    cacheWriteTokens: boundedInt(turnUsage.cacheWriteTokens),
+  };
+  if (Object.values(tokens).includes(null)) {
+    return null;
+  }
+  const seq = boundedInt(params.seq, 1, MAX_DURATION_MS);
+  if (seq === null) {
+    return null;
+  }
+  return {
+    seq,
+    usageComplete: params.usageComplete,
+    tokens,
+  };
+}
+
+function parseProviderTelemetry(value) {
+  const totals = { entries: 0, retries: 0, firstTokenSamples: 0 };
+  if (value === undefined) {
+    return totals;
+  }
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  for (const entry of value) {
+    if (!isPlainObject(entry)) {
+      return null;
+    }
+    totals.entries += 1;
+    if (entry.retries !== undefined) {
+      const retries = boundedInt(entry.retries);
+      if (retries === null) {
+        return null;
+      }
+      totals.retries += retries;
+    }
+    if (entry.firstTokenMs !== undefined) {
+      if (boundedInt(entry.firstTokenMs) === null) {
+        return null;
+      }
+      totals.firstTokenSamples += 1;
+    }
+  }
+  return totals;
+}
+
 function turnKeyOf(sessionRaw, turnRaw) {
   return `${sessionRaw}\u0000${turnRaw}`;
 }
@@ -698,86 +753,19 @@ class RuntimeTrace {
   }
 
   observeUsageUpdated(params, session) {
-    const turnUsage = params.turnUsage;
-    if (!isPlainObject(turnUsage) || typeof params.usageComplete !== "boolean") {
+    const sample = parseUsageSample(params);
+    if (sample === null) {
       this.issue("invalid_event");
       return;
     }
-    const inputTokens = boundedInt(turnUsage.inputTokens);
-    const outputTokens = boundedInt(turnUsage.outputTokens);
-    const cacheReadTokens = boundedInt(turnUsage.cacheReadTokens);
-    const cacheWriteTokens = boundedInt(turnUsage.cacheWriteTokens);
-    if (
-      inputTokens === null
-      || outputTokens === null
-      || cacheReadTokens === null
-      || cacheWriteTokens === null
-    ) {
-      this.issue("invalid_event");
-      return;
-    }
-    const seq = boundedInt(params.seq, 1, MAX_DURATION_MS);
-    if (seq === null) {
-      this.issue("invalid_event");
-      return;
-    }
-    const key = `${params.sessionId}\u0000${seq}`;
+    const key = `${params.sessionId}\u0000${sample.seq}`;
     if (this.usageSeqs.has(key)) {
       return;
     }
-    this.usageSeqs.add(key);
-    this.usageComplete = this.usageComplete && params.usageComplete;
-    const unreportedZero = !params.usageComplete
-      && inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens === 0;
-    if (unreportedZero) {
-      this.usageNotReported = true;
-      if (this.usageEvents === 0) {
-        return;
-      }
-    } else {
-      this.usageEvents += 1;
-      const totals = {
-        inputTokens,
-        outputTokens,
-        cacheReadTokens,
-        cacheWriteTokens,
-      };
-      for (const field of Object.keys(this.tokenTotals)) {
-        const next = this.tokenTotals[field] + totals[field];
-        if (!Number.isSafeInteger(next)) {
-          this.issue("metric_overflow");
-        } else {
-          this.tokenTotals[field] = next;
-        }
-      }
-    }
-    if (params.providerTelemetry !== undefined) {
-      if (!Array.isArray(params.providerTelemetry)) {
-        this.issue("invalid_event");
-      } else {
-        for (const entry of params.providerTelemetry) {
-          if (!isPlainObject(entry)) {
-            this.issue("invalid_event");
-            continue;
-          }
-          this.providerTelemetry.entries += 1;
-          if (entry.retries !== undefined) {
-            const retries = boundedInt(entry.retries);
-            if (retries === null) {
-              this.issue("invalid_event");
-            } else {
-              this.providerTelemetry.retries += retries;
-            }
-          }
-          if (entry.firstTokenMs !== undefined) {
-            if (boundedInt(entry.firstTokenMs) === null) {
-              this.issue("invalid_event");
-            } else {
-              this.providerTelemetry.firstTokenSamples += 1;
-            }
-          }
-        }
-      }
+    const telemetry = parseProviderTelemetry(params.providerTelemetry);
+    if (telemetry === null) {
+      this.issue("invalid_event");
+      return;
     }
     let turn = null;
     if (params.turnId !== undefined) {
@@ -792,16 +780,41 @@ class RuntimeTrace {
         }
       }
     }
+    this.recordUsageSample(sample, telemetry, turn, session, key);
+  }
+
+  recordUsageSample(sample, telemetry, turn, session, key) {
+    this.usageSeqs.add(key);
+    this.usageComplete = this.usageComplete && sample.usageComplete;
+    for (const field of Object.keys(this.providerTelemetry)) {
+      this.providerTelemetry[field] += telemetry[field];
+    }
+    const { tokens } = sample;
+    const unreportedZero = !sample.usageComplete
+      && tokens.inputTokens + tokens.outputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens === 0;
+    if (unreportedZero) {
+      this.usageNotReported = true;
+      return;
+    }
+    this.usageEvents += 1;
+    for (const field of Object.keys(this.tokenTotals)) {
+      const next = this.tokenTotals[field] + tokens[field];
+      if (!Number.isSafeInteger(next)) {
+        this.issue("metric_overflow");
+      } else {
+        this.tokenTotals[field] = next;
+      }
+    }
     this.pushRecord({
       type: "usage",
       action: "updated",
       session,
       turn,
-      complete: params.usageComplete,
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
+      complete: sample.usageComplete,
+      inputTokens: tokens.inputTokens,
+      outputTokens: tokens.outputTokens,
+      cacheReadTokens: tokens.cacheReadTokens,
+      cacheWriteTokens: tokens.cacheWriteTokens,
     });
   }
 
