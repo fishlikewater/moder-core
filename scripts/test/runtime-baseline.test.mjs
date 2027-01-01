@@ -21,6 +21,7 @@ import {
   parseBaselineArgs,
   parseGnuTimeRss,
   runRuntimeBaseline,
+  validateServerInfo,
 } from "../eval/runtime-baseline.mjs";
 import {
   runEvaluationTrial,
@@ -111,6 +112,40 @@ test("parses baseline flags and GNU time peak RSS defensively", () => {
   assert.equal(parseGnuTimeRss(undefined), null);
 });
 
+test("keeps Core-reported architecture when valid without overwriting host architecture", () => {
+  const reported = {
+    name: "moder-core",
+    version: "0.1.11",
+    platform: "darwin",
+    arch: "x64",
+  };
+  assert.deepEqual(
+    validateServerInfo(reported, { manifestVersion: "0.1.11", platform: "darwin" }),
+    reported,
+  );
+  for (const invalid of [
+    { ...reported, name: "other-core" },
+    { ...reported, platform: "linux" },
+    { ...reported, arch: "" },
+    { ...reported, arch: "aarch64" },
+    { ...reported, arch: "constructor" },
+    { ...reported, version: "not-semver" },
+  ]) {
+    assert.throws(
+      () => validateServerInfo(invalid, { manifestVersion: "0.1.11", platform: "darwin" }),
+      (error) => error instanceof BaselineError && error.code === "invalid_server_info",
+    );
+  }
+  assert.throws(
+    () => validateServerInfo(reported, { manifestVersion: "0.1.12", platform: "darwin" }),
+    (error) => error instanceof BaselineError && error.code === "manifest_version_mismatch",
+  );
+  assert.throws(
+    () => validateServerInfo(null, { manifestVersion: null, platform: "darwin" }),
+    (error) => error instanceof BaselineError && error.code === "invalid_server_info",
+  );
+});
+
 test("runs all five real native scenarios with bounded metrics and clean artifacts", async () => {
   assert.equal(existsSync(DIST_BINARY), true, "native dist binary must be built first");
   const manifest = JSON.parse(readFileSync(DIST_MANIFEST, "utf8"));
@@ -142,7 +177,7 @@ test("runs all five real native scenarios with bounded metrics and clean artifac
     assert.equal(report.binary.serverInfo.name, "moder-core");
     assert.equal(report.binary.serverInfo.version, manifest.version);
     assert.equal(report.binary.serverInfo.platform, process.platform);
-    assert.equal(report.binary.serverInfo.arch, process.arch);
+    assert.equal(["x64", "arm64", "ia32"].includes(report.binary.serverInfo.arch), true);
     assert.equal(report.binary.manifest.present, true);
     assert.equal(report.binary.manifest.commit, manifest.commit);
     assert.equal(report.binary.manifest.version, manifest.version);

@@ -71,7 +71,10 @@ node scripts/eval/runtime-baseline.mjs --repeats 3 --require-peak-rss --out-dir 
 `report.json` 含 `schemaVersion`、`traceSchemaVersion`、`scenarioSetVersion`、
 `generatedAt`、Node 平台/架构/版本、二进制 SHA-256、`serverInfo`、清单身份、配置、
 逐试次结果、按场景汇总和 `failures`。`serverInfo` 只保留 `name/version/platform/arch`
-并核对与清单版本一致；握手不返回提交，不由工作树 SHA 推断二进制提交。
+并校验名称、宿主平台和闭合架构枚举（`x64`/`arm64`/`ia32`），版本须与清单一致。
+主机架构以 `runtime.platform/arch` 和清单 `platform` 为准；`serverInfo.arch` 保留 Core
+实报值，不强制等于运行器架构，也不改写为运行器架构。握手不返回提交，不由工作树
+SHA 推断二进制提交。
 
 计数按场景对全部试次求和；Token 只累加有效用量样本，时长和 RSS 给出
 `unit/samples/median/min/max`，无样本时为 `null` 与 `samples:0`：

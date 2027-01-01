@@ -37,6 +37,7 @@ const PLATFORM_NAMES = Object.freeze({
 const SEMVER_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/;
 const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const CORE_ARCHS = Object.freeze(["x64", "arm64", "ia32"]);
 
 export class BaselineError extends Error {
   constructor(code) {
@@ -216,7 +217,7 @@ function inspectBinaryIdentity({ binaryPath, platformKey, requireManifest, check
   };
 }
 
-function validateServerInfo(info, { manifestVersion, platform, arch }) {
+export function validateServerInfo(info, { manifestVersion, platform }) {
   if (!asObject(info)) {
     throw new BaselineError("invalid_server_info");
   }
@@ -225,7 +226,8 @@ function validateServerInfo(info, { manifestVersion, platform, arch }) {
     || typeof info.version !== "string"
     || !SEMVER_PATTERN.test(info.version)
     || info.platform !== platform
-    || info.arch !== arch
+    || typeof info.arch !== "string"
+    || !CORE_ARCHS.includes(info.arch)
   ) {
     throw new BaselineError("invalid_server_info");
   }
@@ -377,7 +379,6 @@ export async function runRuntimeBaseline(options = {}) {
       const serverInfo = validateServerInfo(observed.serverInfo, {
         manifestVersion: identity.manifestVersion,
         platform,
-        arch,
       });
       if (reportedServerInfo === null) {
         reportedServerInfo = serverInfo;
