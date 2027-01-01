@@ -167,6 +167,26 @@ jobs:
           npm --prefix sdk/typescript run typecheck
           npm --prefix sdk/typescript test
 
+      - name: Run E01 offline runtime baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            node scripts/eval/runtime-baseline.mjs --repeats 3 --require-manifest --require-peak-rss --out-dir _build/e01-baseline
+          else
+            node scripts/eval/runtime-baseline.mjs --repeats 3 --require-manifest --out-dir _build/e01-baseline
+          fi
+
+      - name: Upload E01 runtime baseline evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: e01-runtime-baseline-${{ matrix.os }}
+          path: |
+            _build/e01-baseline/**/report.json
+            _build/e01-baseline/**/trace.jsonl
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Prepare released v0.1.10 compatibility Core
         run: node scripts/fetch-legacy-core.mjs
 

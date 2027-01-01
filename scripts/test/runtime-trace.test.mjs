@@ -1,0 +1,927 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  TRACE_LIMITS,
+  createRuntimeTrace,
+  findSensitiveMarkers,
+  summarizeTrials,
+} from "../eval/runtime-trace.mjs";
+
+const SECRET = "SYNTHETIC-TRACE-MARKER-7f3a";
+
+function event(method, params) {
+  return { jsonrpc: "2.0", method, params };
+}
+
+test("projects only whitelisted fields and anonymous identifiers", () => {
+  let clock = 1000;
+  const sessionId = `sess-${SECRET}`;
+  const turnId = `turn-${SECRET}`;
+  const callId = `call-${SECRET}`;
+  const trace = createRuntimeTrace({
+    scenario: "text-success",
+    trial: 1,
+    now: () => clock,
+  });
+  trace.noteHostRequest({ sessionId, method: "turn/start" });
+  clock = 1010;
+  trace.observeEvent(event("turn/started", {
+    sessionId,
+    seq: 1,
+    ts: 1,
+    turnId,
+    inputText: SECRET,
+  }));
+  clock = 1020;
+  trace.observeEvent(event("message/delta", {
+    sessionId,
+    seq: 2,
+    ts: 2,
+    turnId,
+    channel: "text",
+    delta: SECRET,
+  }));
+  trace.observeEvent(event("tool/started", {
+    sessionId,
+    seq: 3,
+    ts: 3,
+    turnId,
+    callId,
+    tool: "write_file",
+    input: { path: `C:/secret/${SECRET}` },
+  }));
+  trace.observeEvent(event("tool/completed", {
+    sessionId,
+    seq: 4,
+    ts: 4,
+    turnId,
+    callId,
+    tool: "write_file",
+    ok: false,
+    output: SECRET,
+    durationMs: 12,
+    error: { code: "tool_failed", message: SECRET },
+  }));
+  trace.observeEvent(event("turn/completed", {
+    sessionId,
+    seq: 5,
+    ts: 5,
+    turnId,
+    stopReason: "error",
+    error: { code: "provider_error", message: SECRET },
+  }));
+  trace.observeEvent(event("unknown/event", { sessionId, payload: SECRET }));
+
+  const result = trace.finish({
+    businessSuccess: false,
+    expectationMatched: true,
+    requiredSignals: [
+      "turnStarted",
+      "turnCompleted",
+      "text",
+      "firstText",
+      "tool",
+      "toolCompleted",
+    ],
+  });
+  const serialized = `${trace.serializeTrace()}${JSON.stringify(result)}`;
+  assert.deepEqual(findSensitiveMarkers(serialized, [SECRET]), []);
+
+  const started = trace.records.find((record) => record.type === "turn" && record.action === "started");
+  assert.equal(started.turn, "turn-1");
+  assert.equal(started.session, "session-1");
+  assert.equal(started.inputText, undefined);
+  assert.equal(started.hostInitiated, true);
+  const failedTool = trace.records.find((record) => record.type === "tool" && record.action === "completed");
+  assert.equal(failedTool.tool, "tool-1");
+  assert.equal(failedTool.class, "write");
+  assert.equal(failedTool.errorClass, "tool_failed");
+  assert.equal(failedTool.output, undefined);
+  assert.equal(result.stopReason, "error");
+  assert.equal(result.errorClass, "provider_error");
+  assert.equal(result.metrics.toolCalls, 1);
+  assert.equal(result.metrics.toolsCompleted, 1);
+  assert.deepEqual(result.metrics.firstTextMs, [20]);
+  assert.equal(result.trace.ignoredEvents, 1);
+  assert.deepEqual(result.missing, []);
+  assert.equal(result.ok, true);
+  assert.equal(serialized.includes(sessionId), false);
+  assert.equal(serialized.includes(turnId), false);
+  assert.equal(serialized.includes(callId), false);
+});
+
+test("separates retries from later model rounds and counts failed retries", () => {
+  const trace = createRuntimeTrace({
+    scenario: "retry-baseline",
+    trial: 1,
+    now: () => 0,
+  });
+  const sessionId = `sess-retry-${SECRET}`;
+  const turnId = `turn-retry-${SECRET}`;
+  trace.noteHostRequest({ sessionId, method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+  const binding = { sessionId, turnId };
+  trace.recordProviderAttempt({ ...binding, roundId: `round-a-${SECRET}`, outcome: "retryable_failure" });
+  trace.recordProviderAttempt({ ...binding, roundId: `round-a-${SECRET}`, outcome: "success" });
+  trace.recordProviderAttempt({ ...binding, roundId: "round-b", outcome: "success" });
+  trace.recordProviderAttempt({ ...binding, roundId: "round-c", outcome: "retryable_failure" });
+  trace.recordProviderAttempt({ ...binding, roundId: "round-c", outcome: "fatal_failure" });
+  trace.recordProviderAttempt({ ...binding, roundId: "round-c", outcome: "success" });
+  trace.observeEvent(event("turn/completed", { sessionId, seq: 2, ts: 2, turnId, stopReason: "end_turn" }));
+
+  const result = trace.finish({ businessSuccess: true, expectationMatched: true });
+  assert.equal(result.metrics.requests, 6);
+  assert.equal(result.metrics.modelRequests, 6);
+  assert.equal(result.metrics.providerRounds, 3);
+  assert.equal(result.metrics.retries, 3);
+  assert.equal(result.metrics.invalidRetries, 1);
+  assert.deepEqual(result.metrics.providerOutcomes, {
+    retryable_failure: 2,
+    success: 3,
+    fatal_failure: 1,
+  });
+  assert.equal(result.ok, true);
+  const attempts = trace.records.filter((record) => record.type === "provider");
+  assert.deepEqual(attempts.map((record) => record.attempt), [1, 2, 1, 1, 2, 3]);
+  assert.equal(attempts[0].round, "round-1");
+  assert.equal(attempts[0].turn, "turn-1");
+  assert.equal(attempts[0].operation, "model");
+  assert.equal(trace.serializeTrace().includes(SECRET), false);
+});
+
+test("deduplicates usage and summaries by session and sequence", () => {
+  const firstSession = "sess-usage-a";
+  const secondSession = "sess-usage-b";
+  const trace = createRuntimeTrace({ scenario: "usage", trial: 1, now: () => 0 });
+  trace.noteHostRequest({ sessionId: firstSession });
+  trace.noteHostRequest({ sessionId: secondSession });
+  trace.observeEvent(event("turn/started", { sessionId: firstSession, seq: 1, ts: 1, turnId: "turn-a" }));
+  trace.observeEvent(event("turn/started", { sessionId: secondSession, seq: 1, ts: 1, turnId: "turn-b" }));
+  const firstUsage = {
+    sessionId: firstSession,
+    seq: 2,
+    ts: 2,
+    turnId: "turn-a",
+    usage: { inputTokens: 999, outputTokens: 999, cacheReadTokens: 999, cacheWriteTokens: 999 },
+    turnUsage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3, cacheWriteTokens: 2 },
+    usageComplete: true,
+    providerTelemetry: [
+      { firstTokenMs: 12, retries: 1, requestId: SECRET },
+      { firstTokenMs: 8, retries: 0, requestId: SECRET },
+    ],
+  };
+  trace.observeEvent(event("usage/updated", firstUsage));
+  trace.observeEvent(event("usage/updated", firstUsage));
+  trace.observeEvent(event("usage/updated", {
+    sessionId: firstSession,
+    seq: 3,
+    ts: 3,
+    turnId: "turn-a",
+    turnUsage: { inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+    usageComplete: false,
+    providerTelemetry: [{ retries: 2, requestId: SECRET }],
+  }));
+  trace.observeEvent(event("usage/updated", {
+    sessionId: secondSession,
+    seq: 2,
+    ts: 2,
+    turnId: "turn-b",
+    turnUsage: { inputTokens: 20, outputTokens: 7, cacheReadTokens: 11, cacheWriteTokens: 5 },
+    usageComplete: true,
+    providerTelemetry: [{ retries: 0, firstTokenMs: 3 }],
+  }));
+  trace.observeEvent(event("summary", {
+    sessionId: firstSession,
+    seq: 7,
+    ts: 7,
+    summary: SECRET,
+    droppedBeforeSeq: 3,
+  }));
+  trace.observeEvent(event("summary", {
+    sessionId: firstSession,
+    seq: 7,
+    ts: 7,
+    summary: SECRET,
+    droppedBeforeSeq: 3,
+  }));
+  trace.observeEvent(event("summary", {
+    sessionId: secondSession,
+    seq: 7,
+    ts: 7,
+    summary: SECRET,
+    droppedBeforeSeq: 2,
+  }));
+  assert.equal(trace.confirmCompaction({ sessionId: firstSession, summarySeq: 7 }), true);
+  assert.equal(trace.confirmCompaction({ sessionId: secondSession, summarySeq: 7 }), true);
+  assert.equal(trace.confirmCompaction({ sessionId: firstSession, summarySeq: 7 }), false);
+  trace.observeEvent(event("turn/completed", { sessionId: firstSession, seq: 8, ts: 8, turnId: "turn-a", stopReason: "end_turn" }));
+  trace.observeEvent(event("turn/completed", { sessionId: secondSession, seq: 8, ts: 8, turnId: "turn-b", stopReason: "end_turn" }));
+
+  const result = trace.finish({
+    businessSuccess: true,
+    expectationMatched: true,
+    requiredSignals: ["usage", "usageComplete", "compaction", "compactionConfirmed"],
+  });
+  assert.deepEqual(result.metrics.tokens, {
+    inputTokens: 31,
+    outputTokens: 14,
+    cacheReadTokens: 17,
+    cacheWriteTokens: 11,
+  });
+  assert.equal(result.metrics.usageComplete, false);
+  assert.deepEqual(result.metrics.providerTelemetry, {
+    entries: 4,
+    retries: 3,
+    firstTokenSamples: 3,
+  });
+  assert.equal(result.metrics.compactions, 2);
+  assert.equal(result.metrics.confirmedCompactions, 2);
+  assert.ok(result.issues.includes("duplicate_compaction_confirmation"));
+  assert.ok(result.missing.includes("usage_incomplete"));
+  assert.equal(result.ok, false);
+  assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+});
+
+test("does not turn an unreported zero usage sample into measured zero tokens", () => {
+  const sessionId = "sess-cancelled";
+  const turnId = "turn-cancelled";
+  const trace = createRuntimeTrace({ scenario: "cancelled", trial: 1, now: () => 0 });
+  trace.noteHostRequest({ sessionId, method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+  trace.recordProviderAttempt({ sessionId, turnId, roundId: "round-cancelled", outcome: "aborted" });
+  trace.observeEvent(event("usage/updated", {
+    sessionId,
+    seq: 2,
+    ts: 2,
+    turnId,
+    turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    usageComplete: false,
+  }));
+  trace.observeEvent(event("session/updated", { session: { sessionId } }));
+  trace.observeEvent(event("turn/completed", { sessionId, seq: 3, ts: 3, turnId, stopReason: "cancelled" }));
+  const result = trace.finish({
+    businessSuccess: false,
+    expectationMatched: true,
+    requiredSignals: ["turnStarted", "turnCompleted", "providerAttempts", "cancelledTurn"],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.metrics.tokens, null);
+  assert.equal(result.metrics.usageComplete, null);
+  assert.deepEqual(result.missing, ["usage_not_reported"]);
+  assert.equal(result.trace.ignoredEvents, 1);
+});
+
+test("links first text, interruption, tools and approval waits to anonymous records", () => {
+  let clock = 1000;
+  const sessionId = `sess-timing-${SECRET}`;
+  const turnId = `turn-timing-${SECRET}`;
+  const callId = `call-timing-${SECRET}`;
+  const trace = createRuntimeTrace({ scenario: "timing", trial: 1, now: () => clock });
+  trace.noteHostRequest({ sessionId, method: "turn/start" });
+  clock = 1050;
+  trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+  clock = 1100;
+  trace.observeEvent(event("tool/started", {
+    sessionId,
+    seq: 2,
+    ts: 2,
+    turnId,
+    callId,
+    tool: "read_file",
+    input: { path: `C:/secret/${SECRET}` },
+  }));
+  clock = 1150;
+  trace.observeEvent(event("interaction/requested", {
+    sessionId,
+    seq: 3,
+    ts: 3,
+    turnId,
+    callId,
+    tool: "read_file",
+    input: { path: `C:/secret/${SECRET}` },
+    reason: SECRET,
+  }));
+  clock = 1250;
+  trace.observeEvent(event("interaction/resolved", {
+    sessionId,
+    seq: 4,
+    ts: 4,
+    turnId,
+    callId,
+    tool: "read_file",
+    decision: "allow",
+  }));
+  clock = 1300;
+  trace.observeEvent(event("tool/completed", {
+    sessionId,
+    seq: 5,
+    ts: 5,
+    turnId,
+    callId,
+    tool: "read_file",
+    ok: true,
+    output: SECRET,
+  }));
+  clock = 1320;
+  trace.observeEvent(event("message/delta", {
+    sessionId,
+    seq: 6,
+    ts: 6,
+    turnId,
+    channel: "reasoning",
+    delta: SECRET,
+  }));
+  clock = 1340;
+  trace.observeEvent(event("message/delta", {
+    sessionId,
+    seq: 7,
+    ts: 7,
+    turnId,
+    channel: "text",
+    delta: SECRET,
+  }));
+  clock = 1400;
+  trace.noteHostRequest({ sessionId, method: "turn/interrupt", turnId });
+  clock = 1420;
+  trace.observeEvent(event("turn/completed", { sessionId, seq: 8, ts: 8, turnId, stopReason: "cancelled" }));
+
+  const result = trace.finish({
+    businessSuccess: false,
+    expectationMatched: true,
+    requiredSignals: [
+      "turnStarted",
+      "turnCompleted",
+      "text",
+      "firstText",
+      "cancel",
+      "cancelledTurn",
+      "approval",
+      "approvalResolved",
+      "approvalAllow",
+      "tool",
+      "toolCompleted",
+    ],
+  });
+  assert.deepEqual(result.metrics.firstTextMs, [340]);
+  assert.deepEqual(result.metrics.cancelMs, [20]);
+  assert.deepEqual(result.metrics.approvalWaitMs, [100]);
+  assert.deepEqual(result.metrics.toolDurationMs, [200]);
+  assert.equal(result.metrics.toolCalls, 1);
+  assert.equal(result.metrics.approvals, 1);
+  assert.equal(result.metrics.turnsCancelled, 1);
+  assert.equal(result.stopReason, "cancelled");
+  assert.deepEqual(result.missing, []);
+  assert.equal(result.ok, true);
+  const resolved = trace.records.find((record) => record.type === "approval" && record.action === "resolved");
+  assert.equal(resolved.decision, "allow");
+  assert.equal(resolved.tool, "tool-1");
+  assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+});
+
+test("reports missing required measurements as null or absent with reasons", () => {
+  const trace = createRuntimeTrace({ scenario: "missing", trial: 1, now: () => 0 });
+  trace.observeEvent(event("turn/started", {
+    sessionId: "sess-missing",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-missing",
+  }));
+
+  const result = trace.finish({
+    businessSuccess: false,
+    expectationMatched: false,
+    requiredSignals: [
+      "turnCompleted",
+      "text",
+      "firstText",
+      "usage",
+      "usageComplete",
+      "cacheReadTokens",
+      "cacheWriteTokens",
+      "approval",
+      "approvalResolved",
+      "approvalAllow",
+      "approvalDeny",
+      "tool",
+      "toolCompleted",
+      "compaction",
+      "compactionConfirmed",
+      "cancel",
+      "cancelledTurn",
+      "goal",
+      "goalPaused",
+      "goalCompleted",
+      "subagent",
+      "subagentLinked",
+      "subagentChildTurn",
+      "providerAttempts",
+      "peakRss",
+    ],
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.includes("turn_without_terminal"));
+  assert.deepEqual(result.metrics.firstTextMs, []);
+  assert.deepEqual(result.metrics.cancelMs, []);
+  assert.equal(result.metrics.tokens, null);
+  assert.equal(result.metrics.usageComplete, null);
+  assert.equal(result.metrics.peakRssKiB, null);
+  assert.equal(result.metrics.peakRssSource, "unavailable");
+  for (const reason of [
+    "no_turn_completion",
+    "no_text_delta",
+    "no_first_text_sample",
+    "no_usage",
+    "no_cache_read_tokens",
+    "no_cache_write_tokens",
+    "no_approval_observed",
+    "no_resolved_approval",
+    "no_allow_approval",
+    "no_deny_approval",
+    "no_tool_observed",
+    "no_completed_tool",
+    "no_compaction_observed",
+    "no_confirmed_compaction",
+    "no_cancel_observed",
+    "no_cancelled_turn",
+    "no_goal_observed",
+    "no_goal_paused",
+    "no_goal_completed",
+    "no_subagent_observed",
+    "subagent_unlinked",
+    "no_subagent_child_turn",
+    "no_provider_attempts",
+    "peak_rss_unavailable",
+  ]) {
+    assert.ok(result.missing.includes(reason), `missing ${reason}`);
+  }
+  assert.equal(result.metrics.requests, 0);
+});
+
+test("links goal, tool, subagent and child turn through anonymous aliases", () => {
+  let clock = 100;
+  const parentSession = `parent-${SECRET}`;
+  const childSession = `child-${SECRET}`;
+  const parentTurn = `turn-parent-${SECRET}`;
+  const childTurn = `turn-child-${SECRET}`;
+  const trace = createRuntimeTrace({ scenario: "goal-subagent", trial: 1, now: () => clock });
+  trace.observeEvent(event("goal/updated", {
+    sessionId: parentSession,
+    seq: 1,
+    ts: 1,
+    goal: { status: "active", objective: SECRET },
+  }));
+  trace.noteHostRequest({ sessionId: parentSession, method: "turn/start" });
+  clock = 110;
+  trace.observeEvent(event("turn/started", { sessionId: parentSession, seq: 2, ts: 2, turnId: parentTurn }));
+  trace.recordProviderAttempt({
+    sessionId: parentSession,
+    turnId: parentTurn,
+    roundId: "parent-round-1",
+    outcome: "success",
+  });
+  trace.observeEvent(event("tool/started", {
+    sessionId: parentSession,
+    seq: 3,
+    ts: 3,
+    turnId: parentTurn,
+    callId: "task-call",
+    tool: "task",
+    input: { prompt: SECRET },
+  }));
+  trace.observeEvent(event("background/updated", {
+    sessionId: parentSession,
+    seq: 4,
+    ts: 4,
+    kind: "subagent",
+    id: childSession,
+    status: "running",
+    parentTurnId: parentTurn,
+    summary: SECRET,
+  }));
+  trace.observeEvent(event("turn/started", { sessionId: childSession, seq: 1, ts: 5, turnId: childTurn }));
+  trace.recordProviderAttempt({
+    sessionId: childSession,
+    turnId: childTurn,
+    roundId: "child-round-1",
+    outcome: "success",
+  });
+  clock = 130;
+  trace.observeEvent(event("message/delta", {
+    sessionId: childSession,
+    seq: 2,
+    ts: 6,
+    turnId: childTurn,
+    channel: "text",
+    delta: SECRET,
+  }));
+  trace.observeEvent(event("turn/completed", {
+    sessionId: childSession,
+    seq: 3,
+    ts: 7,
+    turnId: childTurn,
+    stopReason: "end_turn",
+  }));
+  trace.observeEvent(event("background/updated", {
+    sessionId: parentSession,
+    seq: 5,
+    ts: 8,
+    kind: "subagent",
+    id: childSession,
+    status: "completed",
+    parentTurnId: parentTurn,
+    summary: SECRET,
+  }));
+  trace.observeEvent(event("tool/completed", {
+    sessionId: parentSession,
+    seq: 6,
+    ts: 9,
+    turnId: parentTurn,
+    callId: "task-call",
+    tool: "task",
+    ok: true,
+    output: SECRET,
+  }));
+  clock = 150;
+  trace.observeEvent(event("message/delta", {
+    sessionId: parentSession,
+    seq: 7,
+    ts: 10,
+    turnId: parentTurn,
+    channel: "text",
+    delta: SECRET,
+  }));
+  trace.observeEvent(event("turn/completed", {
+    sessionId: parentSession,
+    seq: 8,
+    ts: 11,
+    turnId: parentTurn,
+    stopReason: "end_turn",
+  }));
+  trace.observeEvent(event("goal/updated", {
+    sessionId: parentSession,
+    seq: 9,
+    ts: 12,
+    goal: { status: "paused", objective: SECRET },
+  }));
+  trace.observeEvent(event("goal/updated", {
+    sessionId: parentSession,
+    seq: 10,
+    ts: 13,
+    goal: { status: "completed", objective: SECRET },
+  }));
+
+  const result = trace.finish({
+    businessSuccess: true,
+    expectationMatched: true,
+    requiredSignals: [
+      "turnCompleted",
+      "goal",
+      "goalPaused",
+      "goalCompleted",
+      "subagent",
+      "subagentLinked",
+      "subagentChildTurn",
+      "tool",
+      "toolCompleted",
+      "providerAttempts",
+    ],
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.missing, []);
+  assert.equal(result.metrics.goalUpdates, 3);
+  assert.equal(result.metrics.goalStatuses.active, 1);
+  assert.equal(result.metrics.goalStatuses.paused, 1);
+  assert.equal(result.metrics.goalStatuses.completed, 1);
+  assert.equal(result.metrics.subagents, 1);
+  assert.equal(result.metrics.subagentLinked, 1);
+  assert.equal(result.metrics.subagentChildTurns, 1);
+  const startedTurns = trace.records.filter((record) => record.type === "turn" && record.action === "started");
+  const parentStarted = startedTurns.find((record) => record.hostInitiated === true);
+  const childStarted = startedTurns.find((record) => record.hostInitiated === false);
+  assert.equal(parentStarted.goal, "goal-1");
+  assert.equal(childStarted.goal, undefined);
+  const backgroundRecord = trace.records.find((record) => record.type === "subagent");
+  assert.equal(backgroundRecord.parentTurn, parentStarted.turn);
+  assert.equal(backgroundRecord.childSession, childStarted.session);
+  assert.equal(backgroundRecord.summary, undefined);
+  assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+});
+
+test("records compaction requests without pretending they belong to a turn", () => {
+  const sessionId = `sess-compaction-${SECRET}`;
+  const trace = createRuntimeTrace({ scenario: "compaction", trial: 1, now: () => 0 });
+  trace.noteHostRequest({ sessionId, method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId: "turn-history" }));
+  trace.recordProviderAttempt({
+    sessionId,
+    turnId: "turn-history",
+    roundId: "history-round",
+    outcome: "success",
+  });
+  trace.observeEvent(event("turn/completed", { sessionId, seq: 2, ts: 2, turnId: "turn-history", stopReason: "end_turn" }));
+  assert.equal(trace.recordProviderAttempt({
+    sessionId,
+    roundId: "compact-round",
+    operation: "compaction",
+    outcome: "success",
+  }), true);
+  trace.observeEvent(event("summary", {
+    sessionId,
+    seq: 7,
+    ts: 7,
+    summary: SECRET,
+    droppedBeforeSeq: 3,
+  }));
+  assert.equal(trace.confirmCompaction({ sessionId, summarySeq: 7 }), true);
+
+  const result = trace.finish({
+    businessSuccess: true,
+    expectationMatched: true,
+    requiredSignals: ["compaction", "compactionConfirmed", "providerAttempts", "turnCompleted"],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.metrics.requests, 2);
+  assert.equal(result.metrics.modelRequests, 1);
+  assert.equal(result.metrics.compactionRequests, 1);
+  assert.equal(result.metrics.compactions, 1);
+  assert.equal(result.metrics.confirmedCompactions, 1);
+  const attempts = trace.records.filter((record) => record.type === "provider");
+  assert.equal(attempts[1].operation, "compaction");
+  assert.equal(attempts[1].turn, null);
+  assert.equal(attempts[1].session, "session-1");
+  const committed = trace.records.find((record) => record.type === "compaction" && record.action === "committed");
+  assert.equal(committed.session, attempts[1].session);
+  assert.equal(committed.summarySeq, 7);
+  assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+
+  const wrong = createRuntimeTrace({ scenario: "compaction", trial: 1, now: () => 0 });
+  wrong.observeEvent(event("summary", {
+    sessionId: "session-a",
+    seq: 7,
+    ts: 7,
+    summary: SECRET,
+    droppedBeforeSeq: 3,
+  }));
+  assert.equal(wrong.confirmCompaction({ sessionId: "session-b", summarySeq: 7 }), false);
+  assert.equal(wrong.confirmCompaction({ sessionId: "session-a", summarySeq: 99 }), false);
+  assert.ok(wrong.issues.has("compaction_unconfirmed"));
+});
+
+test("fails closed on malformed events, mismatched bindings and record overflow", () => {
+  const trace = createRuntimeTrace({ scenario: "bounds", trial: 1, now: () => 0 });
+  trace.observeEvent(null);
+  trace.observeEvent({ method: "turn/started", params: null });
+  trace.observeEvent(event("turn/started", { sessionId: 7, seq: 1, ts: 1, turnId: "turn-1" }));
+  trace.noteHostRequest({ sessionId: "sess-bounds", method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId: "sess-bounds", seq: 1, ts: 1, turnId: "turn-bounds" }));
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-bounds",
+    turnId: "turn-bounds",
+    roundId: "round-invalid",
+    outcome: "maybe",
+  }), false);
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-bounds",
+    turnId: "turn-bounds",
+    roundId: "round-wrong-operation",
+    operation: "compaction",
+    outcome: "success",
+  }), false);
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-bounds",
+    roundId: "round-wrong-operation",
+    outcome: "success",
+  }), false);
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-other",
+    turnId: "turn-other",
+    roundId: "round-mismatch",
+    outcome: "success",
+  }), true);
+  trace.noteHostRequest({ sessionId: "sess-other", method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId: "sess-other", seq: 1, ts: 1, turnId: "turn-other" }));
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-bounds",
+    turnId: "turn-bounds",
+    roundId: "round-mismatch",
+    outcome: "success",
+  }), false);
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-ghost",
+    turnId: "turn-ghost",
+    roundId: "round-ghost",
+    outcome: "success",
+  }), true);
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-bounds",
+    seq: 2,
+    ts: 2,
+    kind: "other",
+    id: "unknown",
+    status: "running",
+  }));
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-bounds",
+    seq: 3,
+    ts: 3,
+    kind: "subagent",
+    id: "child-missing-parent",
+    status: "running",
+    parentTurnId: "turn-not-seen",
+  }));
+  trace.noteHostRequest({ sessionId: "sess-interrupt", method: "turn/start" });
+  trace.observeEvent(event("turn/started", { sessionId: "sess-interrupt", seq: 1, ts: 1, turnId: "turn-interrupt" }));
+  trace.noteHostRequest({ sessionId: "sess-interrupt", method: "turn/interrupt", turnId: "turn-interrupt" });
+  trace.observeEvent(event("turn/completed", {
+    sessionId: "sess-interrupt",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-interrupt",
+    stopReason: "end_turn",
+  }));
+  for (let index = 0; index < 600; index += 1) {
+    trace.observeEvent(event("turn/started", {
+      sessionId: "sess-bounds",
+      seq: index + 4,
+      ts: 3,
+      turnId: `turn-${index}`,
+    }));
+  }
+
+  trace.issue(SECRET);
+  const result = trace.finish({
+    businessSuccess: false,
+    expectationMatched: false,
+    requiredSignals: [SECRET, "turnCompleted"],
+  });
+  for (const code of [
+    "invalid_event",
+    "invalid_provider_attempt",
+    "provider_round_mismatch",
+    "provider_turn_unbound",
+    "invalid_background_kind",
+    "subagent_parent_unbound",
+    "interrupt_without_cancelled_terminal",
+    "trace_truncated",
+    "invalid_issue_code",
+    "invalid_required_signal",
+  ]) {
+    assert.ok(result.issues.includes(code), `missing issue ${code}`);
+  }
+  assert.equal(result.trace.truncated, true);
+  assert.equal(result.trace.records, TRACE_LIMITS.maxRecords);
+  assert.ok(result.trace.dropped > 0);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.requiredSignals, ["turnCompleted"]);
+  assert.equal(findSensitiveMarkers(JSON.stringify(result), [SECRET]).length, 0);
+  assert.ok(Buffer.byteLength(trace.serializeTrace(), "utf8") <= TRACE_LIMITS.maxBytes);
+});
+
+test("records and validates peak RSS provenance", () => {
+  function completeTrace(options) {
+    const sessionId = "sess-rss";
+    const turnId = "turn-rss";
+    const trace = createRuntimeTrace({ scenario: "rss", trial: 1, now: () => 0 });
+    trace.noteHostRequest({ sessionId, method: "turn/start" });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.recordProviderAttempt({ sessionId, turnId, roundId: "round-rss", outcome: "success" });
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 2, ts: 2, turnId, stopReason: "end_turn" }));
+    return trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnCompleted", "providerAttempts", "peakRss"],
+      ...options,
+    });
+  }
+  const valid = completeTrace({ peakRssKiB: 4096, peakRssSource: "gnu-time" });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.metrics.peakRssKiB, 4096);
+  assert.equal(valid.metrics.peakRssSource, "gnu-time");
+
+  const unsupported = completeTrace({ peakRssKiB: null, peakRssSource: "unsupported_platform" });
+  assert.equal(unsupported.ok, false);
+  assert.ok(unsupported.missing.includes("peak_rss_unavailable"));
+  assert.equal(unsupported.metrics.peakRssKiB, null);
+  assert.equal(unsupported.metrics.peakRssSource, "unsupported_platform");
+
+  const forged = completeTrace({ peakRssKiB: 4096, peakRssSource: "unsupported_platform" });
+  assert.ok(forged.issues.includes("invalid_peak_rss_source"));
+  assert.equal(forged.metrics.peakRssKiB, null);
+  assert.equal(forged.ok, false);
+
+  const invalid = completeTrace({ peakRssKiB: 0, peakRssSource: "gnu-time" });
+  assert.ok(invalid.issues.includes("invalid_peak_rss"));
+  assert.equal(invalid.ok, false);
+});
+
+test("summarizes repeated trials with independent success rates and sample counts", () => {
+  function runTextTrial({ scenario, trial, textDelay, stopReason, peakRssKiB = null, peakRssSource = null }) {
+    let clock = 100;
+    const sessionId = "sess-summary";
+    const turnId = "turn-summary";
+    const trace = createRuntimeTrace({ scenario, trial, now: () => clock });
+    trace.noteHostRequest({ sessionId, method: "turn/start" });
+    clock = 100 + textDelay;
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.recordProviderAttempt({ sessionId, turnId, roundId: "round-summary", outcome: "success" });
+    trace.observeEvent(event("message/delta", {
+      sessionId,
+      seq: 2,
+      ts: 2,
+      turnId,
+      channel: "text",
+      delta: "ok",
+    }));
+    trace.observeEvent(event("usage/updated", {
+      sessionId,
+      seq: 3,
+      ts: 3,
+      turnId,
+      turnUsage: {
+        inputTokens: trial * 10,
+        outputTokens: trial,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      usageComplete: true,
+    }));
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 4, ts: 4, turnId, stopReason }));
+    return trace.finish({
+      businessSuccess: stopReason === "end_turn",
+      expectationMatched: true,
+      requiredSignals: [
+        "turnStarted",
+        "turnCompleted",
+        "text",
+        "firstText",
+        "usage",
+        "usageComplete",
+        "providerAttempts",
+      ],
+      peakRssKiB,
+      peakRssSource,
+    });
+  }
+
+  const summary = summarizeTrials([
+    runTextTrial({ scenario: "text", trial: 1, textDelay: 100, stopReason: "end_turn", peakRssKiB: 2048, peakRssSource: "gnu-time" }),
+    runTextTrial({ scenario: "text", trial: 2, textDelay: 200, stopReason: "error", peakRssSource: "unavailable" }),
+  ]);
+  const scenario = summary.scenarios[0];
+  assert.equal(summary.trialCount, 2);
+  assert.equal(summary.passedTrials, 2);
+  assert.equal(summary.allOk, true);
+  assert.equal(scenario.trials, 2);
+  assert.equal(scenario.passedTrials, 2);
+  assert.equal(scenario.businessSuccessRate, 0.5);
+  assert.equal(scenario.expectationMatchRate, 1);
+  assert.deepEqual(scenario.stopReasons, { end_turn: 1, error: 1 });
+  assert.deepEqual(scenario.latency.firstTextMs, {
+    unit: "ms",
+    samples: 2,
+    median: 150,
+    min: 100,
+    max: 200,
+  });
+  assert.deepEqual(scenario.peakRssKiB, {
+    unit: "KiB",
+    samples: 1,
+    median: 2048,
+    min: 2048,
+    max: 2048,
+  });
+  assert.deepEqual(scenario.tokens, {
+    samples: 2,
+    inputTokens: 30,
+    outputTokens: 3,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  });
+  assert.equal(scenario.usageCompleteTrials, 2);
+  assert.deepEqual(scenario.missing, {});
+  assert.equal(scenario.counts.requests, 2);
+  assert.equal(scenario.counts.modelRequests, 2);
+});
+
+test("summarization rejects malformed trial results instead of coercing them", () => {
+  assert.throws(() => summarizeTrials([]), /non-empty array/);
+  assert.throws(() => summarizeTrials([{ schemaVersion: 99, scenario: "text" }]), /invalid trial result/);
+  const valid = createRuntimeTrace({ scenario: "summary", trial: 1, now: () => 0 });
+  valid.observeEvent(event("turn/started", { sessionId: "s", seq: 1, ts: 1, turnId: "t" }));
+  valid.observeEvent(event("turn/completed", { sessionId: "s", seq: 2, ts: 2, turnId: "t", stopReason: "end_turn" }));
+  const trial = valid.finish({ businessSuccess: true, expectationMatched: true });
+  assert.equal(summarizeTrials([trial]).scenarioCount, 1);
+  const invalidVariants = [
+    { ...trial, scenario: SECRET },
+    { ...trial, stopReason: SECRET },
+    { ...trial, missing: [SECRET] },
+    { ...trial, issues: [{ toString: () => SECRET }] },
+    { ...trial, metrics: { ...trial.metrics, tokens: { inputTokens: -1 } } },
+    { ...trial, metrics: { ...trial.metrics, firstTextMs: ["1"] } },
+    { ...trial, ok: "true" },
+  ];
+  for (const invalid of invalidVariants) {
+    assert.throws(() => summarizeTrials([invalid]), /invalid trial result/);
+  }
+});
