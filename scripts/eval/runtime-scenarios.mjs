@@ -5,7 +5,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 
 import { ModerClient } from "../../sdk/typescript/dist/src/client.js";
-import { createRuntimeTrace } from "./runtime-trace.mjs";
+import { createRuntimeTrace, SCENARIO_FAILURE_CODES } from "./runtime-trace.mjs";
 
 export const SCENARIO_SET_VERSION = 1;
 export const SCENARIO_IDS = Object.freeze([
@@ -149,9 +149,18 @@ export const SCENARIO_EXPECTATIONS = Object.freeze({
   }),
 });
 
+const SCENARIO_FAILURE_CODE_SET = new Set(SCENARIO_FAILURE_CODES);
+
+function scenarioFailureCode(code) {
+  if (!SCENARIO_FAILURE_CODE_SET.has(code)) {
+    throw new TypeError("unknown scenario failure code");
+  }
+  return code;
+}
+
 class ScenarioError extends Error {
   constructor(code) {
-    super(code);
+    super(scenarioFailureCode(code));
     this.code = code;
   }
 }
@@ -936,7 +945,7 @@ export async function runEvaluationTrial({
     return {
       result: null,
       trace: "",
-      failure: "invalid_trial_options",
+      failure: scenarioFailureCode("invalid_trial_options"),
       serverInfo: null,
     };
   }
@@ -1031,9 +1040,9 @@ export async function runEvaluationTrial({
     const acceptedEvents = findEvents(events, "turn/started", (params) => params.sessionId === ROOT_SESSION);
     rootTurnId = paramsOf(acceptedEvents.at(-1)).turnId ?? null;
   } catch (error) {
-    failure = error instanceof ScenarioError && typeof error.code === "string"
-      ? error.code
-      : "scenario_execution_failed";
+    failure = error instanceof ScenarioError
+      ? scenarioFailureCode(error.code)
+      : scenarioFailureCode("scenario_execution_failed");
     if (rootTurnId === null) {
       const acceptedEvents = findEvents(events, "turn/started", (params) => params.sessionId === ROOT_SESSION);
       rootTurnId = paramsOf(acceptedEvents.at(-1)).turnId ?? null;
@@ -1053,7 +1062,7 @@ export async function runEvaluationTrial({
       try {
         await provider.close();
       } catch {
-        failure ??= "provider_cleanup_failed";
+        failure ??= scenarioFailureCode("provider_cleanup_failed");
       }
     }
     if (typeof finalizeMeasurement === "function") {
@@ -1064,19 +1073,19 @@ export async function runEvaluationTrial({
         }
       } catch {
         measurement = { peakRssKiB: null, peakRssSource: "unavailable" };
-        failure ??= "measurement_failed";
+        failure ??= scenarioFailureCode("measurement_failed");
       }
     }
     if (tempRoot !== null) {
       try {
         rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {
-        failure ??= "cleanup_failed";
+        failure ??= scenarioFailureCode("cleanup_failed");
       }
     }
   }
   if (!gracefulExit && failure === null) {
-    failure = "shutdown_failed";
+    failure = scenarioFailureCode("shutdown_failed");
   }
   if (failure !== null) {
     outcome = { businessSuccess: false, expectationMatched: false, requiredSignals: [] };

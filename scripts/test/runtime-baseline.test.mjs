@@ -29,6 +29,7 @@ import {
   SCENARIO_IDS,
   SENSITIVE_MARKERS,
 } from "../eval/runtime-scenarios.mjs";
+import { summarizeTrials } from "../eval/runtime-trace.mjs";
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PLATFORM_DIRECTORY = `${process.platform}-${process.arch}`;
@@ -570,13 +571,43 @@ test("reports a sanitized failed trace when the native Core cannot start", async
     assert.equal(observed.result.ok, false);
     assert.equal(observed.result.expectationMatched, false);
     assert.equal(observed.result.businessSuccess, false);
-    assert.equal(typeof observed.failure, "string");
-    assert.equal(observed.failure.length > 0, true);
+    assert.equal(observed.failure, "scenario_execution_failed");
+    assert.deepEqual(observed.result.issues, ["scenario_execution_failed"]);
+    assert.deepEqual(
+      summarizeTrials([observed.result]).scenarios[0].issues,
+      { scenario_execution_failed: 1 },
+    );
     assert.equal(Date.now() - startedAt < 5_000, true);
     assertNoSensitiveText("failed result", JSON.stringify(observed.result));
     assertNoSensitiveText("failed trace", observed.trace);
   } finally {
     cleanup(tempRoot);
   }
+  assert.deepEqual(temporaryRuntimeDirectories(), beforeDirectories);
+});
+
+test("records sanitized measurement failures without collapsing the diagnostic code", async () => {
+  assert.equal(existsSync(DIST_BINARY), true, "native dist binary must be built first");
+  const beforeDirectories = temporaryRuntimeDirectories();
+  const observed = await runEvaluationTrial({
+    scenario: "retry-success",
+    trial: 1,
+    launch: { command: DIST_BINARY, args: ["serve", "--stdio"] },
+    finalizeMeasurement: async () => {
+      throw new Error(`synthetic measurement failure ${SENSITIVE_MARKERS[0]}`);
+    },
+  });
+  assert.equal(observed.failure, "measurement_failed");
+  assert.equal(observed.result.ok, false);
+  assert.equal(observed.result.businessSuccess, false);
+  assert.equal(observed.result.expectationMatched, false);
+  assert.deepEqual(observed.result.issues, ["measurement_failed"]);
+  assert.deepEqual(
+    summarizeTrials([observed.result]).scenarios[0].issues,
+    { measurement_failed: 1 },
+  );
+  assert.equal(observed.result.issues.includes("invalid_issue_code"), false);
+  assertNoSensitiveText("measurement failure result", JSON.stringify(observed.result));
+  assertNoSensitiveText("measurement failure trace", observed.trace);
   assert.deepEqual(temporaryRuntimeDirectories(), beforeDirectories);
 });

@@ -82,7 +82,29 @@ const MISSING_CODES = new Set([
   "usage_incomplete",
   "usage_not_reported",
 ]);
-const ISSUE_CODES = new Set([
+export const SCENARIO_FAILURE_CODES = Object.freeze([
+  "aborted_attempt_timeout",
+  "cleanup_failed",
+  "compaction_summary_timeout",
+  "expectation_mismatch",
+  "goal_complete_timeout",
+  "goal_pause_timeout",
+  "invalid_scenario",
+  "invalid_server_info",
+  "invalid_trial_options",
+  "measurement_failed",
+  "provider_attempt_timeout",
+  "provider_bind_failed",
+  "provider_cleanup_failed",
+  "provider_configuration_failed",
+  "provider_protocol_violation",
+  "provider_request_timeout",
+  "scenario_execution_failed",
+  "shutdown_failed",
+  "terminal_timeout",
+]);
+export const KNOWN_ISSUE_CODES = Object.freeze([
+  ...SCENARIO_FAILURE_CODES,
   "approval_unbound",
   "approval_unresolved",
   "compaction_unconfirmed",
@@ -119,6 +141,7 @@ const ISSUE_CODES = new Set([
   "turn_unbound",
   "turn_without_terminal",
 ]);
+const ISSUE_CODES = new Set(KNOWN_ISSUE_CODES);
 
 const TOOL_CLASS_BY_NAME = new Map([
   ["write_file", "write"],
