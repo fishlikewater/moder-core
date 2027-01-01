@@ -127,9 +127,10 @@ node scripts/eval/runtime-baseline.mjs --repeats 3 --require-peak-rss --out-dir 
 
 ## CI 与解释边界
 
-三平台 Build 在打包和 SDK 验证后独立执行本入口，不改动发布、权限或打包步骤：
-Windows/macOS 运行 `--repeats 3 --require-manifest`，Linux 额外 `--require-peak-rss`；
-CI 自动用 `GITHUB_SHA` 核对清单提交。成功运行后各自上传独立
+三平台 Build 在打包和 SDK 验证后先运行 E01 脱敏、计量、失败边界与真实二进制契约回归，
+再独立执行本入口，不改动发布、权限或打包步骤：Windows/macOS 运行
+`--repeats 3 --require-manifest`，Linux 额外 `--require-peak-rss`；CI 自动用
+`GITHUB_SHA` 核对清单提交。成功运行后各自上传独立
 `e01-runtime-baseline-<os>` artifact，只含 `_build/e01-baseline/**/report.json` 和
 `trace.jsonl`，不上传原始日志、上游响应或临时会话。缺少 Core、清单不符、必需场景
 失败或 Linux RSS 缺测都会使作业失败，不静默跳过回归。

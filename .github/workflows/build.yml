@@ -167,6 +167,9 @@ jobs:
           npm --prefix sdk/typescript run typecheck
           npm --prefix sdk/typescript test
 
+      - name: Test E01 runtime trace and baseline contracts
+        run: node --test scripts/test/runtime-trace.test.mjs scripts/test/runtime-baseline.test.mjs
+
       - name: Run E01 offline runtime baseline
         shell: bash
         run: |
