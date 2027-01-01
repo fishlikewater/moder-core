@@ -7,7 +7,6 @@ export const TRACE_LIMITS = Object.freeze({
 });
 
 const SCENARIO_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
-const CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_DURATION_MS = 2_147_483_647;
 const MAX_KEY_LENGTH = 4096;
 
@@ -48,6 +47,77 @@ const ERROR_CLASSES = new Set([
   "auth",
   "network",
   "cancelled",
+]);
+const MISSING_CODES = new Set([
+  "invalid_required_signal",
+  "no_aborted_provider_attempt",
+  "no_allow_approval",
+  "no_approval_observed",
+  "no_cache_read_tokens",
+  "no_cache_write_tokens",
+  "no_cancel_observed",
+  "no_cancelled_turn",
+  "no_completed_tool",
+  "no_compaction_observed",
+  "no_confirmed_compaction",
+  "no_deny_approval",
+  "no_first_text_sample",
+  "no_goal_completed",
+  "no_goal_observed",
+  "no_goal_paused",
+  "no_invalid_retry_observed",
+  "no_provider_attempts",
+  "no_provider_failure",
+  "no_resolved_approval",
+  "no_retry_observed",
+  "no_subagent_child_turn",
+  "no_subagent_observed",
+  "no_text_delta",
+  "no_tool_observed",
+  "no_turn_completion",
+  "no_turn_started",
+  "no_usage",
+  "peak_rss_unavailable",
+  "subagent_unlinked",
+  "usage_incomplete",
+  "usage_not_reported",
+]);
+const ISSUE_CODES = new Set([
+  "approval_unbound",
+  "approval_unresolved",
+  "compaction_unconfirmed",
+  "duplicate_approval",
+  "duplicate_approval_completion",
+  "duplicate_compaction_confirmation",
+  "duplicate_tool",
+  "duplicate_tool_completion",
+  "duplicate_turn",
+  "duplicate_turn_completion",
+  "host_dispatch_unbound",
+  "interrupt_turn_unbound",
+  "interrupt_without_cancelled_terminal",
+  "invalid_approval_decision",
+  "invalid_background_kind",
+  "invalid_background_status",
+  "invalid_channel",
+  "invalid_event",
+  "invalid_goal_status",
+  "invalid_issue_code",
+  "invalid_peak_rss",
+  "invalid_peak_rss_source",
+  "invalid_provider_attempt",
+  "invalid_required_signal",
+  "invalid_stop_reason",
+  "job_parent_unbound",
+  "metric_overflow",
+  "provider_round_mismatch",
+  "provider_turn_unbound",
+  "subagent_parent_unbound",
+  "tool_unbound",
+  "tool_without_terminal",
+  "trace_truncated",
+  "turn_unbound",
+  "turn_without_terminal",
 ]);
 
 const TOOL_CLASS_BY_NAME = new Map([
@@ -291,7 +361,7 @@ class RuntimeTrace {
   }
 
   issue(code) {
-    this.issues.add(typeof code === "string" && CODE_PATTERN.test(code) ? code : "invalid_issue_code");
+    this.issues.add(ISSUE_CODES.has(code) ? code : "invalid_issue_code");
   }
 
   pushRecord(record) {
@@ -1388,8 +1458,8 @@ export function summarizeTrials(trials) {
       || typeof trial.expectationMatched !== "boolean"
       || !isPlainObject(trial.metrics)
       || (trial.stopReason !== null && !STOP_REASONS.has(trial.stopReason))
-      || !isDenseArray(trial.missing, (code) => typeof code === "string" && CODE_PATTERN.test(code))
-      || !isDenseArray(trial.issues, (code) => typeof code === "string" && CODE_PATTERN.test(code))
+      || !isDenseArray(trial.missing, (code) => MISSING_CODES.has(code))
+      || !isDenseArray(trial.issues, (code) => ISSUE_CODES.has(code))
     ) {
       throw new TypeError("invalid trial result");
     }

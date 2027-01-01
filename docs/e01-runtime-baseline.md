@@ -141,7 +141,8 @@ SHA 推断二进制提交。
 `TypeError`，不把字符串计数静默归零，也不把缺测误计为完整用量或报 `allOk=true`。
 所有在汇总中消费的数组（`missing`、`issues` 与四类时延）还必须是稠密数组，每个槽位
 都必须存在且类型和取值合法；稀疏空槽不能借 `Array.prototype.every` 被静默跳过，畸形
-试次同样抛出 `TypeError`。
+试次同样抛出 `TypeError`。`missing` 与 `issues` 的值还必须分别属于追踪器定义的闭合
+原因码和缺陷码集合；格式合法但未定义的值同样抛出 `TypeError`，不能带入任意标记或计数。
 
 ## CI 与解释边界
 

@@ -2008,6 +2008,22 @@ test("summarization rejects malformed trial results instead of coercing them", (
   assert.deepEqual(denseLatency.cancelMs, { unit: "ms", samples: 1, median: 7, min: 7, max: 7 });
   assert.deepEqual(denseLatency.approvalWaitMs, { unit: "ms", samples: 3, median: 6, min: 4, max: 8 });
   assert.deepEqual(denseLatency.toolDurationMs, { unit: "ms", samples: 2, median: 6, min: 3, max: 9 });
+  const knownDiagnostics = summarizeTrials([{
+    ...trial,
+    ok: false,
+    missing: ["invalid_required_signal", "usage_incomplete", "usage_not_reported"],
+    issues: ["invalid_event", "invalid_issue_code", "trace_truncated"],
+  }]).scenarios[0];
+  assert.deepEqual(knownDiagnostics.missing, {
+    invalid_required_signal: 1,
+    usage_incomplete: 1,
+    usage_not_reported: 1,
+  });
+  assert.deepEqual(knownDiagnostics.issues, {
+    invalid_event: 1,
+    invalid_issue_code: 1,
+    trace_truncated: 1,
+  });
   const mixedLatency = Array(2);
   mixedLatency[1] = 5;
   const mixedMissing = Array(2);
@@ -2019,6 +2035,8 @@ test("summarization rejects malformed trial results instead of coercing them", (
     { ...trial, stopReason: SECRET },
     { ...trial, missing: [SECRET] },
     { ...trial, issues: [{ toString: () => SECRET }] },
+    { ...trial, missing: ["synthetic_credential_q7p6m5"] },
+    { ...trial, issues: ["synthetic_credential_q7p6m5"] },
     { ...trial, missing: Array(1) },
     { ...trial, missing: mixedMissing },
     { ...trial, issues: Array(1) },
