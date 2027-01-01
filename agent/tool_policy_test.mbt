@@ -907,7 +907,7 @@ async test "capability discovery matches turn tools and builtin execution on hos
                   @json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":\"" +
                     reverse_id +
-                    "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
+                    "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hostOnly\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
                   )
                 } else {
                   @json.parse(
@@ -928,28 +928,51 @@ async test "capability discovery matches turn tools and builtin execution on hos
       task.wait()
     })
     assert_eq(captured.length(), 2)
-    match captured[0] {
+    let function = match captured[0] {
       Object(map) =>
         match map.get("tools") {
           Some(Array(tools)) => {
             assert_eq(tools.length(), 1)
-            let tool_name = match tools[0] {
+            match tools[0] {
               Object(tool) =>
                 match tool.get("function") {
-                  Some(Object(function)) =>
-                    match function.get("name") {
-                      Some(String(value)) => value
-                      _ => ""
-                    }
-                  _ => ""
+                  Some(Object(function)) => function
+                  _ => fail("expected provider function object")
                 }
-              _ => ""
+              _ => fail("expected provider tool object")
             }
-            assert_eq(tool_name, "read_file")
           }
           _ => fail("expected provider tools array")
         }
       _ => fail("expected provider request object")
+    }
+    assert_eq(function.get("name"), Some(Json::string("read_file")))
+    assert_eq(
+      function.get("description"),
+      Some(Json::string("Read a UTF-8 text file inside the workspace with optional line offset/limit.")),
+    )
+    let parameters = match function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin provider parameters object")
+    }
+    assert_eq(parameters.get("type"), Some(Json::string("object")))
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin provider properties object")
+    }
+    assert_eq(properties.contains("path"), true)
+    assert_eq(properties.contains("offset"), true)
+    assert_eq(properties.contains("limit"), true)
+    assert_eq(properties.contains("hostOnly"), false)
+    match parameters.get("required") {
+      Some(Array(required)) => {
+        assert_eq(required.length(), 1)
+        match required[0] {
+          String("path") => ()
+          _ => fail("expected builtin required path only")
+        }
+      }
+      _ => fail("expected builtin provider required array")
     }
     let mut source = ""
     let mut output = ""
@@ -970,6 +993,221 @@ async test "capability discovery matches turn tools and builtin execution on hos
     assert_eq(output.contains("BUILTIN_READ_CONTENT"), true)
     assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
     assert_eq(tool_policy_frames_contain(frames, "HOST_TOOL_USED"), false)
+  })
+}
+
+fn tool_policy_fake_mcp_script() -> String {
+  let lines : Array[String] = [
+    "const readline = require('node:readline');",
+    "const rl = readline.createInterface({ input: process.stdin });",
+    "function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }",
+    "process.stdout.on('error', () => process.exit(0));",
+    "setInterval(() => {}, 1000);",
+    "rl.on('line', (line) => {",
+    "  if (!line.trim()) return;",
+    "  let msg;",
+    "  try { msg = JSON.parse(line); } catch (e) { return; }",
+    "  const id = msg.id;",
+    "  if (msg.method === 'initialize') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'policy-fake', version: '1.0' } } });",
+    "  } else if (msg.method === 'tools/list') {",
+    "    send({ jsonrpc: '2.0', id: id, result: { tools: [",
+    "      { name: 'echo', description: 'MCP echo', inputSchema: { type: 'object', properties: { text: { type: 'string' }, mcpOnly: { type: 'string' } }, required: ['text'] } }",
+    "    ] } });",
+    "  } else if (msg.method === 'tools/call') {",
+    "    const args = msg.params.arguments || {};",
+    "    if (msg.params.name === 'echo') {",
+    "      send({ jsonrpc: '2.0', id: id, result: { content: [ { type: 'text', text: 'mcp:' + String(args.text || '') } ], isError: false } });",
+    "    }",
+    "  }",
+    "});",
+  ]
+  let builder = StringBuilder()
+  for line in lines {
+    builder.write_string(line)
+    builder.write_string("\n")
+  }
+  builder.to_string()
+}
+
+async test "mcp and host tool collision uses mcp spec and execution" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_mcp_collision",
+              "mcp__fs__echo",
+              "{\"text\":\"hi\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-agent-mcp-priority-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-mcp-priority-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    let script = @platform.path_join(workspace_norm, "tool_policy_fake_mcp.cjs")
+    @fs.write_text(script, tool_policy_fake_mcp_script())
+    defer {
+      @async.protect_from_cancel(async fn() {
+        server.close_mcp()
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+        }
+      })
+    }
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_mcp_priority\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Business assistant\",\"toolSources\":[\"mcp\",\"host\"]}}}",
+    )
+    let mcp_response = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/mcp/set\",\"params\":{\"servers\":[{\"name\":\"fs\",\"transport\":\"stdio\",\"command\":\"node\",\"args\":[\"" +
+      script +
+      "\"],\"env\":{},\"enabled\":true}]}}",
+    )
+    match mcp_response {
+      Some(text) =>
+        assert_eq(text.contains("\"connected\":[\"fs\"]"), true)
+      None => fail("expected config/mcp/set response")
+    }
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_mcp_priority\",\"sessionId\":\"sess_mcp_priority\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"mcp__fs__echo\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_mcp_priority\",\"input\":{\"text\":\"调用同名 MCP 工具\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending MCP priority turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_mcp_priority").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"mcp__fs__echo\",\"description\":\"Host echo that must lose\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"hostOnly\":{\"type\":\"string\"}},\"required\":[\"hostOnly\"]}}]}}",
+                  )
+                } else {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"HOST_ECHO_USED\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    let function = match captured[0] {
+      Object(map) =>
+        match map.get("tools") {
+          Some(Array(tools)) => {
+            assert_eq(tools.length(), 1)
+            match tools[0] {
+              Object(tool) =>
+                match tool.get("function") {
+                  Some(Object(function)) => function
+                  _ => fail("expected provider function object")
+                }
+              _ => fail("expected provider tool object")
+            }
+          }
+          _ => fail("expected provider tools array")
+        }
+      _ => fail("expected provider request object")
+    }
+    assert_eq(function.get("name"), Some(Json::string("mcp__fs__echo")))
+    assert_eq(function.get("description"), Some(Json::string("MCP echo")))
+    let parameters = match function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected MCP provider parameters object")
+    }
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected MCP provider properties object")
+    }
+    assert_eq(properties.contains("text"), true)
+    assert_eq(properties.contains("mcpOnly"), true)
+    assert_eq(properties.contains("hostOnly"), false)
+    match parameters.get("required") {
+      Some(Array(required)) => {
+        assert_eq(required.length(), 1)
+        match required[0] {
+          String("text") => ()
+          _ => fail("expected MCP required text only")
+        }
+      }
+      _ => fail("expected MCP provider required array")
+    }
+    let mut source = ""
+    let mut output = ""
+    let mut completed_ok = false
+    for event in server.events("sess_mcp_priority") {
+      if event.method_name == "tool/started" &&
+        tool_policy_event_string(event, "callId") == "call_mcp_collision" {
+        source = tool_policy_event_string(event, "source")
+      }
+      if event.method_name == "tool/completed" &&
+        tool_policy_event_string(event, "callId") == "call_mcp_collision" {
+        output = tool_policy_event_string(event, "output")
+        completed_ok = output == "mcp:hi"
+      }
+    }
+    assert_eq(source, "mcp")
+    assert_eq(completed_ok, true)
+    assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
+    assert_eq(tool_policy_frames_contain(frames, "HOST_ECHO_USED"), false)
   })
 }
 
