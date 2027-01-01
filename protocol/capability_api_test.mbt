@@ -478,6 +478,9 @@ async test "capability session tools report enabled MCP host and skill positives
     "---\nname: deploy\ndescription: Deploy checklist\n---\n\nDEPLOY-BODY\n",
   )
   let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  defer {
+    @async.protect_from_cancel(async fn() { server.close_mcp() })
+  }
   let _ = run_line(
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_positive\",\"root\":\"" +
@@ -541,7 +544,6 @@ async test "capability session tools report enabled MCP host and skill positives
     Json::boolean(true),
   )
   @test.assert_eq(json_field(mcp_capability, "reason"), Json::string(""))
-  server.close_mcp()
 
   let host_server = @protocol.Server::new(
     "0.1.0",

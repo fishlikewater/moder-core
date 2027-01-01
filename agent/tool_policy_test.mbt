@@ -2696,6 +2696,16 @@ async test "yolo completes and persists parallel builtin reads" {
     let task = group.spawn(async fn() { @agent.run_turn(server, job) })
     @async.with_timeout(8000, async fn() { task.wait() })
     assert_eq(captured.length(), 2)
+    let mut starts_before_first_completion = 0
+    for event in server.events("sess_parallel_reads") {
+      if event.method_name == "tool/completed" {
+        break
+      }
+      if event.method_name == "tool/started" {
+        starts_before_first_completion = starts_before_first_completion + 1
+      }
+    }
+    assert_eq(starts_before_first_completion, 2)
     let functions = tool_policy_provider_tool_functions(captured[0])
     assert_eq(functions.length(), 2)
     assert_eq(functions[0].get("name"), Some(Json::string("read_file")))
