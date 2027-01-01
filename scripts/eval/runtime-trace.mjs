@@ -1101,7 +1101,7 @@ class RuntimeTrace {
       this.issue("invalid_required_signal");
     } else {
       for (const signal of requiredSignals) {
-        if (typeof signal !== "string" || !(signal in signalMissing)) {
+        if (typeof signal !== "string" || !Object.prototype.hasOwnProperty.call(signalMissing, signal)) {
           this.issue("invalid_required_signal");
           requiredMissing.add("invalid_required_signal");
           continue;

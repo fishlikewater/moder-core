@@ -753,7 +753,7 @@ test("fails closed on malformed events, mismatched bindings and record overflow"
   const result = trace.finish({
     businessSuccess: false,
     expectationMatched: false,
-    requiredSignals: [SECRET, "turnCompleted"],
+    requiredSignals: [SECRET, "constructor", "turnCompleted"],
   });
   for (const code of [
     "invalid_event",
