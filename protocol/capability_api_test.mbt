@@ -768,6 +768,15 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
     "\\u00A0",
     "\\u1680",
     "\\u2000",
+    "\\u2001",
+    "\\u2002",
+    "\\u2003",
+    "\\u2004",
+    "\\u2005",
+    "\\u2006",
+    "\\u2007",
+    "\\u2008",
+    "\\u2009",
     "\\u200A",
     "\\u2028",
     "\\u2029",
@@ -776,8 +785,20 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
     "\\u3000",
     "\\uFEFF",
   ] {
+    let case_root = @fs.tmpdir(prefix="moder-capability-unicode-case-")
+    let case_server = @protocol.Server::new(
+      "0.1.0",
+      "win32",
+      "x64",
+      case_root,
+      true,
+    )
+    let _ = run_line(
+      case_server,
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
+    )
     let configured = run_line(
-      server,
+      case_server,
       "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"" +
       escaped +
       "\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"" +
@@ -789,7 +810,7 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
       _ => abort("unicode provider configuration response must be a JSON object")
     }
     let model_response = run_line(
-      server,
+      case_server,
       "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"" +
       escaped +
       "\",\"modelId\":\"" +
@@ -818,7 +839,7 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
     )
     if escaped == "\\u000B" || escaped == "\\u000C" {
       let lexical_session = run_line(
-        server,
+        case_server,
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
         escaped +
         "\"}}",
@@ -829,7 +850,7 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
       )
     } else {
       let session_created = run_line(
-        server,
+        case_server,
         "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"" +
         escaped +
         "\",\"model\":{\"providerId\":\"" +
@@ -843,7 +864,7 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
         _ => abort("unicode session creation response must be a JSON object")
       }
       let session_response = run_line(
-        server,
+        case_server,
         "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
         escaped +
         "\"}}",
@@ -868,6 +889,11 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
         json_field(session_capability, "reason"),
         Json::string(""),
       )
+    }
+    let _ = try
+      @fs.remove(case_root, recursive=true, allow_missing=true)
+    catch {
+      _ => ()
     }
   }
 }
