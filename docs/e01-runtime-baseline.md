@@ -139,6 +139,9 @@ SHA 推断二进制提交。
 `summarizeTrials` 在累加前校验所有消费的计数为非负安全整数，并校验
 `usageComplete` 为布尔或 `null`、且与 `tokens: null` 一一对应；畸形试次结果抛出
 `TypeError`，不把字符串计数静默归零，也不把缺测误计为完整用量或报 `allOk=true`。
+所有在汇总中消费的数组（`missing`、`issues` 与四类时延）还必须是稠密数组，每个槽位
+都必须存在且类型和取值合法；稀疏空槽不能借 `Array.prototype.every` 被静默跳过，畸形
+试次同样抛出 `TypeError`。
 
 ## CI 与解释边界
 

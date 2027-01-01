@@ -1990,11 +1990,39 @@ test("summarization rejects malformed trial results instead of coercing them", (
   valid.observeEvent(event("turn/completed", { sessionId: "s", seq: 2, ts: 2, turnId: "t", stopReason: "end_turn" }));
   const trial = valid.finish({ businessSuccess: true, expectationMatched: true });
   assert.equal(summarizeTrials([trial]).scenarioCount, 1);
+  const emptyLatency = summarizeTrials([trial]).scenarios[0].latency;
+  for (const key of ["firstTextMs", "cancelMs", "approvalWaitMs", "toolDurationMs"]) {
+    assert.deepEqual(emptyLatency[key], { unit: "ms", samples: 0, median: null, min: null, max: null });
+  }
+  const denseLatency = summarizeTrials([{
+    ...trial,
+    metrics: {
+      ...trial.metrics,
+      firstTextMs: [10, 2],
+      cancelMs: [7],
+      approvalWaitMs: [8, 4, 6],
+      toolDurationMs: [3, 9],
+    },
+  }]).scenarios[0].latency;
+  assert.deepEqual(denseLatency.firstTextMs, { unit: "ms", samples: 2, median: 6, min: 2, max: 10 });
+  assert.deepEqual(denseLatency.cancelMs, { unit: "ms", samples: 1, median: 7, min: 7, max: 7 });
+  assert.deepEqual(denseLatency.approvalWaitMs, { unit: "ms", samples: 3, median: 6, min: 4, max: 8 });
+  assert.deepEqual(denseLatency.toolDurationMs, { unit: "ms", samples: 2, median: 6, min: 3, max: 9 });
+  const mixedLatency = Array(2);
+  mixedLatency[1] = 5;
+  const mixedMissing = Array(2);
+  mixedMissing[1] = "turn_unbound";
+  const mixedIssues = Array(2);
+  mixedIssues[1] = "invalid_event";
   const invalidVariants = [
     { ...trial, scenario: SECRET },
     { ...trial, stopReason: SECRET },
     { ...trial, missing: [SECRET] },
     { ...trial, issues: [{ toString: () => SECRET }] },
+    { ...trial, missing: Array(1) },
+    { ...trial, missing: mixedMissing },
+    { ...trial, issues: Array(1) },
+    { ...trial, issues: mixedIssues },
     { ...trial, metrics: { ...trial.metrics, tokens: { inputTokens: -1 } } },
     { ...trial, metrics: { ...trial.metrics, firstTextMs: ["1"] } },
     { ...trial, ok: "true" },
@@ -2029,6 +2057,12 @@ test("summarization rejects malformed trial results instead of coercing them", (
     "subagentChildTurns",
   ]) {
     invalidVariants.push({ ...trial, metrics: { ...trial.metrics, [key]: "1" } });
+  }
+  for (const key of ["firstTextMs", "cancelMs", "approvalWaitMs", "toolDurationMs"]) {
+    invalidVariants.push(
+      { ...trial, metrics: { ...trial.metrics, [key]: Array(1) } },
+      { ...trial, metrics: { ...trial.metrics, [key]: mixedLatency } },
+    );
   }
   for (const invalid of invalidVariants) {
     assert.throws(() => summarizeTrials([invalid]), /invalid trial result/);

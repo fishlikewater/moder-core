@@ -74,6 +74,18 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function isDenseArray(value, predicate) {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index) || !predicate(value[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function boundedInt(value, min = 0, max = MAX_DURATION_MS) {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
     return null;
@@ -1376,10 +1388,8 @@ export function summarizeTrials(trials) {
       || typeof trial.expectationMatched !== "boolean"
       || !isPlainObject(trial.metrics)
       || (trial.stopReason !== null && !STOP_REASONS.has(trial.stopReason))
-      || !Array.isArray(trial.missing)
-      || !Array.isArray(trial.issues)
-      || !trial.missing.every((code) => typeof code === "string" && CODE_PATTERN.test(code))
-      || !trial.issues.every((code) => typeof code === "string" && CODE_PATTERN.test(code))
+      || !isDenseArray(trial.missing, (code) => typeof code === "string" && CODE_PATTERN.test(code))
+      || !isDenseArray(trial.issues, (code) => typeof code === "string" && CODE_PATTERN.test(code))
     ) {
       throw new TypeError("invalid trial result");
     }
@@ -1393,7 +1403,7 @@ export function summarizeTrials(trials) {
       || (typeof metrics.usageComplete !== "boolean" && metrics.usageComplete !== null)
       || (tokenMetrics === null ? metrics.usageComplete !== null : metrics.usageComplete === null)
       || !["firstTextMs", "cancelMs", "approvalWaitMs", "toolDurationMs"]
-        .every((key) => Array.isArray(metrics[key]) && metrics[key].every((value) => Number.isSafeInteger(value) && value >= 0))
+        .every((key) => isDenseArray(metrics[key], (value) => Number.isSafeInteger(value) && value >= 0))
       || (metrics.peakRssKiB !== null && !(Number.isSafeInteger(metrics.peakRssKiB) && metrics.peakRssKiB > 0))
     ) {
       throw new TypeError("invalid trial result");
