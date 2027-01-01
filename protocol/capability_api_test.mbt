@@ -786,6 +786,9 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
     "\\uFEFF",
   ] {
     let case_root = @fs.tmpdir(prefix="moder-capability-unicode-case-")
+    defer {
+      let _ = try @fs.remove(case_root, recursive=true, allow_missing=true) catch { _ => () }
+    }
     let case_server = @protocol.Server::new(
       "0.1.0",
       "win32",
@@ -889,11 +892,6 @@ async test "capability nonblank accepts unicode beyond ascii trim and rejects as
         json_field(session_capability, "reason"),
         Json::string(""),
       )
-    }
-    let _ = try
-      @fs.remove(case_root, recursive=true, allow_missing=true)
-    catch {
-      _ => ()
     }
   }
 }
