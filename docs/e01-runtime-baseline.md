@@ -85,9 +85,10 @@ SHA 推断二进制提交。
   `retryable_failure`/`fatal_failure` 的失败尝试。
 - 用量：只按会话与序号去重 `turnUsage` 增量，不累加累计 `usage`；手动压缩的增量
   也计入。`cacheReadTokens`/`cacheWriteTokens` 为实际报告值，不推算节省量。
-  `usageComplete=false` 且四项全零视为未上报：`tokens:null`、`usageComplete:null`、
-  `missing:["usage_not_reported"]`，不计作零用量样本；有部分已知值但
-  `usageComplete=false` 时保留已知值、标记 `usage_incomplete` 并令追踪无效。
+  `usageComplete=false` 且四项全零视为未上报，不计作零用量样本；只有全部用量事件
+  均未上报时才是 `tokens:null`、`usageComplete:null`、`missing:["usage_not_reported"]`。
+  未上报事件与已知用量混合时，无论先后都保留已知 Token、标记 `usage_incomplete`
+  并令追踪无效；有非零已知值但 `usageComplete=false` 时同样保留已知值并标为不完整。
 - 时延：同一 Host 单调时钟，单位 `ms`。`firstTextMs` 从 Host 发 `turn/start` 到首次
   非空 text 增量（忽略 reasoning），由 Core 内部启动且无 Host 起点的子任务回合不
   伪造首文本样本；`cancelMs` 从发 `turn/interrupt` 到匹配的 `cancelled` 终态；

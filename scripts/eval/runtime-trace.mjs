@@ -400,14 +400,15 @@ class RuntimeTrace {
       this.issue("invalid_event");
       return;
     }
-    if (channel === "reasoning") {
-      return;
-    }
-    if (channel !== "text") {
+    if (channel !== "text" && channel !== "reasoning") {
       this.issue("invalid_channel");
       return;
     }
-    if (typeof params.delta !== "string" || params.delta.length === 0) {
+    if (typeof params.delta !== "string") {
+      this.issue("invalid_event");
+      return;
+    }
+    if (channel === "reasoning" || params.delta.length === 0) {
       return;
     }
     const turn = this.turnFor(params);
@@ -725,26 +726,31 @@ class RuntimeTrace {
       return;
     }
     this.usageSeqs.add(key);
-    if (!params.usageComplete && inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens === 0) {
+    this.usageComplete = this.usageComplete && params.usageComplete;
+    const unreportedZero = !params.usageComplete
+      && inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens === 0;
+    if (unreportedZero) {
       this.usageNotReported = true;
-      return;
-    }
-    this.usageEvents += 1;
-    const totals = {
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
-    };
-    for (const field of Object.keys(this.tokenTotals)) {
-      const next = this.tokenTotals[field] + totals[field];
-      if (!Number.isSafeInteger(next)) {
-        this.issue("metric_overflow");
-      } else {
-        this.tokenTotals[field] = next;
+      if (this.usageEvents === 0) {
+        return;
+      }
+    } else {
+      this.usageEvents += 1;
+      const totals = {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+      };
+      for (const field of Object.keys(this.tokenTotals)) {
+        const next = this.tokenTotals[field] + totals[field];
+        if (!Number.isSafeInteger(next)) {
+          this.issue("metric_overflow");
+        } else {
+          this.tokenTotals[field] = next;
+        }
       }
     }
-    this.usageComplete = this.usageComplete && params.usageComplete;
     if (params.providerTelemetry !== undefined) {
       if (!Array.isArray(params.providerTelemetry)) {
         this.issue("invalid_event");

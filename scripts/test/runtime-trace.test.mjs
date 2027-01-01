@@ -272,6 +272,102 @@ test("does not turn an unreported zero usage sample into measured zero tokens", 
   assert.equal(result.trace.ignoredEvents, 1);
 });
 
+test("keeps known usage and marks a mixed unreported sample incomplete", () => {
+  for (const order of ["reported-first", "unreported-first"]) {
+    const sessionId = "sess-mixed-usage";
+    const turnId = "turn-mixed-usage";
+    const trace = createRuntimeTrace({ scenario: "usage", trial: 1, now: () => 0 });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.recordProviderAttempt({
+      sessionId,
+      turnId,
+      roundId: "round-mixed-usage",
+      outcome: "success",
+    });
+    const reported = {
+      sessionId,
+      seq: 2,
+      ts: 2,
+      turnId,
+      turnUsage: { inputTokens: 30, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      usageComplete: true,
+    };
+    const unreported = {
+      sessionId,
+      seq: 3,
+      ts: 3,
+      turnId,
+      turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      usageComplete: false,
+    };
+    for (const sample of order === "reported-first" ? [reported, unreported] : [unreported, reported]) {
+      trace.observeEvent(event("usage/updated", sample));
+    }
+    trace.observeEvent(event("turn/completed", {
+      sessionId,
+      seq: 4,
+      ts: 4,
+      turnId,
+      stopReason: "end_turn",
+    }));
+
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted", "providerAttempts", "usage", "usageComplete"],
+    });
+    assert.deepEqual(result.metrics.tokens, {
+      inputTokens: 30,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    }, order);
+    assert.equal(result.metrics.usageComplete, false, order);
+    assert.ok(result.missing.includes("usage_incomplete"), order);
+    assert.equal(result.ok, false, order);
+  }
+});
+
+test("rejects invalid text deltas while keeping empty text as a no-op", () => {
+  function finishWithDeltas(deltas) {
+    const sessionId = "sess-delta";
+    const turnId = "turn-delta";
+    const trace = createRuntimeTrace({ scenario: "delta", trial: 1, now: () => 0 });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    for (const [index, delta] of deltas.entries()) {
+      trace.observeEvent(event("message/delta", {
+        sessionId,
+        seq: index + 2,
+        ts: index + 2,
+        turnId,
+        channel: "text",
+        delta,
+      }));
+    }
+    trace.observeEvent(event("turn/completed", {
+      sessionId,
+      seq: deltas.length + 2,
+      ts: deltas.length + 2,
+      turnId,
+      stopReason: "end_turn",
+    }));
+    return trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted", "text"],
+    });
+  }
+
+  const emptyDelta = finishWithDeltas(["ok", ""]);
+  assert.equal(emptyDelta.ok, true);
+  assert.deepEqual(emptyDelta.issues, []);
+  assert.deepEqual(emptyDelta.missing, []);
+
+  const invalidDelta = finishWithDeltas(["ok", 42]);
+  assert.ok(invalidDelta.issues.includes("invalid_event"));
+  assert.equal(invalidDelta.ok, false);
+});
+
 test("links first text, interruption, tools and approval waits to anonymous records", () => {
   let clock = 1000;
   const sessionId = `sess-timing-${SECRET}`;
