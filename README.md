@@ -107,6 +107,14 @@ npm run typecheck
 npm test
 ```
 
+`npm test` 自动运行真实 Core + 本地环回 `openai-compatible` 模型示例
+`sdk/typescript/examples/quickstart.ts`：配置 Provider、创建会话、执行 `turn/start`，
+并对 `message/delta`、`message/completed`、`turn/completed` 与环回模型请求作断言。
+示例优先读取 `MODER_CORE`，否则查找仓库已构建的 `dist/<platform>/moder-core`；
+在 SDK 目录执行 `node dist/examples/quickstart.js` 可单独运行。CI 使用
+`MODER_REQUIRE_NATIVE_SMOKE=1`，缺少真实二进制时测试失败而不是跳过。详见
+`sdk/typescript/README.md`。
+
 SDK 类型文件 `src/types.generated.ts`、开发者参考和 `schema/mbp-catalog.json` 都由
 `node scripts/generate-mbp.mjs --check` 校验，不能单独手工修改。
 
