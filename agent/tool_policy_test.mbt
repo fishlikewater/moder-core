@@ -638,7 +638,7 @@ async test "custom profile denies approval without host interaction capability" 
   assert_eq(requested_interaction, false)
 }
 
-async test "custom profile fails closed when enabled tool sources collide" {
+async test "custom profile resolves enabled tool sources with builtin precedence" {
   let root = @fs.tmpdir(prefix="moder-agent-source-collision-")
   let workspace = @fs.tmpdir(prefix="moder-agent-source-collision-ws-")
   let workspace_norm = @platform.normalize_path(workspace)
@@ -676,12 +676,21 @@ async test "custom profile fails closed when enabled tool sources collide" {
   let call : @model.ModelToolCall = {
     id: "call_source_collision",
     name: "write_file",
-    arguments: "{\"path\":\"collision.txt\",\"content\":\"must not write\"}",
+    arguments: "{\"path\":\"collision.txt\",\"content\":\"builtin tool wins\"}",
   }
   @agent.execute_tool_call(server, job, call, host_tools, fn() { false })
-  assert_eq(@fs.exists(@platform.path_join(workspace_norm, "collision.txt")), false)
-  let mut denied = false
+  assert_eq(@fs.exists(@platform.path_join(workspace_norm, "collision.txt")), true)
+  assert_eq(
+    @fs.read_text(@platform.path_join(workspace_norm, "collision.txt")).contains("builtin tool wins"),
+    true,
+  )
+  let mut source = ""
+  let mut ok = false
   for event in server.events("sess_collision") {
+    if event.method_name == "tool/started" &&
+      tool_policy_event_string(event, "callId") == "call_source_collision" {
+      source = tool_policy_event_string(event, "source")
+    }
     if event.method_name == "tool/completed" {
       match event.data {
         Object(map) =>
@@ -689,12 +698,8 @@ async test "custom profile fails closed when enabled tool sources collide" {
             Some(String("call_source_collision")) => true
             _ => false
           }) {
-            denied = match map.get("error") {
-              Some(Object(error)) =>
-                match error.get("code") {
-                  Some(String("permission_denied")) => true
-                  _ => false
-                }
+            ok = match map.get("ok") {
+              Some(True) => true
               _ => false
             }
           }
@@ -702,7 +707,379 @@ async test "custom profile fails closed when enabled tool sources collide" {
       }
     }
   }
-  assert_eq(denied, true)
+  assert_eq(source, "builtin")
+  assert_eq(ok, true)
+}
+
+fn tool_policy_provider_object(entries : Array[(String, Json)]) -> Json {
+  let map : Map[String, Json] = Map([])
+  for entry in entries {
+    map.set(entry.0, entry.1)
+  }
+  Json::object(map)
+}
+
+fn tool_policy_provider_tool_call_delta(
+  call_id : String,
+  tool_name : String,
+  arguments : String,
+) -> String {
+  let tool_call = tool_policy_provider_object([
+    ("index", Json::number(0.0, repr="0")),
+    ("id", Json::string(call_id)),
+    (
+      "function",
+      tool_policy_provider_object([
+        ("name", Json::string(tool_name)),
+        ("arguments", Json::string(arguments)),
+      ]),
+    ),
+  ])
+  let delta = tool_policy_provider_object([
+    ("choices", Json::array([
+      tool_policy_provider_object([
+        ("delta", tool_policy_provider_object([
+          ("tool_calls", Json::array([tool_call])),
+        ])),
+      ]),
+    ])),
+  ])
+  "data: " + delta.stringify() + "\n\n"
+}
+
+fn tool_policy_reverse_request(frame : String) -> (String, String)? {
+  let parsed = try @json.parse(frame) catch { _ => Json::null() }
+  match parsed {
+    Object(map) =>
+      match map.get("id") {
+        Some(String(reverse_id)) =>
+          match map.get("method") {
+            Some(String(method_name)) =>
+              if method_name == "host/tool/list" ||
+                method_name == "host/tool/invoke" {
+                Some((method_name, reverse_id))
+              } else {
+                None
+              }
+            _ => None
+          }
+        _ => None
+      }
+    _ => None
+  }
+}
+
+fn tool_policy_frames_contain(frames : Array[String], needle : String) -> Bool {
+  for frame in frames {
+    if frame.contains(needle) {
+      return true
+    }
+  }
+  false
+}
+
+async test "capability discovery matches turn tools and builtin execution on host collision" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_builtin_collision",
+              "read_file",
+              "{\"path\":\"collision.txt\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-agent-capability-collision-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-capability-collision-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+        }
+      })
+    }
+    @fs.write_text(
+      @platform.path_join(workspace_norm, "collision.txt"),
+      "BUILTIN_READ_CONTENT",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_cap_collision\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Business assistant\",\"toolSources\":[\"builtin\",\"host\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_cap_collision\",\"sessionId\":\"sess_cap_collision\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"read_file\"]}}}",
+    )
+    let capability_response = match server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_cap_collision\"}}",
+    ) {
+      Some(text) => @json.parse(text)
+      None => fail("expected capabilities/get response")
+    }
+    let capability = match capability_response {
+      Object(map) =>
+        if map.contains("error") {
+          fail("capabilities/get returned an error")
+        } else {
+          match map.get("result") {
+            Some(Object(result)) =>
+              match result.get("capability") {
+                Some(value) => value
+                None => fail("capabilities/get result missing capability")
+              }
+            _ => fail("capabilities/get missing result")
+          }
+        }
+      _ => fail("capabilities/get response must be an object")
+    }
+    let available = match capability {
+      Object(map) =>
+        match map.get("available") {
+          Some(True) => true
+          _ => false
+        }
+      _ => false
+    }
+    let reason = match capability {
+      Object(map) =>
+        match map.get("reason") {
+          Some(String(value)) => value
+          _ => "missing"
+        }
+      _ => "invalid"
+    }
+    assert_eq(available, true)
+    assert_eq(reason, "")
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_cap_collision\",\"input\":{\"text\":\"读取冲突工具\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending collision turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_cap_collision").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
+                  )
+                } else {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"HOST_TOOL_USED\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    match captured[0] {
+      Object(map) =>
+        match map.get("tools") {
+          Some(Array(tools)) => {
+            assert_eq(tools.length(), 1)
+            let tool_name = match tools[0] {
+              Object(tool) =>
+                match tool.get("function") {
+                  Some(Object(function)) =>
+                    match function.get("name") {
+                      Some(String(value)) => value
+                      _ => ""
+                    }
+                  _ => ""
+                }
+              _ => ""
+            }
+            assert_eq(tool_name, "read_file")
+          }
+          _ => fail("expected provider tools array")
+        }
+      _ => fail("expected provider request object")
+    }
+    let mut source = ""
+    let mut output = ""
+    let mut completed_ok = false
+    for event in server.events("sess_cap_collision") {
+      if event.method_name == "tool/started" &&
+        tool_policy_event_string(event, "callId") == "call_builtin_collision" {
+        source = tool_policy_event_string(event, "source")
+      }
+      if event.method_name == "tool/completed" &&
+        tool_policy_event_string(event, "callId") == "call_builtin_collision" {
+        completed_ok = tool_policy_event_string(event, "output").contains("BUILTIN_READ_CONTENT")
+        output = tool_policy_event_string(event, "output")
+      }
+    }
+    assert_eq(source, "builtin")
+    assert_eq(completed_ok, true)
+    assert_eq(output.contains("BUILTIN_READ_CONTENT"), true)
+    assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
+    assert_eq(tool_policy_frames_contain(frames, "HOST_TOOL_USED"), false)
+  })
+}
+
+async test "custom profile executes enabled host tool with builtin name when builtin source is disabled" {
+  let root = @fs.tmpdir(prefix="moder-agent-host-precedence-")
+  let workspace = @fs.tmpdir(prefix="moder-agent-host-precedence-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  let frames : Array[String] = []
+  let sink : @protocol.FrameSink = async fn(frame : String) {
+    @async.sleep(0)
+    frames.push(frame)
+  }
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch { _ => () }
+      }
+    })
+  }
+  let server = @protocol.Server::with_sink(
+    "0.1.0",
+    "win32",
+    "x64",
+    root,
+    true,
+    sink,
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_host_priority\",\"root\":\"" +
+    workspace_norm +
+    "\"},\"agentProfile\":{\"systemPrompt\":\"Business assistant\",\"toolSources\":[\"host\"]}}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_host_priority\",\"sessionId\":\"sess_host_priority\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"write_file\"]}}}",
+  )
+  let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_host_priority\",\"input\":{\"text\":\"调用启用 Host\"}}}",
+  )
+  let job = match server.take_pending_turn() {
+    Some(value) => value
+    None => fail("expected pending host tool turn")
+  }
+  let host_tools = [
+    @json.parse(
+      "{\"name\":\"write_file\",\"description\":\"Host write\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}}",
+    ),
+  ]
+  let call : @model.ModelToolCall = {
+    id: "call_host_priority",
+    name: "write_file",
+    arguments: "{\"path\":\"host-priority.txt\",\"content\":\"HOST_WRITE_REQUEST\"}",
+  }
+  let completed : Array[Bool] = [false]
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, async fn() {
+      @agent.execute_tool_call(server, job, call, host_tools, fn() { false })
+      completed[0] = true
+    })
+    let handled : Array[String] = []
+    let mut wait = 0
+    while !completed[0] && wait < 1000 {
+      for frame in frames {
+        match tool_policy_reverse_request(frame) {
+          Some((method_name, reverse_id)) =>
+            if method_name == "host/tool/invoke" && !handled.contains(reverse_id) {
+              let reply = @json.parse(
+                "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                reverse_id +
+                "\",\"result\":{\"ok\":true,\"output\":\"HOST_TOOL_USED\"}}",
+              )
+              if server.settle_reverse_response(reverse_id, reply) {
+                handled.push(reverse_id)
+              }
+            }
+          None => ()
+        }
+      }
+      if !completed[0] {
+        @async.sleep(5)
+      }
+      wait = wait + 1
+    }
+  })
+  assert_eq(completed[0], true)
+  assert_eq(@fs.exists(@platform.path_join(workspace_norm, "host-priority.txt")), false)
+  let mut source = ""
+  let mut output = ""
+  for event in server.events("sess_host_priority") {
+    if event.method_name == "tool/started" &&
+      tool_policy_event_string(event, "callId") == "call_host_priority" {
+      source = tool_policy_event_string(event, "source")
+    }
+    if event.method_name == "tool/completed" &&
+      tool_policy_event_string(event, "callId") == "call_host_priority" {
+      output = tool_policy_event_string(event, "output")
+    }
+  }
+  assert_eq(source, "plugin")
+  assert_eq(output.contains("HOST_TOOL_USED"), true)
+  let mut saw_invoke = false
+  for frame in frames {
+    if frame.contains("host/tool/invoke") &&
+      frame.contains("\"tool\":\"write_file\"") {
+      saw_invoke = true
+    }
+  }
+  assert_eq(saw_invoke, true)
 }
 
 fn tool_policy_event_string(event : @session.SessionEvent, key : String) -> String {

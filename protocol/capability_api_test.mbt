@@ -483,7 +483,27 @@ async test "capability discovery params match pagination and nonblank runtime ru
       cursor +
       "\",\"limit\":1}}",
     )
-    @test.assert_eq(accepted is Object(_), true)
+    match accepted {
+      Object(response) => {
+        @test.assert_eq(response.contains("error"), false)
+        match response.get("result") {
+          Some(Object(result)) => {
+            let items = match result.get("capabilities") {
+              Some(Array(values)) => values
+              _ => abort("successful pagination result must contain capabilities array")
+            }
+            let expected_length = if cursor == "8" { 0 } else { 1 }
+            @test.assert_eq(items.length(), expected_length)
+            @test.assert_eq(
+              json_field(Json::object(result), "hasMore"),
+              Json::boolean(expected_length == 1),
+            )
+          }
+          _ => abort("accepted cursor must return a JSON-RPC result object")
+        }
+      }
+      _ => abort("capabilities/list response must be a JSON object")
+    }
   }
   let leading_zeros = run_line(
     server,
@@ -519,9 +539,34 @@ async test "capability discovery params match pagination and nonblank runtime ru
     )
     @test.assert_eq(json_error_code(invalid_model), -32602)
   }
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\" p1 \",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\" m1 \",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+  )
+  @test.assert_eq(configured is Object(_), true)
   let padded_model = run_line(
     server,
-    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\" p1 \",\"modelId\":\" m1 \"}}}",
+    "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\" p1 \",\"modelId\":\" m1 \"}}}",
   )
-  @test.assert_eq(padded_model is Object(_), true)
+  match padded_model {
+    Object(response) =>
+      @test.assert_eq(response.contains("error"), false)
+    _ => abort("padded model response must be a JSON object")
+  }
+  let padded_capability = json_field(
+    json_field(padded_model, "result"),
+    "capability",
+  )
+  @test.assert_eq(
+    json_field(padded_capability, "scope"),
+    Json::string("model"),
+  )
+  @test.assert_eq(
+    json_field(padded_capability, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(
+    json_field(padded_capability, "reason"),
+    Json::string(""),
+  )
 }

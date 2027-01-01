@@ -440,29 +440,16 @@ async fn active_skill_allows(
   }
 }
 
-fn filter_ambiguous_tool_specs(specs : Array[Json]) -> Array[Json] {
-  let counts : Map[String, Int] = Map([])
-  for spec in specs {
-    match spec {
-      Object(map) =>
-        match tool_json_string(map, "name") {
-          Some(name) =>
-            match counts.get(name) {
-              Some(count) => counts.set(name, count + 1)
-              None => counts.set(name, 1)
-            }
-          None => ()
-        }
-      _ => ()
-    }
-  }
+fn filter_duplicate_tool_specs(specs : Array[Json]) -> Array[Json] {
+  let seen : Map[String, Bool] = Map([])
   let filtered : Array[Json] = []
   for spec in specs {
     match spec {
       Object(map) =>
         match tool_json_string(map, "name") {
           Some(name) =>
-            if counts.get(name) == Some(1) {
+            if !seen.contains(name) {
+              seen.set(name, true)
               filtered.push(spec)
             }
           None => ()
@@ -530,9 +517,8 @@ pub async fn execute_tool_call(
   } else {
     None
   }
-  let registered_source_count = (if builtin_def is Some(_) { 1 } else { 0 }) +
-    (if mcp_tool { 1 } else { 0 }) +
-    (if host_tool is Some(_) { 1 } else { 0 })
+  let has_disabled_registration = (builtin_definition is Some(_) && !builtin_enabled) ||
+    (mcp_definition && !mcp_enabled)
   let source = match builtin_def {
     Some(_) => "builtin"
     None =>
@@ -605,36 +591,34 @@ pub async fn execute_tool_call(
     )
     return
   }
-  if registered_source_count > 1 ||
-    (builtin_definition is Some(_) && !builtin_enabled) ||
-    (mcp_definition && !mcp_enabled) {
-    finish_tool_event(
-      server,
-      job,
-      call_id,
-      tool_name,
-      false,
-      "",
-      Some("permission_denied"),
-      Some("tool source is disabled or ambiguous under agentProfile"),
-      None,
-      started_ms,
-    )
-    return
-  }
   if builtin_def is None && !mcp_tool && host_tool is None {
-    finish_tool_event(
-      server,
-      job,
-      call_id,
-      tool_name,
-      false,
-      "",
-      Some("unsupported_tool"),
-      Some("unknown tool " + tool_name),
-      None,
-      started_ms,
-    )
+    if has_disabled_registration {
+      finish_tool_event(
+        server,
+        job,
+        call_id,
+        tool_name,
+        false,
+        "",
+        Some("permission_denied"),
+        Some("tool source is disabled under agentProfile"),
+        None,
+        started_ms,
+      )
+    } else {
+      finish_tool_event(
+        server,
+        job,
+        call_id,
+        tool_name,
+        false,
+        "",
+        Some("unsupported_tool"),
+        Some("unknown tool " + tool_name),
+        None,
+        started_ms,
+      )
+    }
     return
   }
   if is_cancelled() {

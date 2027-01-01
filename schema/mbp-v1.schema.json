@@ -27,7 +27,7 @@
       "properties": { "systemPrompt": { "$ref": "#/$defs/nonBlank" }, "toolSources": { "$ref": "#/$defs/toolSources" } }
     },
     "toolPolicy": {
-      "type": "object", "description": "名称策略只能收紧来源上限，拒绝优先；跨来源冲突由执行方拒绝。",
+      "type": "object", "description": "名称策略只能收紧来源上限，拒绝优先；同名工具仅在已启用来源间按 builtin > mcp > host 固定优先级解析并保留首个规格。",
       "properties": { "allowlist": { "$ref": "#/$defs/names" }, "denylist": { "$ref": "#/$defs/names" } }
     },
     "identity": {

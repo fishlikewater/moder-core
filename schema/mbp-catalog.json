@@ -3,7 +3,7 @@
   "protocolVersion": "mbp/1",
   "schema": {
     "path": "schema/mbp-v1.schema.json",
-    "sha256": "23639f5f4e0a131c3e054fb4441e7423d8f064b646c1a36406988d270980672f"
+    "sha256": "f718393b8dd4132f1658d4b00c2db7759d2626ab2a3cb2492bc89b157dc823ab"
   },
   "fixtures": [
     {

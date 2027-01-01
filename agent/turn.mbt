@@ -174,15 +174,15 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   } else {
     []
   }
-  for spec in host_tool_specs(host_tools) {
-    raw_tool_specs.push(spec)
-  }
   if server.session_tool_source_enabled(job.tool_sources, "mcp") {
     for spec in server.mcp_tool_specs() {
       raw_tool_specs.push(spec)
     }
   }
-  let tool_specs = filter_ambiguous_tool_specs(
+  for spec in host_tool_specs(host_tools) {
+    raw_tool_specs.push(spec)
+  }
+  let tool_specs = filter_duplicate_tool_specs(
     filter_tool_specs_by_policy(
       raw_tool_specs,
       job.tool_allowlist,
