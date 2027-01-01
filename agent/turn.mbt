@@ -56,17 +56,15 @@ fn append_hook_context_text(base : String, contexts : Array[String]) -> String {
 }
 
 fn can_parallelize_tool_call(
-  server : @protocol.Server,
+  snapshot : TurnToolSnapshot,
   job : @protocol.TurnJob,
-  available_builtin_names : Array[String],
   call : @model.ModelToolCall,
 ) -> Bool {
-  if job.mode != "yolo" ||
-    !server.session_tool_source_enabled(job.tool_sources, "builtin") {
+  if job.mode != "yolo" || !snapshot.builtin_source_enabled {
     return false
   }
-  match available_builtin_definition(available_builtin_names, call.name) {
-    Some(definition) => definition.source == "builtin" && definition.category == "read"
+  match find_selected_tool(snapshot, call.name) {
+    Some(tool) => selected_tool_is_parallel_read(tool)
     None => false
   }
 }
@@ -175,26 +173,11 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       server.workspace_skills_dirs(),
     )
   }
-  let available_builtin_names = server.available_builtin_tool_names()
-  let raw_tool_specs = if server.session_tool_source_enabled(job.tool_sources, "builtin") {
-    builtin_tool_specs(available_builtin_names)
-  } else {
-    []
-  }
-  if server.session_tool_source_enabled(job.tool_sources, "mcp") {
-    for spec in server.mcp_tool_specs() {
-      raw_tool_specs.push(spec)
-    }
-  }
-  for spec in host_tool_specs(host_tools) {
-    raw_tool_specs.push(spec)
-  }
-  let tool_specs = filter_duplicate_tool_specs(
-    filter_tool_specs_by_policy(
-      raw_tool_specs,
-      job.tool_allowlist,
-      job.tool_denylist,
-    ),
+  let tool_snapshot = build_turn_tool_snapshot(server, job, host_tools)
+  let tool_specs = filter_tool_specs_by_policy(
+    snapshot_tool_specs(tool_snapshot),
+    job.tool_allowlist,
+    job.tool_denylist,
   )
   let workspace_instructions = if is_custom_agent {
     ""
@@ -468,7 +451,14 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
               )
             } else {
               let executed = try {
-                execute_tool_call(server, job, call, host_tools, is_cancelled)
+                execute_selected_tool_call(
+                  server,
+                  job,
+                  call,
+                  find_selected_tool(tool_snapshot, call.name),
+                  tool_snapshot,
+                  is_cancelled,
+                )
                 true
               } catch {
                 _ => false
@@ -503,7 +493,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           let mut parallel = result.tool_calls.length() > 1
           if parallel {
             for call in result.tool_calls {
-              if !can_parallelize_tool_call(server, job, available_builtin_names, call) {
+              if !can_parallelize_tool_call(tool_snapshot, job, call) {
                 parallel = false
               }
             }
@@ -512,7 +502,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             @async.with_task_group(group => {
               for call in result.tool_calls {
                 let current_call = call
-                group.spawn_bg(no_wait=true, async fn() {
+                group.spawn_bg(async fn() {
                   run_call(current_call)
                 })
               }

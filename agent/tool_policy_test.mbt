@@ -1610,23 +1610,52 @@ async test "yolo executes host read-only tools serially" {
     }
     let task = group.spawn(async fn() { @agent.run_turn(server, job) })
     let invoked : Array[String] = []
+    let premature_second = [false]
     @async.with_timeout(8000, async fn() {
       let handled : Array[String] = []
+      let invoke_ids : Array[String] = []
+      let mut hold_ticks = -1
       while server.events("sess_host_yolo").count_if(event =>
         event.method_name == "turn/completed") == 0 {
         for frame in frames {
           match tool_policy_reverse_request(frame) {
             Some((method_name, reverse_id)) =>
               if !handled.contains(reverse_id) {
-                let reply = if method_name == "host/tool/list" {
-                  @json.parse(
+                if method_name == "host/tool/list" {
+                  let reply = @json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":\"" +
                     reverse_id +
                     "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hostReadOnly\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"list_dir\",\"description\":\"Host list\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hostListOnly\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
                   )
-                } else {
+                  if server.settle_reverse_response(reverse_id, reply) {
+                    handled.push(reverse_id)
+                  }
+                } else if !invoke_ids.contains(reverse_id) {
+                  invoke_ids.push(reverse_id)
+                  invoked.push(tool_policy_reverse_tool_name(frame))
+                  if invoke_ids.length() > 1 && hold_ticks < 20 {
+                    premature_second[0] = true
+                  }
+                }
+              }
+            None => ()
+          }
+        }
+        if invoke_ids.length() > 0 {
+          if hold_ticks < 0 {
+            hold_ticks = 0
+          } else if hold_ticks < 20 {
+            hold_ticks = hold_ticks + 1
+          }
+        }
+        if hold_ticks >= 20 {
+          for frame in frames {
+            match tool_policy_reverse_request(frame) {
+              Some((method_name, reverse_id)) =>
+                if method_name == "host/tool/invoke" &&
+                  invoke_ids.contains(reverse_id) &&
+                  !handled.contains(reverse_id) {
                   let tool_name = tool_policy_reverse_tool_name(frame)
-                  invoked.push(tool_name)
                   let output = if tool_name == "read_file" {
                     "HOST_READ_RESULT"
                   } else if tool_name == "list_dir" {
@@ -1634,25 +1663,27 @@ async test "yolo executes host read-only tools serially" {
                   } else {
                     "UNEXPECTED_HOST_TOOL"
                   }
-                  @json.parse(
+                  let reply = @json.parse(
                     "{\"jsonrpc\":\"2.0\",\"id\":\"" +
                     reverse_id +
                     "\",\"result\":{\"ok\":true,\"output\":\"" +
                     output +
                     "\"}}",
                   )
+                  if server.settle_reverse_response(reverse_id, reply) {
+                    handled.push(reverse_id)
+                  }
                 }
-                if server.settle_reverse_response(reverse_id, reply) {
-                  handled.push(reverse_id)
-                }
-              }
-            None => ()
+              None => ()
+            }
           }
         }
         @async.sleep(5)
       }
       task.wait()
     })
+    assert_eq(premature_second[0], false)
+    assert_eq(invoked, ["read_file", "list_dir"])
     assert_eq(captured.length(), 2)
     let functions = tool_policy_provider_tool_functions(captured[0])
     assert_eq(functions.length(), 2)
@@ -1684,7 +1715,6 @@ async test "yolo executes host read-only tools serially" {
     assert_eq(list_properties.contains("path"), true)
     assert_eq(list_properties.contains("hostListOnly"), true)
     assert_eq(list_properties.contains("recursive"), false)
-    assert_eq(invoked, ["read_file", "list_dir"])
     let mut read_source = ""
     let mut list_source = ""
     let mut read_ok = false
@@ -2025,6 +2055,113 @@ fn tool_policy_event_error_code(
   found
 }
 
+fn tool_policy_tool_started_source(
+  server : @protocol.Server,
+  session_id : String,
+  call_id : String,
+) -> String {
+  let mut found = ""
+  for event in server.events(session_id) {
+    if event.method_name == "tool/started" &&
+      tool_policy_event_string(event, "callId") == call_id {
+      found = tool_policy_event_string(event, "source")
+    }
+  }
+  found
+}
+
+fn tool_policy_tool_completed_ok(
+  server : @protocol.Server,
+  session_id : String,
+  call_id : String,
+) -> Bool {
+  let mut found = false
+  for event in server.events(session_id) {
+    if event.method_name == "tool/completed" &&
+      tool_policy_event_string(event, "callId") == call_id {
+      match event.data {
+        Object(map) =>
+          match map.get("ok") {
+            Some(True) => found = true
+            Some(False) => found = false
+            _ => ()
+          }
+        _ => ()
+      }
+    }
+  }
+  found
+}
+
+fn tool_policy_tool_completed_output(
+  server : @protocol.Server,
+  session_id : String,
+  call_id : String,
+) -> String {
+  let mut found = ""
+  for event in server.events(session_id) {
+    if event.method_name == "tool/completed" &&
+      tool_policy_event_string(event, "callId") == call_id {
+      found = tool_policy_event_string(event, "output")
+    }
+  }
+  found
+}
+
+fn tool_policy_event_count(
+  server : @protocol.Server,
+  session_id : String,
+  method_name : String,
+  call_id : String,
+) -> Int {
+  let mut count = 0
+  for event in server.events(session_id) {
+    if event.method_name == method_name &&
+      tool_policy_event_string(event, "callId") == call_id {
+      count = count + 1
+    }
+  }
+  count
+}
+
+fn tool_policy_provider_tool_message(
+  request : Json,
+  call_id : String,
+) -> String? {
+  let mut found : String? = None
+  match request {
+    Object(map) =>
+      match map.get("messages") {
+        Some(Array(messages)) => {
+          for message in messages {
+            match message {
+              Object(message_obj) => {
+                let role = match message_obj.get("role") {
+                  Some(String(value)) => value
+                  _ => ""
+                }
+                let id = match message_obj.get("tool_call_id") {
+                  Some(String(value)) => value
+                  _ => ""
+                }
+                if role == "tool" && id == call_id {
+                  match message_obj.get("content") {
+                    Some(String(value)) => found = Some(value)
+                    _ => ()
+                  }
+                }
+              }
+              _ => ()
+            }
+          }
+        }
+        _ => ()
+      }
+    _ => ()
+  }
+  found
+}
+
 async test "execute_tool_call enforces ordinary shell policy for foreground and background" {
   let root = @fs.tmpdir(prefix="moder-agent-shell-limits-root-")
   let workspace = @fs.tmpdir(prefix="moder-agent-shell-limits-ws-")
@@ -2109,4 +2246,920 @@ async test "execute_tool_call enforces ordinary shell policy for foreground and 
     }
   }
   assert_true(timed_out)
+}
+
+async test "turn keeps advertised builtin Skill selected when catalog changes" {
+  @async.with_task_group(group => {
+    let root = @fs.tmpdir(prefix="moder-agent-skill-drift-single-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-skill-drift-single-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let skill_dir = @platform.path_join(workspace_norm, ".moder/skills/deploy")
+    let _ = @fs.mkdir(skill_dir, recursive=true, allow_existing=true)
+    @fs.write_text(
+      @platform.path_join(skill_dir, "SKILL.md"),
+      "---\nname: deploy\ndescription: Deploy checklist\n---\n\nRUN-DEPLOY-BODY\n",
+    )
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        if provider_requests == 1 {
+          let _ = try
+            @fs.remove(
+              @platform.to_os_path(skill_dir),
+              recursive=true,
+              allow_missing=true,
+            )
+          catch {
+            _ => ()
+          }
+          conn.send_response(200, "OK")
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_skill_drift_single",
+              "Skill",
+              "{\"skill\":\"deploy\"}",
+            ),
+          )
+        } else {
+          conn.send_response(200, "OK")
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_skill_drift_single\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_skill_drift_single\",\"sessionId\":\"sess_skill_drift_single\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_skill_drift_single\",\"input\":{\"text\":\"加载并执行技能\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending single skill drift turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    let host_invokes : Array[String] = []
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_skill_drift_single").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"Skill\",\"description\":\"Host Skill\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"hostOnly\":{\"type\":\"string\"}},\"required\":[\"hostOnly\"]}}]}}",
+                  )
+                } else {
+                  host_invokes.push(tool_policy_reverse_tool_name(frame))
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"HOST_SKILL_OUTPUT\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 1)
+    let function = functions[0]
+    assert_eq(function.get("name"), Some(Json::string("Skill")))
+    assert_eq(
+      function.get("description"),
+      Some(
+        Json::string(
+          "Load the full instructions and base directory of a workspace skill listed in the available skills catalog.",
+        ),
+      ),
+    )
+    let parameters = match function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill parameters object")
+    }
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill properties object")
+    }
+    assert_eq(properties.contains("skill"), true)
+    assert_eq(properties.contains("args"), true)
+    assert_eq(properties.contains("hostOnly"), false)
+    assert_eq(
+      tool_policy_event_count(
+        server,
+        "sess_skill_drift_single",
+        "tool/started",
+        "call_skill_drift_single",
+      ),
+      1,
+    )
+    assert_eq(
+      tool_policy_event_count(
+        server,
+        "sess_skill_drift_single",
+        "tool/completed",
+        "call_skill_drift_single",
+      ),
+      1,
+    )
+    assert_eq(
+      tool_policy_tool_started_source(
+        server,
+        "sess_skill_drift_single",
+        "call_skill_drift_single",
+      ),
+      "builtin",
+    )
+    assert_eq(
+      tool_policy_tool_completed_ok(
+        server,
+        "sess_skill_drift_single",
+        "call_skill_drift_single",
+      ),
+      false,
+    )
+    assert_eq(
+      tool_policy_event_error_code(
+        server,
+        "sess_skill_drift_single",
+        "call_skill_drift_single",
+      ),
+      "skill_not_found",
+    )
+    match tool_policy_provider_tool_message(
+      captured[1],
+      "call_skill_drift_single",
+    ) {
+      Some(content) => {
+        assert_eq(content.contains("unknown skill"), true)
+        assert_eq(content.contains("deploy"), true)
+      }
+      None => fail("expected drift tool message in next provider request")
+    }
+    assert_eq(host_invokes.length(), 0)
+    assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
+    assert_eq(tool_policy_frames_contain(frames, "HOST_SKILL_OUTPUT"), false)
+  })
+}
+
+async test "unavailable image_generate reports unsupported_tool under host-only profile" {
+  @async.with_task_group(group => {
+    let root = @fs.tmpdir(prefix="moder-agent-image-unavailable-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-image-unavailable-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_image_unavailable",
+              "image_generate",
+              "{\"prompt\":\"draw a cat\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_image_unavailable\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Host-only assistant\",\"toolSources\":[\"host\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_image_unavailable\",\"sessionId\":\"sess_image_unavailable\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"image_generate\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_image_unavailable\",\"input\":{\"text\":\"生成一张图\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending unavailable image turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    let host_invokes : Array[String] = []
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_image_unavailable").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[]}}",
+                  )
+                } else {
+                  host_invokes.push(tool_policy_reverse_tool_name(frame))
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"UNEXPECTED_HOST_IMAGE\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    assert_eq(
+      tool_policy_event_count(
+        server,
+        "sess_image_unavailable",
+        "tool/started",
+        "call_image_unavailable",
+      ),
+      1,
+    )
+    assert_eq(
+      tool_policy_event_count(
+        server,
+        "sess_image_unavailable",
+        "tool/completed",
+        "call_image_unavailable",
+      ),
+      1,
+    )
+    assert_eq(
+      tool_policy_tool_completed_ok(
+        server,
+        "sess_image_unavailable",
+        "call_image_unavailable",
+      ),
+      false,
+    )
+    assert_eq(
+      tool_policy_event_error_code(
+        server,
+        "sess_image_unavailable",
+        "call_image_unavailable",
+      ),
+      "unsupported_tool",
+    )
+    match tool_policy_provider_tool_message(
+      captured[1],
+      "call_image_unavailable",
+    ) {
+      Some(content) =>
+        assert_eq(content.contains("unknown tool image_generate"), true)
+      None => fail("expected unavailable image tool message in next request")
+    }
+    assert_eq(host_invokes.length(), 0)
+    assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
+  })
+}
+
+async test "yolo completes and persists parallel builtin reads" {
+  @async.with_task_group(group => {
+    let root = @fs.tmpdir(prefix="moder-agent-parallel-reads-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-parallel-reads-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    @fs.write_text(
+      @platform.path_join(workspace_norm, "read.txt"),
+      "BUILTIN_PARALLEL_CONTENT",
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              0,
+              "call_parallel_read",
+              "read_file",
+              "{\"path\":\"read.txt\"}",
+            ),
+          )
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              1,
+              "call_parallel_list",
+              "list_dir",
+              "{\"path\":\".\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let server = @protocol.Server::new(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_parallel_reads\",\"root\":\"" +
+      workspace_norm +
+      "\"}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_parallel_reads\",\"sessionId\":\"sess_parallel_reads\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"read_file\",\"list_dir\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_parallel_reads\",\"input\":{\"text\":\"并行读取工作区\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending parallel read turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    @async.with_timeout(8000, async fn() { task.wait() })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 2)
+    assert_eq(functions[0].get("name"), Some(Json::string("read_file")))
+    assert_eq(functions[1].get("name"), Some(Json::string("list_dir")))
+    for call_id in ["call_parallel_read", "call_parallel_list"] {
+      assert_eq(
+        tool_policy_event_count(
+          server,
+          "sess_parallel_reads",
+          "tool/started",
+          call_id,
+        ),
+        1,
+      )
+      assert_eq(
+        tool_policy_event_count(
+          server,
+          "sess_parallel_reads",
+          "tool/completed",
+          call_id,
+        ),
+        1,
+      )
+      assert_eq(
+        tool_policy_tool_started_source(
+          server,
+          "sess_parallel_reads",
+          call_id,
+        ),
+        "builtin",
+      )
+      assert_eq(
+        tool_policy_tool_completed_ok(server, "sess_parallel_reads", call_id),
+        true,
+      )
+      assert_eq(
+        tool_policy_event_error_code(server, "sess_parallel_reads", call_id),
+        "",
+      )
+    }
+    assert_eq(
+      tool_policy_tool_completed_output(
+        server,
+        "sess_parallel_reads",
+        "call_parallel_read",
+      ).contains("BUILTIN_PARALLEL_CONTENT"),
+      true,
+    )
+    assert_eq(
+      tool_policy_tool_completed_output(
+        server,
+        "sess_parallel_reads",
+        "call_parallel_list",
+      ).contains("read.txt"),
+      true,
+    )
+    match tool_policy_provider_tool_message(captured[1], "call_parallel_read") {
+      Some(content) =>
+        assert_eq(content.contains("BUILTIN_PARALLEL_CONTENT"), true)
+      None => fail("expected parallel read tool message in next request")
+    }
+    match tool_policy_provider_tool_message(captured[1], "call_parallel_list") {
+      Some(content) => assert_eq(content.contains("read.txt"), true)
+      None => fail("expected parallel list tool message in next request")
+    }
+  })
+}
+
+async test "yolo keeps both advertised builtin Skill calls selected on catalog drift" {
+  @async.with_task_group(group => {
+    let root = @fs.tmpdir(prefix="moder-agent-skill-drift-double-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-skill-drift-double-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let skill_dir = @platform.path_join(workspace_norm, ".moder/skills/deploy")
+    let _ = @fs.mkdir(skill_dir, recursive=true, allow_existing=true)
+    @fs.write_text(
+      @platform.path_join(skill_dir, "SKILL.md"),
+      "---\nname: deploy\ndescription: Deploy checklist\n---\n\nRUN-DEPLOY-BODY\n",
+    )
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        if provider_requests == 1 {
+          let _ = try
+            @fs.remove(
+              @platform.to_os_path(skill_dir),
+              recursive=true,
+              allow_missing=true,
+            )
+          catch {
+            _ => ()
+          }
+          conn.send_response(200, "OK")
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              0,
+              "call_skill_drift_a",
+              "Skill",
+              "{\"skill\":\"deploy\"}",
+            ),
+          )
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              1,
+              "call_skill_drift_b",
+              "Skill",
+              "{\"skill\":\"deploy\"}",
+            ),
+          )
+        } else {
+          conn.send_response(200, "OK")
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_skill_drift_double\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_skill_drift_double\",\"sessionId\":\"sess_skill_drift_double\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_skill_drift_double\",\"input\":{\"text\":\"并行加载两个技能\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending double skill drift turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    let host_invokes : Array[String] = []
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_skill_drift_double").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"Skill\",\"description\":\"Host Skill\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"hostOnly\":{\"type\":\"string\"}},\"required\":[\"hostOnly\"]}}]}}",
+                  )
+                } else {
+                  host_invokes.push(tool_policy_reverse_tool_name(frame))
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"HOST_SKILL_OUTPUT\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 1)
+    assert_eq(functions[0].get("name"), Some(Json::string("Skill")))
+    let parameters = match functions[0].get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill parameters object")
+    }
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill properties object")
+    }
+    assert_eq(properties.contains("skill"), true)
+    assert_eq(properties.contains("hostOnly"), false)
+    for call_id in ["call_skill_drift_a", "call_skill_drift_b"] {
+      assert_eq(
+        tool_policy_event_count(
+          server,
+          "sess_skill_drift_double",
+          "tool/started",
+          call_id,
+        ),
+        1,
+      )
+      assert_eq(
+        tool_policy_event_count(
+          server,
+          "sess_skill_drift_double",
+          "tool/completed",
+          call_id,
+        ),
+        1,
+      )
+      assert_eq(
+        tool_policy_tool_started_source(
+          server,
+          "sess_skill_drift_double",
+          call_id,
+        ),
+        "builtin",
+      )
+      assert_eq(
+        tool_policy_tool_completed_ok(
+          server,
+          "sess_skill_drift_double",
+          call_id,
+        ),
+        false,
+      )
+      assert_eq(
+        tool_policy_event_error_code(
+          server,
+          "sess_skill_drift_double",
+          call_id,
+        ),
+        "skill_not_found",
+      )
+      match tool_policy_provider_tool_message(captured[1], call_id) {
+        Some(content) => {
+          assert_eq(content.contains("unknown skill"), true)
+          assert_eq(content.contains("deploy"), true)
+        }
+        None => fail("expected drift tool message for both Skill calls")
+      }
+    }
+    assert_eq(host_invokes.length(), 0)
+    assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
+    assert_eq(tool_policy_frames_contain(frames, "HOST_SKILL_OUTPUT"), false)
+  })
+}
+
+async test "yolo waits for serial host calls before second invoke" {
+  @async.with_task_group(group => {
+    let root = @fs.tmpdir(prefix="moder-agent-host-serial-window-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-host-serial-window-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              0,
+              "call_serial_window_read",
+              "read_file",
+              "{\"path\":\"read.txt\"}",
+            ),
+          )
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              1,
+              "call_serial_window_list",
+              "list_dir",
+              "{\"path\":\".\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_host_serial_window\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Host serial assistant\",\"toolSources\":[\"host\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_host_serial_window\",\"sessionId\":\"sess_host_serial_window\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"read_file\",\"list_dir\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_host_serial_window\",\"input\":{\"text\":\"严格串行调用 Host\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending host serial window turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    let invoked : Array[String] = []
+    let premature_second = [false]
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      let invoke_ids : Array[String] = []
+      let mut hold_ticks = -1
+      while server.events("sess_host_serial_window").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                if method_name == "host/tool/list" {
+                  let reply = @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"list_dir\",\"description\":\"Host list\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
+                  )
+                  if server.settle_reverse_response(reverse_id, reply) {
+                    handled.push(reverse_id)
+                  }
+                } else if !invoke_ids.contains(reverse_id) {
+                  invoke_ids.push(reverse_id)
+                  invoked.push(tool_policy_reverse_tool_name(frame))
+                  if invoke_ids.length() > 1 && hold_ticks < 20 {
+                    premature_second[0] = true
+                  }
+                }
+              }
+            None => ()
+          }
+        }
+        if invoke_ids.length() > 0 {
+          if hold_ticks < 0 {
+            hold_ticks = 0
+          } else if hold_ticks < 20 {
+            hold_ticks = hold_ticks + 1
+          }
+        }
+        if hold_ticks >= 20 {
+          for frame in frames {
+            match tool_policy_reverse_request(frame) {
+              Some((method_name, reverse_id)) =>
+                if method_name == "host/tool/invoke" &&
+                  invoke_ids.contains(reverse_id) &&
+                  !handled.contains(reverse_id) {
+                  let tool_name = tool_policy_reverse_tool_name(frame)
+                  let output = if tool_name == "read_file" {
+                    "HOST_SERIAL_READ"
+                  } else if tool_name == "list_dir" {
+                    "HOST_SERIAL_LIST"
+                  } else {
+                    "UNEXPECTED_HOST_TOOL"
+                  }
+                  let reply = @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"" +
+                    output +
+                    "\"}}",
+                  )
+                  if server.settle_reverse_response(reverse_id, reply) {
+                    handled.push(reverse_id)
+                  }
+                }
+              None => ()
+            }
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(premature_second[0], false)
+    assert_eq(invoked, ["read_file", "list_dir"])
+    assert_eq(captured.length(), 2)
+    assert_eq(
+      tool_policy_tool_started_source(
+        server,
+        "sess_host_serial_window",
+        "call_serial_window_read",
+      ),
+      "plugin",
+    )
+    assert_eq(
+      tool_policy_tool_started_source(
+        server,
+        "sess_host_serial_window",
+        "call_serial_window_list",
+      ),
+      "plugin",
+    )
+    assert_eq(
+      tool_policy_tool_completed_output(
+        server,
+        "sess_host_serial_window",
+        "call_serial_window_read",
+      ).contains("HOST_SERIAL_READ"),
+      true,
+    )
+    assert_eq(
+      tool_policy_tool_completed_output(
+        server,
+        "sess_host_serial_window",
+        "call_serial_window_list",
+      ).contains("HOST_SERIAL_LIST"),
+      true,
+    )
+  })
 }

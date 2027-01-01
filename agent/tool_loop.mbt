@@ -24,83 +24,211 @@ fn model_tool_spec(
   ])
 }
 
-fn builtin_tool_specs(available_names : Array[String]) -> Array[Json] {
-  let specs : Array[Json] = []
-  for definition in @tools.builtin_tool_definitions() {
-    if !available_names.contains(definition.name) {
-      continue
-    }
-    specs.push(
-      model_tool_spec(
-        definition.name,
-        definition.description,
-        definition.input_schema,
-      ),
-    )
-  }
-  specs
+priv enum SelectedToolOrigin {
+  OriginBuiltin(@tools.ToolDefinition)
+  OriginMcp
+  OriginHost(Json)
 }
 
-fn available_builtin_definition(
-  available_names : Array[String],
-  tool_name : String,
-) -> @tools.ToolDefinition? {
-  if available_names.contains(tool_name) {
-    @tools.find_builtin_definition(tool_name)
-  } else {
-    None
+priv struct SelectedTool {
+  name : String
+  schema : Json?
+  provider_spec : Json
+  origin : SelectedToolOrigin
+}
+
+priv struct TurnToolSnapshot {
+  tools : Array[SelectedTool]
+  available_builtin_names : Array[String]
+  available_mcp_names : Array[String]
+  builtin_source_enabled : Bool
+}
+
+fn selected_builtin_tool(definition : @tools.ToolDefinition) -> SelectedTool {
+  {
+    name: definition.name,
+    schema: Some(definition.input_schema),
+    provider_spec: model_tool_spec(
+      definition.name,
+      definition.description,
+      definition.input_schema,
+    ),
+    origin: OriginBuiltin(definition),
   }
 }
 
-fn host_tool_specs(host_tools : Array[Json]) -> Array[Json] {
-  let specs : Array[Json] = []
-  for tool in host_tools {
-    match tool {
-      Object(map) => {
-        let name = match tool_json_string(map, "name") {
-          Some(value) => value
-          None => ""
-        }
+fn selected_mcp_tool(spec : Json) -> SelectedTool? {
+  let name = match host_tool_string(spec, "name") {
+    Some(value) => value
+    None => ""
+  }
+  if name.is_empty() {
+    return None
+  }
+  let description = match host_tool_string(spec, "description") {
+    Some(value) => value
+    None => ""
+  }
+  let schema = match host_tool_schema(spec) {
+    Some(value) => value
+    None => make_obj([("type", Json::string("object"))])
+  }
+  Some({
+    name: name,
+    schema: Some(schema),
+    provider_spec: model_tool_spec(name, description, schema),
+    origin: OriginMcp,
+  })
+}
+
+fn selected_host_tool(raw_tool : Json) -> SelectedTool? {
+  let name = match host_tool_string(raw_tool, "name") {
+    Some(value) => value
+    None => ""
+  }
+  if name.is_empty() {
+    return None
+  }
+  let description = match host_tool_string(raw_tool, "description") {
+    Some(value) => value
+    None => ""
+  }
+  let schema = host_tool_schema(raw_tool)
+  let provider_schema = match schema {
+    Some(value) => value
+    None => make_obj([("type", Json::string("object"))])
+  }
+  Some({
+    name: name,
+    schema: schema,
+    provider_spec: model_tool_spec(name, description, provider_schema),
+    origin: OriginHost(raw_tool),
+  })
+}
+
+async fn build_turn_tool_snapshot(
+  server : @protocol.Server,
+  job : @protocol.TurnJob,
+  host_tools : Array[Json],
+) -> TurnToolSnapshot {
+  let available_builtin_names = server.available_builtin_tool_names()
+  let mcp_specs = server.mcp_tool_specs()
+  let available_mcp_names : Array[String] = []
+  for spec in mcp_specs {
+    match host_tool_string(spec, "name") {
+      Some(name) =>
         if !name.is_empty() {
-          let description = match tool_json_string(map, "description") {
-            Some(value) => value
-            None => ""
-          }
-          let schema = match map.get("inputSchema") {
-            Some(value) => value
-            None =>
-              match map.get("input_schema") {
-                Some(value) => value
-                None => make_obj([("type", Json::string("object"))])
-              }
-          }
-          specs.push(model_tool_spec(name, description, schema))
+          available_mcp_names.push(name)
         }
-      }
-      _ => ()
+      None => ()
     }
+  }
+  let builtin_enabled = server.session_tool_source_enabled(
+    job.tool_sources,
+    "builtin",
+  )
+  let mcp_enabled = server.session_tool_source_enabled(job.tool_sources, "mcp")
+  let host_enabled = server.session_tool_source_enabled(job.tool_sources, "host")
+  let tools : Array[SelectedTool] = []
+  let seen : Map[String, Bool] = Map([])
+  if builtin_enabled {
+    for definition in @tools.builtin_tool_definitions() {
+      if available_builtin_names.contains(definition.name) &&
+        !seen.contains(definition.name) {
+        seen.set(definition.name, true)
+        tools.push(selected_builtin_tool(definition))
+      }
+    }
+  }
+  if mcp_enabled {
+    for spec in mcp_specs {
+      match selected_mcp_tool(spec) {
+        Some(tool) =>
+          if !seen.contains(tool.name) {
+            seen.set(tool.name, true)
+            tools.push(tool)
+          }
+        None => ()
+      }
+    }
+  }
+  if host_enabled {
+    for raw_tool in host_tools {
+      match selected_host_tool(raw_tool) {
+        Some(tool) =>
+          if !seen.contains(tool.name) {
+            seen.set(tool.name, true)
+            tools.push(tool)
+          }
+        None => ()
+      }
+    }
+  }
+  {
+    tools: tools,
+    available_builtin_names: available_builtin_names,
+    available_mcp_names: available_mcp_names,
+    builtin_source_enabled: builtin_enabled,
+  }
+}
+
+fn snapshot_tool_specs(snapshot : TurnToolSnapshot) -> Array[Json] {
+  let specs : Array[Json] = []
+  for tool in snapshot.tools {
+    specs.push(tool.provider_spec)
   }
   specs
 }
 
-fn find_host_tool(host_tools : Array[Json], name : String) -> Json? {
-  let mut found : Json? = None
+fn find_selected_tool(
+  snapshot : TurnToolSnapshot,
+  tool_name : String,
+) -> SelectedTool? {
+  let mut found : SelectedTool? = None
   let mut index = 0
-  while found is None && index < host_tools.length() {
-    match host_tools[index] {
-      Object(map) =>
-        match tool_json_string(map, "name") {
-          Some(value) =>
-            if value == name {
-              found = Some(host_tools[index])
-            }
-          None => ()
-        }
-      _ => ()
+  while found is None && index < snapshot.tools.length() {
+    if snapshot.tools[index].name == tool_name {
+      found = Some(snapshot.tools[index])
     }
     index = index + 1
   }
   found
+}
+
+fn selected_tool_source(tool : SelectedTool) -> String {
+  match tool.origin {
+    OriginBuiltin(_) => "builtin"
+    OriginMcp => "mcp"
+    OriginHost(raw_tool) =>
+      match host_tool_string(raw_tool, "source") {
+        Some(value) =>
+          if value == "plugin" || value == "bridge" || value == "subagent" {
+            value
+          } else {
+            "bridge"
+          }
+        None => "bridge"
+      }
+  }
+}
+
+fn selected_tool_is_builtin(tool : SelectedTool?) -> Bool {
+  match tool {
+    Some(value) =>
+      match value.origin {
+        OriginBuiltin(_) => true
+        _ => false
+      }
+    None => false
+  }
+}
+
+fn selected_tool_is_parallel_read(tool : SelectedTool) -> Bool {
+  match tool.origin {
+    OriginBuiltin(definition) =>
+      definition.source == "builtin" && definition.category == "read"
+    _ => false
+  }
 }
 
 fn host_tool_string(tool : Json, key : String) -> String? {
@@ -450,26 +578,6 @@ async fn active_skill_allows(
   }
 }
 
-fn filter_duplicate_tool_specs(specs : Array[Json]) -> Array[Json] {
-  let seen : Map[String, Bool] = Map([])
-  let filtered : Array[Json] = []
-  for spec in specs {
-    match spec {
-      Object(map) =>
-        match tool_json_string(map, "name") {
-          Some(name) =>
-            if !seen.contains(name) {
-              seen.set(name, true)
-              filtered.push(spec)
-            }
-          None => ()
-        }
-      _ => ()
-    }
-  }
-  filtered
-}
-
 async fn handle_mcp_tool_call(
   server : @protocol.Server,
   job : @protocol.TurnJob,
@@ -501,54 +609,24 @@ async fn handle_mcp_tool_call(
   )
 }
 
-pub async fn execute_tool_call(
+async fn execute_selected_tool_call(
   server : @protocol.Server,
   job : @protocol.TurnJob,
   call : @model.ModelToolCall,
-  host_tools : Array[Json],
+  selected_tool : SelectedTool?,
+  snapshot : TurnToolSnapshot,
   is_cancelled : () -> Bool,
 ) -> Unit {
   let call_id = call.id
-  let tool_name = call.name
+  let tool_name = match selected_tool {
+    Some(tool) => tool.name
+    None => call.name
+  }
   let input = parse_tool_arguments(call.arguments)
   let public_input = public_tool_input(tool_name, input)
-  let registered_builtin = @tools.find_builtin_definition(tool_name)
-  let builtin_enabled = server.session_tool_source_enabled(job.tool_sources, "builtin")
-  let builtin_def = if builtin_enabled {
-    available_builtin_definition(server.available_builtin_tool_names(), tool_name)
-  } else {
-    None
-  }
-  let mcp_definition = server.mcp_has_tool(tool_name)
-  let mcp_enabled = server.session_tool_source_enabled(job.tool_sources, "mcp")
-  let mcp_tool = mcp_enabled && mcp_definition
-  let host_tool = if server.session_tool_source_enabled(job.tool_sources, "host") {
-    find_host_tool(host_tools, tool_name)
-  } else {
-    None
-  }
-  let has_disabled_registration = (registered_builtin is Some(_) && !builtin_enabled) ||
-    (mcp_definition && !mcp_enabled)
-  let source = match builtin_def {
-    Some(_) => "builtin"
-    None =>
-      if mcp_tool {
-        "mcp"
-      } else {
-        match host_tool {
-          Some(tool) =>
-            match host_tool_string(tool, "source") {
-              Some(value) =>
-                if value == "plugin" || value == "bridge" || value == "subagent" {
-                  value
-                } else {
-                  "bridge"
-                }
-              None => "bridge"
-            }
-          None => "bridge"
-        }
-      }
+  let source = match selected_tool {
+    Some(tool) => selected_tool_source(tool)
+    None => "bridge"
   }
   let started_ms = @env.now()
   if !server.reserve_run_budget(job.session_id, "tool") {
@@ -601,7 +679,9 @@ pub async fn execute_tool_call(
     )
     return
   }
-  if builtin_def is None && !mcp_tool && host_tool is None {
+  if selected_tool is None {
+    let has_disabled_registration = snapshot.available_builtin_names.contains(tool_name) ||
+      snapshot.available_mcp_names.contains(tool_name)
     if has_disabled_registration {
       finish_tool_event(
         server,
@@ -646,17 +726,9 @@ pub async fn execute_tool_call(
     )
     return
   }
-  let schema_opt : Json? = match builtin_def {
-    Some(definition) => Some(definition.input_schema)
-    None =>
-      if mcp_tool {
-        server.mcp_tool_schema(tool_name)
-      } else {
-        match host_tool {
-          Some(tool) => host_tool_schema(tool)
-          None => None
-        }
-      }
+  let schema_opt : Json? = match selected_tool {
+    Some(tool) => tool.schema
+    None => None
   }
   match schema_opt {
     Some(schema) =>
@@ -835,7 +907,7 @@ pub async fn execute_tool_call(
   }
   let mut background_command : String? = None
   let mut background_timeout_ms = 120000
-  if tool_name == "shell" && builtin_def is Some(_) {
+  if tool_name == "shell" && selected_tool_is_builtin(selected_tool) {
     match input {
       Object(map) =>
         match map.get("background") {
@@ -922,111 +994,128 @@ pub async fn execute_tool_call(
     }
     None => ()
   }
-  if tool_name == "task" && builtin_def is Some(_) {
+  if tool_name == "task" && selected_tool_is_builtin(selected_tool) {
     handle_subagent_task(server, job, call_id, input, started_ms, is_cancelled)
     return
   }
-  if tool_name == "image_generate" && builtin_def is Some(_) {
+  if tool_name == "image_generate" && selected_tool_is_builtin(selected_tool) {
     handle_image_generate(server, job, call_id, input, started_ms, is_cancelled)
     return
   }
-  match builtin_def {
-    Some(_) => {
-      let ctx : @tools.ToolContext = {
-        session_id: job.session_id,
-        turn_id: job.turn_id,
-        call_id: call_id,
-        workspace_root: workspace_root,
-        session_dir: server.session_directory(job.session_id),
-        skills_dirs: server.workspace_skills_dirs(),
-        execution_policy: server.execution_policy(),
-      }
-      let result = try {
-        @tools.execute_builtin(ctx, tool_name, input, is_cancelled)
-      } catch {
-        _ =>
-          @tools.ToolResult::failure(
-            "tool_failed",
-            "tool execution failed",
-          )
-      }
-      if tool_name == "todo_write" && result.ok {
-        server.emit_event(
-          job.session_id,
-          job.session_generation,
-          "todo/updated",
-          make_obj([
-            ("turnId", Json::string(job.turn_id)),
-            ("callId", Json::string(call_id)),
-            ("todos", match input {
-              Object(map) => match map.get("todos") {
-                Some(value) => value
-                None => Json::array([])
-              }
-              _ => Json::array([])
-            }),
-          ]),
-        )
-      }
-      finish_tool_after_hooks(
-        server,
-        job,
-        call_id,
-        tool_name,
-        public_input,
-        result.ok,
-        result.output,
-        result.error_code,
-        result.error_message,
-        result.artifact_path,
-        started_ms,
-        is_cancelled,
-      )
-    }
-    None =>
-      if mcp_tool {
-        handle_mcp_tool_call(
-          server,
-          job,
-          call_id,
-          tool_name,
-          input,
-          started_ms,
-          is_cancelled,
-        )
-      } else {
-        match host_tool {
-          Some(tool) => {
-            let timeout_ms = host_tool_timeout(tool)
-            let raw_result = server.call_host_tool_invoke(
+  match selected_tool {
+    Some(tool) =>
+      match tool.origin {
+        OriginBuiltin(_) => {
+          let ctx : @tools.ToolContext = {
+            session_id: job.session_id,
+            turn_id: job.turn_id,
+            call_id: call_id,
+            workspace_root: workspace_root,
+            session_dir: server.session_directory(job.session_id),
+            skills_dirs: server.workspace_skills_dirs(),
+            execution_policy: server.execution_policy(),
+          }
+          let result = try {
+            @tools.execute_builtin(ctx, tool_name, input, is_cancelled)
+          } catch {
+            _ =>
+              @tools.ToolResult::failure(
+                "tool_failed",
+                "tool execution failed",
+              )
+          }
+          if tool_name == "todo_write" && result.ok {
+            server.emit_event(
               job.session_id,
-              job.turn_id,
-              call_id,
-              tool_name,
-              input,
-              timeout_ms,
-              is_cancelled,
-            )
-            let (ok, output, error_code, error_message, artifact_path) = parse_host_tool_result(
-              raw_result,
-            )
-            finish_tool_after_hooks(
-              server,
-              job,
-              call_id,
-              tool_name,
-              public_input,
-              ok,
-              output,
-              error_code,
-              error_message,
-              artifact_path,
-              started_ms,
-              is_cancelled,
+              job.session_generation,
+              "todo/updated",
+              make_obj([
+                ("turnId", Json::string(job.turn_id)),
+                ("callId", Json::string(call_id)),
+                ("todos", match input {
+                  Object(map) => match map.get("todos") {
+                    Some(value) => value
+                    None => Json::array([])
+                  }
+                  _ => Json::array([])
+                }),
+              ]),
             )
           }
-          None => ()
+          finish_tool_after_hooks(
+            server,
+            job,
+            call_id,
+            tool_name,
+            public_input,
+            result.ok,
+            result.output,
+            result.error_code,
+            result.error_message,
+            result.artifact_path,
+            started_ms,
+            is_cancelled,
+          )
+        }
+        OriginMcp =>
+          handle_mcp_tool_call(
+            server,
+            job,
+            call_id,
+            tool_name,
+            input,
+            started_ms,
+            is_cancelled,
+          )
+        OriginHost(raw_tool) => {
+          let timeout_ms = host_tool_timeout(raw_tool)
+          let raw_result = server.call_host_tool_invoke(
+            job.session_id,
+            job.turn_id,
+            call_id,
+            tool_name,
+            input,
+            timeout_ms,
+            is_cancelled,
+          )
+          let (ok, output, error_code, error_message, artifact_path) = parse_host_tool_result(
+            raw_result,
+          )
+          finish_tool_after_hooks(
+            server,
+            job,
+            call_id,
+            tool_name,
+            public_input,
+            ok,
+            output,
+            error_code,
+            error_message,
+            artifact_path,
+            started_ms,
+            is_cancelled,
+          )
         }
       }
+    None => ()
   }
+}
+
+pub async fn execute_tool_call(
+  server : @protocol.Server,
+  job : @protocol.TurnJob,
+  call : @model.ModelToolCall,
+  host_tools : Array[Json],
+  is_cancelled : () -> Bool,
+) -> Unit {
+  let snapshot = build_turn_tool_snapshot(server, job, host_tools)
+  let selected_tool = find_selected_tool(snapshot, call.name)
+  execute_selected_tool_call(
+    server,
+    job,
+    call,
+    selected_tool,
+    snapshot,
+    is_cancelled,
+  )
 }
