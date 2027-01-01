@@ -182,7 +182,7 @@ function matchesType(value, type) {
   }
 }
 
-function validateSchemaValue(value, node, root, pathName, errors) {
+export function validateSchemaValue(value, node, root, pathName, errors) {
   if (node === true || node === undefined) {
     return;
   }

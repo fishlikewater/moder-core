@@ -39,6 +39,8 @@ pub async fn snapshot_file(ToolContext, String) -> Unit
 
 pub fn todo_normalized_text(@json.Json) -> String?
 
+pub fn tool_policy_allows(String, Array[String], Array[String]) -> Bool
+
 pub async fn truncate_tool_output(String, String, String) -> TruncatedOutput
 
 pub fn validate_tool_input(@json.Json, @json.Json) -> String?

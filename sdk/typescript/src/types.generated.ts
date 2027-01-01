@@ -734,7 +734,7 @@ export type Schema_method = Schema_callEnvelope & {
 } | {
   "method"?: "capabilities/list";
   "params"?: {
-  "cursor"?: Schema_nonBlank;
+  "cursor"?: string;
   "limit"?: number;
 };
   "result"?: Schema_capabilityList;
@@ -742,10 +742,10 @@ export type Schema_method = Schema_callEnvelope & {
   "method"?: "capabilities/get";
   "params"?: {
   "name": Schema_nonBlank;
-  "sessionId"?: Schema_text;
+  "sessionId"?: Schema_nonBlank;
   "model"?: {
-  "providerId": Schema_text;
-  "modelId": Schema_text;
+  "providerId": Schema_nonBlank;
+  "modelId": Schema_nonBlank;
 };
 };
   "result"?: Schema_capabilityGet;
@@ -1440,14 +1440,14 @@ export type EventName = "background/updated" | "goal/updated" | "hook/audited" |
 export interface ParamsByMethod {
   "capabilities/get": {
   "name": Schema_nonBlank;
-  "sessionId"?: Schema_text;
+  "sessionId"?: Schema_nonBlank;
   "model"?: {
-  "providerId": Schema_text;
-  "modelId": Schema_text;
+  "providerId": Schema_nonBlank;
+  "modelId": Schema_nonBlank;
 };
 };
   "capabilities/list": {
-  "cursor"?: Schema_nonBlank;
+  "cursor"?: string;
   "limit"?: number;
 };
   "config/mcp/set": {

@@ -154,6 +154,32 @@ fn capability_configuration_reason(self : Server) -> String {
   }
 }
 
+fn capability_model_support_reason(self : Server, supported : Bool) -> String {
+  if supported {
+    ""
+  } else {
+    let configured_reason = capability_configuration_reason(self)
+    if configured_reason.is_empty() {
+      "model_capability_not_declared"
+    } else {
+      configured_reason
+    }
+  }
+}
+
+fn capability_model_declared_support(
+  name : String,
+  model : @model.ProviderModel,
+  inherited : Bool,
+) -> Bool {
+  match name {
+    "text-generation" => model.supports("text")
+    "vision" => model.supports("vision")
+    "tools" => model.supports("tools")
+    _ => inherited
+  }
+}
+
 fn Server::capability_list_entry(self : Server, name : String) -> Json {
   match name {
     "attachments" =>
@@ -211,52 +237,36 @@ fn Server::capability_list_entry(self : Server, name : String) -> Json {
         ["turn/start", "session/compact"],
       )
     "text-generation" => {
-      let available = capability_has_configured_model(self)
+      let available = capability_any_model_supports(self, "text")
       capability_json(
         name,
         true,
         available,
-        if available { "" } else { capability_configuration_reason(self) },
+        capability_model_support_reason(self, available),
         ["core", "provider-config"],
         "runtime",
         ["turn/start"],
       )
     }
-    "tools" =>
+    "tools" => {
+      let available = capability_any_model_supports(self, "tools")
       capability_json(
         name,
         true,
-        capability_any_model_supports(self, "tools"),
-        if capability_any_model_supports(self, "tools") {
-          ""
-        } else {
-          let configured_reason = capability_configuration_reason(self)
-          if configured_reason.is_empty() {
-            "model_capability_not_declared"
-          } else {
-            configured_reason
-          }
-        },
+        available,
+        capability_model_support_reason(self, available),
         ["core", "provider-config", "model"],
         "core",
         ["turn/start"],
       )
+    }
     "vision" => {
       let available = capability_any_model_supports(self, "vision")
       capability_json(
         name,
         true,
         available,
-        if available {
-          ""
-        } else {
-          let configured_reason = capability_configuration_reason(self)
-          if configured_reason.is_empty() {
-            "model_capability_not_declared"
-          } else {
-            configured_reason
-          }
-        },
+        capability_model_support_reason(self, available),
         ["core", "provider-config", "model"],
         "runtime",
         ["turn/start"],
@@ -313,16 +323,15 @@ fn Server::capability_with_model(
           fields.set("reason", Json::string("model_not_configured"))
         }
         Some(model) => {
-          let available = match name {
-            "text-generation" => true
-            "vision" => model.supports("vision")
-            "tools" => model.supports("tools")
-            _ =>
-              match fields.get("available") {
-                Some(True) => true
-                _ => false
-              }
+          let inherited = match fields.get("available") {
+            Some(True) => true
+            _ => false
           }
+          let available = capability_model_declared_support(
+            name,
+            model,
+            inherited,
+          )
           fields.set("available", Json::boolean(available))
           fields.set(
             "reason",
@@ -363,32 +372,18 @@ fn capability_read_string(
   }
 }
 
-async fn Server::handle_capability_api(
+fn Server::capability_list_response(
   self : Server,
   id : Json,
-  method_name : String,
   params : Map[String, Json],
-) -> Json? {
-  if !self.client_capability_discovery {
-    return Some(
-      error_response(
-        id,
-        err_unsupported_capability,
-        "unsupported_capability: capability discovery was not negotiated",
-        make_object([("capability", Json::string("capabilityDiscovery"))]),
-      ),
-    )
-  }
-  if method_name == "capabilities/list" {
+) -> Json {
     for key, _value in params {
       if key != "cursor" && key != "limit" {
-        return Some(
-          invalid_params_response(
-            id,
-            key,
-            "unsupported field",
-            "invalid_params: capabilities/list contains an unsupported field",
-          ),
+        return invalid_params_response(
+          id,
+          key,
+          "unsupported field",
+          "invalid_params: capabilities/list contains an unsupported field",
         )
       }
     }
@@ -398,23 +393,19 @@ async fn Server::handle_capability_api(
         match capability_parse_cursor(value) {
           Some(parsed) => parsed
           None =>
-            return Some(
-              invalid_params_response(
-                id,
-                "cursor",
-                "expected a non-negative decimal cursor",
-                "invalid_params: cursor is invalid",
-              ),
+            return invalid_params_response(
+              id,
+              "cursor",
+              "expected a non-negative decimal cursor",
+              "invalid_params: cursor is invalid",
             )
         }
       Some(_) =>
-        return Some(
-          invalid_params_response(
-            id,
-            "cursor",
-            "expected a string",
-            "invalid_params: cursor must be a string",
-          ),
+        return invalid_params_response(
+          id,
+          "cursor",
+          "expected a string",
+          "invalid_params: cursor must be a string",
         )
     }
     let limit = match params.get("limit") {
@@ -422,35 +413,29 @@ async fn Server::handle_capability_api(
       Some(Number(value, ..)) if value == value.to_int().to_double() => {
         let parsed = value.to_int()
         if parsed < 1 || parsed > 64 {
-          return Some(
-            invalid_params_response(
-              id,
-              "limit",
-              "expected an integer between 1 and 64",
-              "invalid_params: limit is out of range",
-            ),
+          return invalid_params_response(
+            id,
+            "limit",
+            "expected an integer between 1 and 64",
+            "invalid_params: limit is out of range",
           )
         }
         parsed
       }
       Some(_) =>
-        return Some(
-          invalid_params_response(
-            id,
-            "limit",
-            "expected an integer",
-            "invalid_params: limit must be an integer",
-          ),
+        return invalid_params_response(
+          id,
+          "limit",
+          "expected an integer",
+          "invalid_params: limit must be an integer",
         )
     }
     if start > capability_names.length() {
-      return Some(
-        invalid_params_response(
-          id,
-          "cursor",
-          "cursor is beyond the capability catalog",
-          "invalid_params: cursor is out of range",
-        ),
+      return invalid_params_response(
+        id,
+        "cursor",
+        "cursor is beyond the capability catalog",
+        "invalid_params: cursor is out of range",
       )
     }
     let end = if start + limit > capability_names.length() {
@@ -469,84 +454,83 @@ async fn Server::handle_capability_api(
     if has_more {
       fields.set("nextCursor", Json::string(end.to_string()))
     }
-    return Some(success_response(id, Json::object(fields)))
-  }
-  if method_name == "capabilities/get" {
+    return success_response(id, Json::object(fields))
+}
+
+async fn Server::capability_get_response(
+  self : Server,
+  id : Json,
+  params : Map[String, Json],
+) -> Json {
     for key, _value in params {
       if key != "name" && key != "sessionId" && key != "model" {
-        return Some(
-          invalid_params_response(
-            id,
-            key,
-            "unsupported field",
-            "invalid_params: capabilities/get contains an unsupported field",
-          ),
+        return invalid_params_response(
+          id,
+          key,
+          "unsupported field",
+          "invalid_params: capabilities/get contains an unsupported field",
         )
       }
     }
     let (name, name_error) = capability_read_string(id, params, "name")
     match name_error {
-      Some(error) => return Some(error)
+      Some(error) => return error
       None => ()
     }
     let name = match name {
       Some(value) if capability_names.contains(value) => value
       Some(_) =>
-        return Some(
-          invalid_params_response(
-            id,
-            "name",
-            "unknown capability",
-            "invalid_params: capability name is unknown",
-          ),
+        return invalid_params_response(
+          id,
+          "name",
+          "unknown capability",
+          "invalid_params: capability name is unknown",
         )
       None =>
-        return Some(
-          invalid_params_response(
-            id,
-            "name",
-            "field is required",
-            "invalid_params: name is required",
-          ),
+        return invalid_params_response(
+          id,
+          "name",
+          "field is required",
+          "invalid_params: name is required",
         )
     }
     let (session_id, session_error) = capability_read_string(id, params, "sessionId")
     match session_error {
-      Some(error) => return Some(error)
+      Some(error) => return error
       None => ()
     }
-    let mut session_tools_restricted = false
+    let mut session_tools_unavailable = false
     let session_model = match session_id {
       Some(value) =>
         match self.store.load_meta(value) {
           Some(meta) => {
-            match meta.tool_sources {
-              Some(sources) if sources.is_empty() => session_tools_restricted = true
-              _ => ()
+            if name == "tools" &&
+              !self.capability_session_has_tools(
+                meta.tool_allowlist,
+                meta.tool_denylist,
+                meta.tool_sources,
+              ) {
+              session_tools_unavailable = true
             }
             Some((meta.provider_id, meta.model_id))
           }
           None =>
-            return Some(
-              error_response(
-                id,
-                err_session_not_found,
-                "session_not_found: session does not exist",
-                make_object([("sessionId", Json::string(value))]),
-              ),
+            return error_response(
+              id,
+              err_session_not_found,
+              "session_not_found: session does not exist",
+              make_object([("sessionId", Json::string(value))]),
             )
         }
       None => None
     }
     let explicit_model = capability_model_from_params(params)
     if params.contains("model") && explicit_model is None {
-      return Some(
-        invalid_params_response(
-          id,
-          "model",
-          "expected providerId and modelId",
-          "invalid_params: model must contain non-empty providerId and modelId",
-        ),
+      return invalid_params_response(
+        id,
+        "model",
+        "expected providerId and modelId",
+        "invalid_params: model must contain non-empty providerId and modelId",
       )
     }
     let selected_model = match explicit_model {
@@ -583,7 +567,7 @@ async fn Server::handle_capability_api(
       }
       None => resolved
     }
-    let resolved = if name == "tools" && session_tools_restricted {
+    let resolved = if name == "tools" && session_tools_unavailable {
       let fields : Map[String, Json] = match resolved {
         Object(value) => value.copy()
         _ => Map([])
@@ -594,12 +578,153 @@ async fn Server::handle_capability_api(
     } else {
       resolved
     }
+    return success_response(
+      id,
+      make_object([("capability", resolved)]),
+    )
+}
+
+fn capability_tool_name(spec : Json) -> String? {
+  match spec {
+    Object(map) =>
+      match map.get("name") {
+        Some(String(value)) if !value.trim().is_empty() => Some(value)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+fn capability_denied_prefix_covers(
+  prefix : String,
+  denylist : Array[String],
+) -> Bool {
+  for pattern in denylist {
+    if pattern == "*" {
+      return true
+    }
+    if pattern.has_suffix("*") {
+      let denied_prefix = pattern[:pattern.length() - 1].to_owned()
+      if prefix.has_prefix(denied_prefix) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+fn capability_allow_pattern_possible(
+  pattern : String,
+  denylist : Array[String],
+) -> Bool {
+  if pattern.has_suffix("*") {
+    let prefix = pattern[:pattern.length() - 1].to_owned()
+    !capability_denied_prefix_covers(prefix, denylist)
+  } else {
+    @tools.tool_policy_allows(pattern, [pattern], denylist)
+  }
+}
+
+fn capability_host_policy_has_candidate(
+  allowlist : Array[String],
+  denylist : Array[String],
+) -> Bool {
+  if denylist.contains("*") {
+    return false
+  }
+  if allowlist.is_empty() {
+    return true
+  }
+  for pattern in allowlist {
+    if capability_allow_pattern_possible(pattern, denylist) {
+      return true
+    }
+  }
+  false
+}
+
+async fn Server::capability_builtin_tool_names(self : Server) -> Array[String] {
+  let names : Array[String] = []
+  let include_skill = match self.agent_profile {
+    Some(_) => false
+    None => {
+      let catalog = @skills.SkillCatalog::discover(
+        self.workspace_root_path(),
+        self.workspace_skills_dirs(),
+      )
+      !catalog.is_empty()
+    }
+  }
+  for definition in @tools.builtin_tool_definitions() {
+    if (definition.name == "Skill" && !include_skill) ||
+      (definition.name == "image_generate" && !self.has_image_models()) {
+      continue
+    }
+    names.push(definition.name)
+  }
+  names
+}
+
+fn Server::capability_mcp_tool_names(self : Server) -> Array[String] {
+  let names : Array[String] = []
+  for spec in self.mcp_tool_specs() {
+    match capability_tool_name(spec) {
+      Some(name) => names.push(name)
+      None => ()
+    }
+  }
+  names
+}
+
+async fn Server::capability_session_has_tools(
+  self : Server,
+  allowlist : Array[String],
+  denylist : Array[String],
+  sources : Array[String]?,
+) -> Bool {
+  if self.session_tool_source_enabled(sources, "builtin") {
+    for name in self.capability_builtin_tool_names() {
+      if @tools.tool_policy_allows(name, allowlist, denylist) {
+        return true
+      }
+    }
+  }
+  if self.session_tool_source_enabled(sources, "mcp") {
+    for name in self.capability_mcp_tool_names() {
+      if @tools.tool_policy_allows(name, allowlist, denylist) {
+        return true
+      }
+    }
+  }
+  if self.session_tool_source_enabled(sources, "host") &&
+    self.client_supports_plugin_tools() &&
+    capability_host_policy_has_candidate(allowlist, denylist) {
+    return true
+  }
+  false
+}
+
+async fn Server::handle_capability_api(
+  self : Server,
+  id : Json,
+  method_name : String,
+  params : Map[String, Json],
+) -> Json? {
+  if !self.client_capability_discovery {
     return Some(
-      success_response(
+      error_response(
         id,
-        make_object([("capability", resolved)]),
+        err_unsupported_capability,
+        "unsupported_capability: capability discovery was not negotiated",
+        make_object([("capability", Json::string("capabilityDiscovery"))]),
       ),
     )
+  }
+  if method_name == "capabilities/list" {
+    return Some(self.capability_list_response(id, params))
+  }
+  if method_name == "capabilities/get" {
+    return Some(self.capability_get_response(id, params))
   }
   None
 }

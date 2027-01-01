@@ -213,3 +213,315 @@ async test "capability probing does not create or repair a session root" {
   @test.assert_eq(response is Object(_), true)
   @test.assert_eq(@fs.exists(root), false)
 }
+
+async test "capability text-generation follows configured model capabilities" {
+  let root = @fs.tmpdir(prefix="moder-capability-text-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
+  )
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m-vision\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"vision\",\"tools\"]}]}]}}",
+  )
+  @test.assert_eq(configured is Object(_), true)
+
+  let global_missing = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\"}}",
+  )
+  let global_capability = json_field(json_field(global_missing, "result"), "capability")
+  @test.assert_eq(json_field(global_capability, "available"), Json::boolean(false))
+  @test.assert_eq(
+    json_field(global_capability, "reason"),
+    Json::string("model_capability_not_declared"),
+  )
+
+  let explicit_missing = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-vision\"}}}",
+  )
+  let explicit_capability = json_field(json_field(explicit_missing, "result"), "capability")
+  @test.assert_eq(json_field(explicit_capability, "scope"), Json::string("model"))
+  @test.assert_eq(json_field(explicit_capability, "available"), Json::boolean(false))
+  @test.assert_eq(
+    json_field(explicit_capability, "reason"),
+    Json::string("model_capability_not_declared"),
+  )
+
+  let explicit_tools = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-vision\"}}}",
+  )
+  let tools_capability = json_field(json_field(explicit_tools, "result"), "capability")
+  @test.assert_eq(json_field(tools_capability, "available"), Json::boolean(true))
+  @test.assert_eq(json_field(tools_capability, "reason"), Json::string(""))
+
+  let explicit_vision = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"capabilities/get\",\"params\":{\"name\":\"vision\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-vision\"}}}",
+  )
+  let vision_capability = json_field(json_field(explicit_vision, "result"), "capability")
+  @test.assert_eq(json_field(vision_capability, "available"), Json::boolean(true))
+
+  let created = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_vision\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-vision\"}}}",
+  )
+  @test.assert_eq(created is Object(_), true)
+  let session_missing = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\",\"sessionId\":\"sess_vision\"}}",
+  )
+  let session_capability = json_field(json_field(session_missing, "result"), "capability")
+  @test.assert_eq(json_field(session_capability, "scope"), Json::string("session"))
+  @test.assert_eq(json_field(session_capability, "available"), Json::boolean(false))
+  @test.assert_eq(
+    json_field(session_capability, "reason"),
+    Json::string("model_capability_not_declared"),
+  )
+
+  let empty_compat = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m-vision\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"vision\",\"tools\"]},{\"id\":\"m-compat\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[]}]}]}}",
+  )
+  @test.assert_eq(empty_compat is Object(_), true)
+  let global_after = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\"}}",
+  )
+  let global_after_capability = json_field(json_field(global_after, "result"), "capability")
+  @test.assert_eq(json_field(global_after_capability, "available"), Json::boolean(true))
+
+  let explicit_still_missing = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-vision\"}}}",
+  )
+  let still_missing_capability = json_field(
+    json_field(explicit_still_missing, "result"),
+    "capability",
+  )
+  @test.assert_eq(json_field(still_missing_capability, "available"), Json::boolean(false))
+  let explicit_compat = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"capabilities/get\",\"params\":{\"name\":\"text-generation\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m-compat\"}}}",
+  )
+  let compat_capability = json_field(json_field(explicit_compat, "result"), "capability")
+  @test.assert_eq(json_field(compat_capability, "available"), Json::boolean(true))
+}
+
+async test "capability session tools honor persisted policy and tool sources" {
+  let root = @fs.tmpdir(prefix="moder-capability-tools-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
+  )
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+  )
+  @test.assert_eq(configured is Object(_), true)
+
+  let deny_all = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_deny_all\",\"kind\":\"background\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"toolPolicy\":{\"denylist\":[\"*\"]}}}",
+  )
+  @test.assert_eq(deny_all is Object(_), true)
+  let deny_all_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_deny_all\"}}",
+  )
+  let deny_all_session = json_field(json_field(deny_all_get, "result"), "session")
+  let deny_all_policy = json_field(deny_all_session, "toolPolicy")
+  @test.assert_eq(
+    json_field(deny_all_policy, "denylist"),
+    Json::array([Json::string("*")]),
+  )
+  let deny_all_cap = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_deny_all\"}}",
+  )
+  let deny_all_value = json_field(json_field(deny_all_cap, "result"), "capability")
+  @test.assert_eq(json_field(deny_all_value, "scope"), Json::string("session"))
+  @test.assert_eq(json_field(deny_all_value, "available"), Json::boolean(false))
+  @test.assert_eq(
+    json_field(deny_all_value, "reason"),
+    Json::string("session_tool_policy"),
+  )
+
+  let narrow_missing = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_narrow_missing\",\"kind\":\"background\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"toolPolicy\":{\"allowlist\":[\"plugin__missing\"]}}}",
+  )
+  @test.assert_eq(narrow_missing is Object(_), true)
+  let narrow_missing_cap = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_narrow_missing\"}}",
+  )
+  let narrow_missing_value = json_field(
+    json_field(narrow_missing_cap, "result"),
+    "capability",
+  )
+  @test.assert_eq(
+    json_field(narrow_missing_value, "available"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(
+    json_field(narrow_missing_value, "reason"),
+    Json::string("session_tool_policy"),
+  )
+
+  let allow_builtin = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_allow_builtin\",\"kind\":\"background\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"toolPolicy\":{\"allowlist\":[\"read_file\"]}}}",
+  )
+  @test.assert_eq(allow_builtin is Object(_), true)
+  let allow_builtin_cap = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_allow_builtin\"}}",
+  )
+  let allow_builtin_value = json_field(
+    json_field(allow_builtin_cap, "result"),
+    "capability",
+  )
+  @test.assert_eq(
+    json_field(allow_builtin_value, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(json_field(allow_builtin_value, "reason"), Json::string(""))
+
+  let allow_missing_skill = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_missing_skill\",\"kind\":\"background\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+  )
+  @test.assert_eq(allow_missing_skill is Object(_), true)
+  let allow_missing_skill_cap = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_missing_skill\"}}",
+  )
+  let allow_missing_skill_value = json_field(
+    json_field(allow_missing_skill_cap, "result"),
+    "capability",
+  )
+  @test.assert_eq(
+    json_field(allow_missing_skill_value, "available"),
+    Json::boolean(false),
+  )
+
+  let profile_root = @fs.tmpdir(prefix="moder-capability-sources-")
+  defer {
+    let _ = try @fs.remove(profile_root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  let profile_server = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    profile_root,
+    true,
+  )
+  let _ = run_line(
+    profile_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true},\"agentProfile\":{\"systemPrompt\":\"Use only enabled tools\",\"toolSources\":[\"mcp\"]}}}",
+  )
+  let _ = run_line(
+    profile_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+  )
+  let mcp_only = run_line(
+    profile_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\"sess_mcp_only\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"}}}",
+  )
+  @test.assert_eq(mcp_only is Object(_), true)
+  let mcp_only_cap = run_line(
+    profile_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_mcp_only\"}}",
+  )
+  let mcp_only_value = json_field(
+    json_field(mcp_only_cap, "result"),
+    "capability",
+  )
+  @test.assert_eq(json_field(mcp_only_value, "available"), Json::boolean(false))
+  @test.assert_eq(
+    json_field(mcp_only_value, "reason"),
+    Json::string("session_tool_policy"),
+  )
+}
+
+async test "capability discovery params match pagination and nonblank runtime rules" {
+  let root = @fs.tmpdir(prefix="moder-capability-params-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch { _ => () }
+  }
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
+  )
+  for cursor in ["abc", "9", "0009", "10", "-1", " 1", "1 "] {
+    let rejected = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"capabilities/list\",\"params\":{\"cursor\":\"" +
+      cursor +
+      "\",\"limit\":1}}",
+    )
+    @test.assert_eq(json_error_code(rejected), -32602)
+  }
+  for cursor in ["0", "1", "8", "0001", "0000"] {
+    let accepted = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"capabilities/list\",\"params\":{\"cursor\":\"" +
+      cursor +
+      "\",\"limit\":1}}",
+    )
+    @test.assert_eq(accepted is Object(_), true)
+  }
+  let leading_zeros = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"capabilities/list\",\"params\":{\"cursor\":\"0001\",\"limit\":1}}",
+  )
+  let leading_items = match json_field(json_field(leading_zeros, "result"), "capabilities") {
+    Array(items) => items
+    _ => abort("capabilities must be an array")
+  }
+  @test.assert_eq(leading_items.length(), 1)
+  @test.assert_eq(json_field(leading_items[0], "name"), Json::string("media"))
+
+  for blank in ["", "   ", "\\t\\n"] {
+    let invalid_session = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
+      blank +
+      "\"}}",
+    )
+    @test.assert_eq(json_error_code(invalid_session), -32602)
+    let invalid_provider = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"" +
+      blank +
+      "\",\"modelId\":\"m1\"}}}",
+    )
+    @test.assert_eq(json_error_code(invalid_provider), -32602)
+    let invalid_model = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"" +
+      blank +
+      "\"}}}",
+    )
+    @test.assert_eq(json_error_code(invalid_model), -32602)
+  }
+  let padded_model = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\" p1 \",\"modelId\":\" m1 \"}}}",
+  )
+  @test.assert_eq(padded_model is Object(_), true)
+}

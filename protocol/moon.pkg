@@ -8,6 +8,7 @@ import {
   "moder/core/hooks",
   "moder/core/platform",
   "moder/core/permissions",
+  "moder/core/skills",
   "moder/core/workspace",
   "moder/core/subagent",
   "moonbitlang/core/json",

@@ -20,6 +20,7 @@ import {
   generatedPaths,
   renderCatalog,
   renderCatalogMoonbit,
+  validateSchemaValue,
   writeGenerated,
 } from "../generate-mbp.mjs";
 
@@ -637,5 +638,65 @@ void [
     assert.equal(compiled.status, 0, compiled.stdout || compiled.stderr);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("capability query schema matches runtime cursor and nonblank constraints", () => {
+  const schema = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"), {
+      encoding: "utf8",
+    }),
+  );
+  const schemaErrors = (frame) => {
+    const errors = [];
+    validateSchemaValue(frame, schema, schema, "frame", errors);
+    return errors;
+  };
+  const listFrame = (cursor) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "capabilities/list",
+    params: { cursor, limit: 1 },
+  });
+  const getFrame = (sessionId, model) => ({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "capabilities/get",
+    params: {
+      name: "tools",
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(model === undefined ? {} : { model }),
+    },
+  });
+  for (const valid of ["0", "1", "8", "0001", "0000"]) {
+    assert.deepEqual(schemaErrors(listFrame(valid)), [], `cursor ${valid}`);
+  }
+  for (const invalid of ["abc", "9", "0009", "10", "-1", " 1", "1 "]) {
+    assert.notDeepEqual(
+      schemaErrors(listFrame(invalid)),
+      [],
+      `cursor ${invalid}`,
+    );
+  }
+  for (const valid of ["s1", " s1 "]) {
+    assert.deepEqual(schemaErrors(getFrame(valid)), [], `sessionId ${JSON.stringify(valid)}`);
+  }
+  assert.deepEqual(
+    schemaErrors(getFrame("s1", { providerId: " p1 ", modelId: " m1 " })),
+    [],
+  );
+  for (const invalid of ["", "   ", "\t\n"]) {
+    const label = JSON.stringify(invalid);
+    assert.notDeepEqual(schemaErrors(getFrame(invalid)), [], `sessionId ${label}`);
+    assert.notDeepEqual(
+      schemaErrors(getFrame(undefined, { providerId: invalid, modelId: "m1" })),
+      [],
+      `providerId ${label}`,
+    );
+    assert.notDeepEqual(
+      schemaErrors(getFrame(undefined, { providerId: "p1", modelId: invalid })),
+      [],
+      `modelId ${label}`,
+    );
   }
 });
