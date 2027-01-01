@@ -1089,6 +1089,474 @@ test("validates repeated summaries before ignoring duplicate sequences or commit
   assert.equal(malformedFirst.trace.lookup("session", "sess-summary-rejected"), null);
 });
 
+test("rejects malformed known events without allocating session aliases", () => {
+  const cases = [
+    {
+      label: "turn/started invalid turnId",
+      method: "turn/started",
+      fields: { turnId: 42 },
+    },
+    {
+      label: "usage/updated invalid sample",
+      method: "usage/updated",
+      fields: { turnUsage: null, usageComplete: true },
+    },
+    {
+      label: "goal/updated invalid status",
+      method: "goal/updated",
+      fields: { goal: { status: "unknown" } },
+    },
+    {
+      label: "background/updated invalid parent",
+      method: "background/updated",
+      fields: { id: "job-invalid-parent", kind: "bash", status: "running", parentTurnId: 42 },
+    },
+    {
+      label: "message/delta invalid channel",
+      method: "message/delta",
+      fields: { turnId: "missing-turn", channel: "audio", delta: "hidden" },
+    },
+    {
+      label: "tool/completed unbound",
+      method: "tool/completed",
+      fields: { turnId: "missing-turn", callId: "missing-call", ok: true },
+    },
+    {
+      label: "interaction/resolved unbound",
+      method: "interaction/resolved",
+      fields: { turnId: "missing-turn", callId: "missing-call", decision: "allow" },
+    },
+  ];
+  const mismatches = [];
+  for (const [index, candidate] of cases.entries()) {
+    const rejectedSession = `sess-rejected-${index}`;
+    const validSession = `sess-valid-${index}`;
+    const trace = createRuntimeTrace({ scenario: "invalid-alias", trial: 1, now: () => 0 });
+    trace.observeEvent(event(candidate.method, {
+      sessionId: rejectedSession,
+      seq: 2,
+      ts: 1,
+      ...candidate.fields,
+    }));
+    trace.observeEvent(event("turn/started", { sessionId: validSession, seq: 1, ts: 2, turnId: "turn-valid" }));
+    trace.observeEvent(event("turn/completed", {
+      sessionId: validSession,
+      seq: 2,
+      ts: 3,
+      turnId: "turn-valid",
+      stopReason: "end_turn",
+    }));
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted"],
+    });
+    const started = trace.records.find((record) => record.type === "turn" && record.action === "started");
+    const observed = {
+      label: candidate.label,
+      ok: result.ok,
+      issues: result.issues,
+      session: started.session,
+      rejectedAlias: trace.lookup("session", rejectedSession),
+    };
+    if (observed.ok !== false || observed.issues.length === 0 || observed.session !== "session-1"
+      || observed.rejectedAlias !== null) {
+      mismatches.push(observed);
+    }
+  }
+  assert.deepEqual(mismatches, []);
+});
+
+test("rejects malformed completions before committing terminal state", () => {
+  const toolTrace = createRuntimeTrace({ scenario: "invalid-tool", trial: 1, now: () => 0 });
+  toolTrace.observeEvent(event("turn/started", { sessionId: "sess-tool", seq: 1, ts: 1, turnId: "turn-tool" }));
+  toolTrace.observeEvent(event("tool/started", {
+    sessionId: "sess-tool",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-tool",
+    callId: "call-tool",
+    tool: "read_file",
+  }));
+  toolTrace.observeEvent(event("tool/completed", {
+    sessionId: "sess-tool",
+    seq: 3,
+    ts: 3,
+    turnId: "turn-tool",
+    callId: "call-tool",
+    ok: true,
+    durationMs: "bad",
+  }));
+  toolTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-tool",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-tool",
+    stopReason: "end_turn",
+  }));
+  const toolResult = toolTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(toolResult.issues.includes("invalid_event"));
+  assert.equal(toolResult.ok, false);
+  assert.equal(toolResult.metrics.toolCalls, 1);
+  assert.equal(toolResult.metrics.toolsCompleted, 0);
+  assert.ok(toolResult.issues.includes("tool_without_terminal"));
+  assert.equal(toolTrace.records.some((record) => record.type === "tool" && record.action === "completed"), false);
+
+  const approvalTrace = createRuntimeTrace({ scenario: "invalid-approval", trial: 1, now: () => 0 });
+  approvalTrace.observeEvent(event("turn/started", { sessionId: "sess-approval", seq: 1, ts: 1, turnId: "turn-approval" }));
+  approvalTrace.observeEvent(event("interaction/requested", {
+    sessionId: "sess-approval",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-approval",
+    callId: "call-approval",
+  }));
+  approvalTrace.observeEvent(event("interaction/resolved", {
+    sessionId: "sess-approval",
+    seq: 3,
+    ts: 3,
+    turnId: "turn-approval",
+    callId: "call-approval",
+    decision: "maybe",
+  }));
+  approvalTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-approval",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-approval",
+    stopReason: "end_turn",
+  }));
+  const approvalResult = approvalTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(approvalResult.issues.includes("invalid_approval_decision"));
+  assert.equal(approvalResult.ok, false);
+  assert.deepEqual(approvalResult.metrics.approvalDecisions, {});
+  assert.ok(approvalResult.issues.includes("approval_unresolved"));
+  assert.equal(
+    approvalTrace.records.some((record) => record.type === "approval" && record.action === "resolved"),
+    false,
+  );
+
+  const turnTrace = createRuntimeTrace({ scenario: "invalid-stop", trial: 1, now: () => 0 });
+  turnTrace.observeEvent(event("turn/started", { sessionId: "sess-stop", seq: 1, ts: 1, turnId: "turn-stop" }));
+  turnTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-stop",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-stop",
+    stopReason: "unknown",
+  }));
+  const turnResult = turnTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(turnResult.issues.includes("invalid_stop_reason"));
+  assert.equal(turnResult.ok, false);
+  assert.equal(turnResult.stopReason, null);
+  assert.equal(turnResult.metrics.turnsCompleted, 0);
+  assert.ok(turnResult.issues.includes("turn_without_terminal"));
+  assert.equal(turnTrace.records.some((record) => record.type === "turn" && record.action === "completed"), false);
+
+  const backgroundTrace = createRuntimeTrace({ scenario: "invalid-background", trial: 1, now: () => 0 });
+  backgroundTrace.observeEvent(event("turn/started", { sessionId: "sess-bg", seq: 1, ts: 1, turnId: "turn-bg" }));
+  backgroundTrace.observeEvent(event("background/updated", {
+    sessionId: "sess-bg",
+    seq: 2,
+    ts: 2,
+    id: "job-retry",
+    kind: "bash",
+    status: "running",
+    parentTurnId: 42,
+  }));
+  assert.equal(
+    backgroundTrace.records.filter((record) => record.type === "job" && record.status === "running").length,
+    0,
+  );
+  backgroundTrace.observeEvent(event("background/updated", {
+    sessionId: "sess-bg",
+    seq: 3,
+    ts: 3,
+    id: "job-retry",
+    kind: "bash",
+    status: "running",
+  }));
+  assert.equal(
+    backgroundTrace.records.filter((record) => record.type === "job" && record.status === "running").length,
+    1,
+  );
+  backgroundTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-bg",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-bg",
+    stopReason: "end_turn",
+  }));
+  const backgroundResult = backgroundTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(backgroundResult.issues.includes("invalid_event"));
+  assert.equal(backgroundResult.ok, false);
+  assert.equal(
+    backgroundTrace.records.filter((record) => record.type === "job" && record.status === "running").length,
+    1,
+  );
+});
+
+test("rejects type-coerced identifiers without committing tool or approval state", () => {
+  const trace = createRuntimeTrace({ scenario: "identifier-types", trial: 1, now: () => 0 });
+  trace.observeEvent(event("turn/started", {
+    sessionId: "sess-types",
+    seq: 1,
+    ts: 1,
+    turnId: "42",
+  }));
+  trace.observeEvent(event("tool/started", {
+    sessionId: "sess-types",
+    seq: 2,
+    ts: 2,
+    turnId: "42",
+    callId: "call-tool",
+    tool: "read_file",
+  }));
+  trace.observeEvent(event("tool/completed", {
+    sessionId: "sess-types",
+    seq: 3,
+    ts: 3,
+    turnId: 42,
+    callId: "call-tool",
+    ok: true,
+  }));
+  trace.observeEvent(event("interaction/requested", {
+    sessionId: "sess-types",
+    seq: 4,
+    ts: 4,
+    turnId: "42",
+    callId: "call-approval",
+  }));
+  trace.observeEvent(event("interaction/resolved", {
+    sessionId: "sess-types",
+    seq: 5,
+    ts: 5,
+    turnId: 42,
+    callId: "call-approval",
+    decision: "allow",
+  }));
+  trace.observeEvent(event("turn/completed", {
+    sessionId: "sess-types",
+    seq: 6,
+    ts: 6,
+    turnId: "42",
+    stopReason: "end_turn",
+  }));
+  const result = trace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(result.issues.includes("invalid_event"));
+  assert.ok(result.issues.includes("tool_without_terminal"));
+  assert.ok(result.issues.includes("approval_unresolved"));
+  assert.equal(result.metrics.toolsCompleted, 0);
+  assert.deepEqual(result.metrics.approvalDecisions, {});
+  assert.equal(result.metrics.turnsCompleted, 1);
+  assert.equal(trace.records.some((record) => record.type === "tool" && record.action === "completed"), false);
+  assert.equal(trace.records.some((record) => record.type === "approval" && record.action === "resolved"), false);
+});
+
+test("validates repeated completion events before ignoring duplicates", () => {
+  const toolTrace = createRuntimeTrace({ scenario: "duplicate-tool", trial: 1, now: () => 0 });
+  toolTrace.observeEvent(event("turn/started", {
+    sessionId: "sess-tool-duplicate",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-tool-duplicate",
+  }));
+  toolTrace.observeEvent(event("tool/started", {
+    sessionId: "sess-tool-duplicate",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-tool-duplicate",
+    callId: "call-tool-duplicate",
+    tool: "read_file",
+  }));
+  toolTrace.observeEvent(event("tool/completed", {
+    sessionId: "sess-tool-duplicate",
+    seq: 3,
+    ts: 3,
+    turnId: "turn-tool-duplicate",
+    callId: "call-tool-duplicate",
+    ok: true,
+    durationMs: 10,
+  }));
+  toolTrace.observeEvent(event("tool/completed", {
+    sessionId: "sess-tool-duplicate",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-tool-duplicate",
+    callId: "call-tool-duplicate",
+    ok: true,
+    durationMs: "bad",
+  }));
+  toolTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-tool-duplicate",
+    seq: 5,
+    ts: 5,
+    turnId: "turn-tool-duplicate",
+    stopReason: "end_turn",
+  }));
+  const toolResult = toolTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted", "toolCompleted"] });
+  assert.ok(toolResult.issues.includes("invalid_event"));
+  assert.equal(toolResult.metrics.toolsCompleted, 1);
+  assert.equal(
+    toolTrace.records.filter((record) => record.type === "tool" && record.action === "completed").length,
+    1,
+  );
+
+  const approvalTrace = createRuntimeTrace({ scenario: "duplicate-approval", trial: 1, now: () => 0 });
+  approvalTrace.observeEvent(event("turn/started", {
+    sessionId: "sess-approval-duplicate",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-approval-duplicate",
+  }));
+  approvalTrace.observeEvent(event("interaction/requested", {
+    sessionId: "sess-approval-duplicate",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-approval-duplicate",
+    callId: "call-approval-duplicate",
+  }));
+  approvalTrace.observeEvent(event("interaction/resolved", {
+    sessionId: "sess-approval-duplicate",
+    seq: 3,
+    ts: 3,
+    turnId: "turn-approval-duplicate",
+    callId: "call-approval-duplicate",
+    decision: "allow",
+  }));
+  approvalTrace.observeEvent(event("interaction/resolved", {
+    sessionId: "sess-approval-duplicate",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-approval-duplicate",
+    callId: "call-approval-duplicate",
+    decision: "maybe",
+  }));
+  approvalTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-approval-duplicate",
+    seq: 5,
+    ts: 5,
+    turnId: "turn-approval-duplicate",
+    stopReason: "end_turn",
+  }));
+  const approvalResult = approvalTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted", "approvalAllow"] });
+  assert.ok(approvalResult.issues.includes("invalid_approval_decision"));
+  assert.deepEqual(approvalResult.metrics.approvalDecisions, { allow: 1 });
+  assert.equal(
+    approvalTrace.records.filter((record) => record.type === "approval" && record.action === "resolved").length,
+    1,
+  );
+
+  const turnTrace = createRuntimeTrace({ scenario: "duplicate-turn", trial: 1, now: () => 0 });
+  turnTrace.observeEvent(event("turn/started", {
+    sessionId: "sess-turn-duplicate",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-duplicate",
+  }));
+  turnTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-turn-duplicate",
+    seq: 2,
+    ts: 2,
+    turnId: "turn-duplicate",
+    stopReason: "end_turn",
+  }));
+  turnTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-turn-duplicate",
+    seq: 3,
+    ts: 3,
+    turnId: "turn-duplicate",
+    stopReason: "unknown",
+  }));
+  const turnResult = turnTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(turnResult.issues.includes("invalid_stop_reason"));
+  assert.equal(turnResult.stopReason, "end_turn");
+  assert.equal(turnResult.metrics.turnsCompleted, 1);
+  assert.equal(
+    turnTrace.records.filter((record) => record.type === "turn" && record.action === "completed").length,
+    1,
+  );
+
+  const backgroundTrace = createRuntimeTrace({ scenario: "duplicate-background", trial: 1, now: () => 0 });
+  backgroundTrace.observeEvent(event("turn/started", {
+    sessionId: "sess-background-duplicate",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-background-duplicate",
+  }));
+  backgroundTrace.observeEvent(event("background/updated", {
+    sessionId: "sess-background-duplicate",
+    seq: 2,
+    ts: 2,
+    id: "job-duplicate",
+    kind: "bash",
+    status: "running",
+  }));
+  backgroundTrace.observeEvent(event("background/updated", {
+    sessionId: "sess-background-duplicate",
+    seq: 3,
+    ts: 3,
+    id: "job-duplicate",
+    kind: "bash",
+    status: "running",
+    parentTurnId: 42,
+  }));
+  backgroundTrace.observeEvent(event("turn/completed", {
+    sessionId: "sess-background-duplicate",
+    seq: 4,
+    ts: 4,
+    turnId: "turn-background-duplicate",
+    stopReason: "end_turn",
+  }));
+  const backgroundResult = backgroundTrace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.ok(backgroundResult.issues.includes("invalid_event"));
+  assert.equal(
+    backgroundTrace.records.filter((record) => record.type === "job" && record.status === "running").length,
+    1,
+  );
+});
+
+test("rejects provider round mismatches before allocating aliases", () => {
+  const trace = createRuntimeTrace({ scenario: "provider-alias", trial: 1, now: () => 0 });
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-original",
+    turnId: "turn-original",
+    roundId: "round-shared",
+    outcome: "success",
+  }), true);
+  assert.equal(trace.lookup("session", "sess-original"), "session-1");
+  assert.equal(trace.lookup("turn", "sess-original\u0000turn-original"), "turn-1");
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "sess-conflict",
+    turnId: "turn-conflict",
+    roundId: "round-shared",
+    outcome: "success",
+  }), false);
+  assert.equal(trace.lookup("session", "sess-conflict"), null);
+  assert.equal(trace.lookup("turn", "sess-conflict\u0000turn-conflict"), null);
+  assert.ok(trace.issues.has("provider_round_mismatch"));
+  trace.observeEvent(event("turn/started", {
+    sessionId: "sess-valid",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-valid",
+  }));
+  const started = trace.records.find((record) => record.type === "turn" && record.action === "started");
+  assert.equal(started.session, "session-2");
+  assert.equal(started.turn, "turn-2");
+
+  const oversized = createRuntimeTrace({ scenario: "provider-bounds", trial: 1, now: () => 0 });
+  assert.equal(oversized.recordProviderAttempt({
+    sessionId: "sess-oversized",
+    turnId: "x".repeat(4097),
+    roundId: "round-oversized",
+    outcome: "success",
+  }), false);
+  assert.equal(oversized.lookup("round", "round-oversized"), null);
+  assert.equal(oversized.lookup("session", "sess-oversized"), null);
+  assert.ok(oversized.issues.has("invalid_provider_attempt"));
+});
+
 test("fails closed on malformed events, mismatched bindings and record overflow", () => {
   const trace = createRuntimeTrace({ scenario: "bounds", trial: 1, now: () => 0 });
   trace.observeEvent(null);

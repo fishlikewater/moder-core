@@ -9,6 +9,7 @@ export const TRACE_LIMITS = Object.freeze({
 const SCENARIO_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const CODE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_DURATION_MS = 2_147_483_647;
+const MAX_KEY_LENGTH = 4096;
 
 const STOP_REASONS = new Set(["end_turn", "max_steps", "cancelled", "error"]);
 const GOAL_STATUSES = new Set(["active", "paused", "completed", "failed", "cancelled"]);
@@ -82,6 +83,10 @@ function boundedInt(value, min = 0, max = MAX_DURATION_MS) {
 
 function enumOf(value, allowed) {
   return typeof value === "string" && allowed.has(value) ? value : null;
+}
+
+function rawIdentifier(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_KEY_LENGTH ? value : null;
 }
 
 function toolClassOf(name) {
@@ -166,7 +171,7 @@ function createAliasRegistry() {
   const counts = new Map();
   return {
     intern(kind, raw) {
-      if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) {
+      if (rawIdentifier(raw) === null) {
         return null;
       }
       const key = `${kind}\u0000${raw}`;
@@ -314,11 +319,22 @@ class RuntimeTrace {
   }
 
   turnFor(params) {
-    if (!isPlainObject(params) || typeof params.sessionId !== "string" || typeof params.turnId !== "string") {
+    if (!isPlainObject(params)) {
       this.issue("invalid_event");
       return null;
     }
-    const state = this.turns.get(turnKeyOf(params.sessionId, params.turnId));
+    const sessionId = rawIdentifier(params.sessionId);
+    const turnId = rawIdentifier(params.turnId);
+    if (!sessionId || !turnId) {
+      this.issue("invalid_event");
+      return null;
+    }
+    const key = turnKeyOf(sessionId, turnId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return null;
+    }
+    const state = this.turns.get(key);
     if (!state) {
       this.issue("turn_unbound");
       return null;
@@ -337,20 +353,18 @@ class RuntimeTrace {
       this.ignoredEvents += 1;
       return;
     }
-    if (method === "summary") {
-      this.observeSummary(params);
-      return;
-    }
-    const at = this.now();
-    const session = typeof params.sessionId === "string"
-      ? this.intern("session", params.sessionId)
-      : null;
-    if (!session) {
+    const sessionId = rawIdentifier(params.sessionId);
+    if (!sessionId) {
       this.issue("invalid_event");
       return;
     }
+    if (method === "summary") {
+      this.observeSummary(params, sessionId);
+      return;
+    }
+    const at = this.now();
     if (method === "turn/started") {
-      this.observeTurnStarted(params, session);
+      this.observeTurnStarted(params, sessionId);
       return;
     }
     if (method === "message/delta") {
@@ -381,15 +395,15 @@ class RuntimeTrace {
       return;
     }
     if (method === "goal/updated") {
-      this.observeGoalUpdated(params, session);
+      this.observeGoalUpdated(params, sessionId);
       return;
     }
     if (method === "background/updated") {
-      this.observeBackgroundUpdated(params, session);
+      this.observeBackgroundUpdated(params, sessionId);
       return;
     }
     if (method === "usage/updated") {
-      this.observeUsageUpdated(params, session);
+      this.observeUsageUpdated(params, sessionId);
       return;
     }
     if (method === "turn/completed") {
@@ -399,33 +413,38 @@ class RuntimeTrace {
     this.ignoredEvents += 1;
   }
 
-  observeTurnStarted(params, session) {
+  observeTurnStarted(params, sessionId) {
     if (typeof params.turnId !== "string" || params.turnId.length === 0) {
       this.issue("invalid_event");
       return;
     }
-    const key = turnKeyOf(params.sessionId, params.turnId);
+    const key = turnKeyOf(sessionId, params.turnId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return;
+    }
     if (this.turns.has(key)) {
       this.issue("duplicate_turn");
       return;
     }
-    const turn = this.turnAliasFor(params.sessionId, params.turnId);
-    if (!turn) {
+    const session = this.intern("session", sessionId);
+    const turn = this.turnAliasFor(sessionId, params.turnId);
+    if (!session || !turn) {
       this.issue("invalid_event");
       return;
     }
-    const queue = this.pendingTurnStarts.get(params.sessionId) ?? [];
+    const queue = this.pendingTurnStarts.get(sessionId) ?? [];
     const dispatchAt = queue.length > 0 ? queue.shift() : null;
     if (queue.length === 0) {
-      this.pendingTurnStarts.delete(params.sessionId);
+      this.pendingTurnStarts.delete(sessionId);
     } else {
-      this.pendingTurnStarts.set(params.sessionId, queue);
+      this.pendingTurnStarts.set(sessionId, queue);
     }
-    const goal = this.goalAliasBySession.get(params.sessionId) ?? null;
+    const goal = this.goalAliasBySession.get(sessionId) ?? null;
     this.turns.set(key, {
       alias: turn,
       session: session,
-      sessionRaw: params.sessionId,
+      sessionRaw: sessionId,
       turnRaw: params.turnId,
       dispatchAt,
       firstTextAt: null,
@@ -479,7 +498,8 @@ class RuntimeTrace {
   }
 
   observeToolStarted(params, at) {
-    if (typeof params.callId !== "string" || params.callId.length === 0) {
+    const callId = rawIdentifier(params.callId);
+    if (!callId) {
       this.issue("invalid_event");
       return;
     }
@@ -487,7 +507,11 @@ class RuntimeTrace {
     if (!turn) {
       return;
     }
-    const key = toolKeyOf(params.sessionId, params.turnId, params.callId);
+    const key = toolKeyOf(params.sessionId, params.turnId, callId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return;
+    }
     if (this.tools.has(key)) {
       this.issue("duplicate_tool");
       return;
@@ -511,18 +535,20 @@ class RuntimeTrace {
   }
 
   observeToolCompleted(params, at) {
-    if (typeof params.callId !== "string" || params.callId.length === 0) {
+    const callId = rawIdentifier(params.callId);
+    const turnId = rawIdentifier(params.turnId);
+    if (!callId || !turnId) {
       this.issue("invalid_event");
       return;
     }
-    const key = toolKeyOf(params.sessionId, params.turnId, params.callId);
+    const key = toolKeyOf(params.sessionId, turnId, callId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return;
+    }
     const state = this.tools.get(key);
     if (!state) {
       this.issue("tool_unbound");
-      return;
-    }
-    if (state.completed) {
-      this.issue("duplicate_tool_completion");
       return;
     }
     if (typeof params.ok !== "boolean") {
@@ -532,6 +558,11 @@ class RuntimeTrace {
     const reported = boundedInt(params.durationMs);
     if (params.durationMs !== undefined && reported === null) {
       this.issue("invalid_event");
+      return;
+    }
+    if (state.completed) {
+      this.issue("duplicate_tool_completion");
+      return;
     }
     const elapsed = boundedInt(Math.max(0, Math.round(at - state.startedAt)));
     const durationMs = elapsed ?? reported ?? 0;
@@ -553,7 +584,8 @@ class RuntimeTrace {
   }
 
   observeInteractionRequested(params, at) {
-    if (typeof params.callId !== "string" || params.callId.length === 0) {
+    const callId = rawIdentifier(params.callId);
+    if (!callId) {
       this.issue("invalid_event");
       return;
     }
@@ -561,7 +593,11 @@ class RuntimeTrace {
     if (!turn) {
       return;
     }
-    const key = toolKeyOf(params.sessionId, params.turnId, params.callId);
+    const key = toolKeyOf(params.sessionId, params.turnId, callId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return;
+    }
     if (this.approvals.has(key)) {
       this.issue("duplicate_approval");
       return;
@@ -589,14 +625,25 @@ class RuntimeTrace {
   }
 
   observeInteractionResolved(params, at) {
-    if (typeof params.callId !== "string" || params.callId.length === 0) {
+    const callId = rawIdentifier(params.callId);
+    const turnId = rawIdentifier(params.turnId);
+    if (!callId || !turnId) {
       this.issue("invalid_event");
       return;
     }
-    const key = toolKeyOf(params.sessionId, params.turnId, params.callId);
+    const key = toolKeyOf(params.sessionId, turnId, callId);
+    if (key.length > MAX_KEY_LENGTH) {
+      this.issue("invalid_event");
+      return;
+    }
     const state = this.approvals.get(key);
     if (!state) {
       this.issue("approval_unbound");
+      return;
+    }
+    const decision = enumOf(params.decision, APPROVAL_DECISIONS);
+    if (decision === null) {
+      this.issue("invalid_approval_decision");
       return;
     }
     if (state.resolved) {
@@ -605,13 +652,8 @@ class RuntimeTrace {
     }
     state.resolved = true;
     state.waitMs = boundedInt(Math.max(0, Math.round(at - state.requestedAt))) ?? 0;
-    const decision = enumOf(params.decision, APPROVAL_DECISIONS);
     state.decision = decision;
-    if (decision === null) {
-      this.issue("invalid_approval_decision");
-    } else {
-      this.approvalDecisions.set(decision, (this.approvalDecisions.get(decision) ?? 0) + 1);
-    }
+    this.approvalDecisions.set(decision, (this.approvalDecisions.get(decision) ?? 0) + 1);
     const record = {
       type: "approval",
       action: "resolved",
@@ -626,7 +668,7 @@ class RuntimeTrace {
     this.pushRecord(record);
   }
 
-  observeGoalUpdated(params, session) {
+  observeGoalUpdated(params, sessionId) {
     if (!isPlainObject(params.goal) || typeof params.goal.status !== "string") {
       this.issue("invalid_event");
       return;
@@ -636,23 +678,25 @@ class RuntimeTrace {
       this.issue("invalid_goal_status");
       return;
     }
-    const goal = this.goalAliasBySession.get(params.sessionId) ?? this.intern("goal", params.sessionId);
-    if (!goal) {
+    if (this.goalStatusBySession.get(sessionId) === status) {
+      return;
+    }
+    const goal = this.goalAliasBySession.get(sessionId) ?? this.intern("goal", sessionId);
+    const session = this.intern("session", sessionId);
+    if (!goal || !session) {
       this.issue("invalid_event");
       return;
     }
-    this.goalAliasBySession.set(params.sessionId, goal);
-    if (this.goalStatusBySession.get(params.sessionId) === status) {
-      return;
-    }
-    this.goalStatusBySession.set(params.sessionId, status);
+    this.goalAliasBySession.set(sessionId, goal);
+    this.goalStatusBySession.set(sessionId, status);
     this.goalTransitions += 1;
     this.goalStatusCounts.set(status, (this.goalStatusCounts.get(status) ?? 0) + 1);
     this.pushRecord({ type: "goal", action: "updated", goal, session, status });
   }
 
-  observeBackgroundUpdated(params, session) {
-    if (typeof params.id !== "string" || params.id.length === 0) {
+  observeBackgroundUpdated(params, sessionId) {
+    const id = rawIdentifier(params.id);
+    if (!id) {
       this.issue("invalid_event");
       return;
     }
@@ -666,30 +710,43 @@ class RuntimeTrace {
       this.issue("invalid_background_status");
       return;
     }
-    const key = `${kind}\u0000${params.id}`;
-    if (this.backgroundStatus.get(key) === status) {
-      return;
-    }
-    this.backgroundStatus.set(key, status);
     let parentTurn = null;
+    let parentIssue = null;
     if (params.parentTurnId !== undefined) {
-      if (typeof params.parentTurnId !== "string" || params.parentTurnId.length === 0) {
+      const parentTurnId = rawIdentifier(params.parentTurnId);
+      if (!parentTurnId || turnKeyOf(sessionId, parentTurnId).length > MAX_KEY_LENGTH) {
         this.issue("invalid_event");
-      } else {
-        parentTurn = this.lookupTurn(params.sessionId, params.parentTurnId);
-        if (parentTurn === null) {
-          this.issue(kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound");
-        }
+        return;
+      }
+      parentTurn = this.lookupTurn(sessionId, parentTurnId);
+      if (parentTurn === null) {
+        parentIssue = kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound";
       }
     }
+    const key = `${kind}\u0000${id}`;
+    if (this.backgroundStatus.get(key) === status) {
+      if (parentIssue) {
+        this.issue(parentIssue);
+      }
+      return;
+    }
+    const session = this.intern("session", sessionId);
+    if (!session) {
+      this.issue("invalid_event");
+      return;
+    }
     if (kind === "subagent") {
-      const subagent = this.intern("subagent", params.id);
-      const childSession = this.intern("session", params.id);
+      const subagent = this.intern("subagent", id);
+      const childSession = this.intern("session", id);
       if (!subagent || !childSession) {
         this.issue("invalid_event");
         return;
       }
-      const relation = this.subagentRelations.get(params.id) ?? {
+      this.backgroundStatus.set(key, status);
+      if (parentIssue) {
+        this.issue(parentIssue);
+      }
+      const relation = this.subagentRelations.get(id) ?? {
         subagent,
         childSession,
         parentSession: session,
@@ -701,7 +758,7 @@ class RuntimeTrace {
         relation.parentTurn = parentTurn;
       }
       relation.parentSession = session;
-      this.subagentRelations.set(params.id, relation);
+      this.subagentRelations.set(id, relation);
       const record = {
         type: "subagent",
         action: "updated",
@@ -716,10 +773,14 @@ class RuntimeTrace {
       this.pushRecord(record);
       return;
     }
-    const job = this.intern("job", params.id);
+    const job = this.intern("job", id);
     if (!job) {
       this.issue("invalid_event");
       return;
+    }
+    this.backgroundStatus.set(key, status);
+    if (parentIssue) {
+      this.issue(parentIssue);
     }
     const record = { type: "job", action: "updated", job, session, status };
     if (parentTurn) {
@@ -728,11 +789,7 @@ class RuntimeTrace {
     this.pushRecord(record);
   }
 
-  observeSummary(params) {
-    if (typeof params.sessionId !== "string") {
-      this.issue("invalid_event");
-      return;
-    }
+  observeSummary(params, sessionId) {
     const seq = boundedInt(params.seq, 1, MAX_DURATION_MS);
     if (seq === null) {
       this.issue("invalid_event");
@@ -746,11 +803,11 @@ class RuntimeTrace {
         return;
       }
     }
-    const key = `${params.sessionId}\u0000${seq}`;
+    const key = `${sessionId}\u0000${seq}`;
     if (this.summarySeqs.has(key)) {
       return;
     }
-    const session = this.intern("session", params.sessionId);
+    const session = this.intern("session", sessionId);
     if (!session) {
       this.issue("invalid_event");
       return;
@@ -764,7 +821,7 @@ class RuntimeTrace {
     this.pushRecord(record);
   }
 
-  observeUsageUpdated(params, session) {
+  observeUsageUpdated(params, sessionId) {
     const sample = parseUsageSample(params);
     if (sample === null) {
       this.issue("invalid_event");
@@ -777,14 +834,15 @@ class RuntimeTrace {
     }
     let turn = null;
     if (params.turnId !== undefined) {
-      if (typeof params.turnId !== "string") {
+      const turnId = rawIdentifier(params.turnId);
+      if (!turnId || turnKeyOf(sessionId, turnId).length > MAX_KEY_LENGTH) {
         this.issue("invalid_event");
         return;
       } else {
-        const state = this.turns.get(turnKeyOf(params.sessionId, params.turnId));
+        const state = this.turns.get(turnKeyOf(sessionId, turnId));
         turn = state?.alias ?? null;
         if (turn === null) {
-          if (this.usageSeqs.has(`${params.sessionId}\u0000${sample.seq}`)) {
+          if (this.usageSeqs.has(`${sessionId}\u0000${sample.seq}`)) {
             this.issue("invalid_event");
           }
           this.issue("turn_unbound");
@@ -792,8 +850,13 @@ class RuntimeTrace {
         }
       }
     }
-    const key = `${params.sessionId}\u0000${sample.seq}`;
+    const key = `${sessionId}\u0000${sample.seq}`;
     if (this.usageSeqs.has(key)) {
+      return;
+    }
+    const session = this.intern("session", sessionId);
+    if (!session) {
+      this.issue("invalid_event");
       return;
     }
     this.recordUsageSample(sample, telemetry, turn, session, key);
@@ -839,19 +902,21 @@ class RuntimeTrace {
     if (!turn) {
       return;
     }
-    if (turn.completedAt !== null) {
-      this.issue("duplicate_turn_completion");
-      return;
-    }
     if (typeof params.stopReason !== "string") {
       this.issue("invalid_event");
       return;
     }
-    turn.completedAt = at;
-    turn.stopReason = enumOf(params.stopReason, STOP_REASONS);
-    if (turn.stopReason === null) {
+    const stopReason = enumOf(params.stopReason, STOP_REASONS);
+    if (stopReason === null) {
       this.issue("invalid_stop_reason");
+      return;
     }
+    if (turn.completedAt !== null) {
+      this.issue("duplicate_turn_completion");
+      return;
+    }
+    turn.completedAt = at;
+    turn.stopReason = stopReason;
     if (isPlainObject(params.error)) {
       turn.errorClass = errorClassOf(params.error.code);
     }
@@ -867,7 +932,7 @@ class RuntimeTrace {
     }
     this.pushRecord(record);
     this.lastCompletedTurn = turn;
-    if (turn.stopReason === "cancelled") {
+    if (stopReason === "cancelled") {
       const key = turnKeyOf(params.sessionId, params.turnId);
       const interruptAt = this.interruptSentAt.get(key);
       if (interruptAt !== undefined) {
@@ -881,28 +946,34 @@ class RuntimeTrace {
   }
 
   noteHostRequest({ sessionId, method = "turn/start", turnId } = {}) {
-    if (typeof sessionId !== "string" || sessionId.length === 0) {
+    const session = rawIdentifier(sessionId);
+    if (!session) {
       return false;
     }
     if (method === "turn/start") {
-      const queue = this.pendingTurnStarts.get(sessionId) ?? [];
+      const queue = this.pendingTurnStarts.get(session) ?? [];
       queue.push(this.now());
-      this.pendingTurnStarts.set(sessionId, queue);
+      this.pendingTurnStarts.set(session, queue);
       return true;
     }
     if (method === "turn/interrupt") {
-      if (typeof turnId !== "string" || turnId.length === 0) {
+      const turn = rawIdentifier(turnId);
+      if (!turn || turnKeyOf(session, turn).length > MAX_KEY_LENGTH) {
         return false;
       }
-      this.turnAliasFor(sessionId, turnId);
-      this.interruptSentAt.set(turnKeyOf(sessionId, turnId), this.now());
+      if (!this.turnAliasFor(session, turn)) {
+        return false;
+      }
+      this.interruptSentAt.set(turnKeyOf(session, turn), this.now());
       return true;
     }
     return false;
   }
 
   recordProviderAttempt({ sessionId, turnId = null, roundId, outcome, operation = "model" } = {}) {
-    if (typeof sessionId !== "string" || sessionId.length === 0 || typeof roundId !== "string" || roundId.length === 0) {
+    const sessionRaw = rawIdentifier(sessionId);
+    const roundRaw = rawIdentifier(roundId);
+    if (!sessionRaw || !roundRaw) {
       this.issue("invalid_provider_attempt");
       return false;
     }
@@ -912,28 +983,38 @@ class RuntimeTrace {
       this.issue("invalid_provider_attempt");
       return false;
     }
-    if (normalizedOperation === "model" && (typeof turnId !== "string" || turnId.length === 0)) {
-      this.issue("invalid_provider_attempt");
-      return false;
+    let turnRaw = null;
+    if (normalizedOperation === "model") {
+      turnRaw = rawIdentifier(turnId);
+      if (!turnRaw || turnKeyOf(sessionRaw, turnRaw).length > MAX_KEY_LENGTH) {
+        this.issue("invalid_provider_attempt");
+        return false;
+      }
     }
     if (normalizedOperation === "compaction" && turnId !== null && turnId !== undefined) {
       this.issue("invalid_provider_attempt");
       return false;
     }
-    const round = this.intern("round", roundId);
-    const session = this.intern("session", sessionId);
-    const turn = normalizedOperation === "model" ? this.turnAliasFor(sessionId, turnId) : null;
+    const existingRound = this.lookup("round", roundRaw);
+    const existing = existingRound === null ? null : this.providerRounds.get(existingRound);
+    if (existing) {
+      const existingSession = this.lookup("session", sessionRaw);
+      const existingTurn = normalizedOperation === "model" ? this.lookupTurn(sessionRaw, turnRaw) : null;
+      if (existing.session !== existingSession || existing.turn !== existingTurn
+        || existing.operation !== normalizedOperation) {
+        this.issue("provider_round_mismatch");
+        return false;
+      }
+    }
+    const round = this.intern("round", roundRaw);
+    const session = this.intern("session", sessionRaw);
+    const turn = normalizedOperation === "model" ? this.turnAliasFor(sessionRaw, turnRaw) : null;
     if (!round || !session || (normalizedOperation === "model" && !turn)) {
       this.issue("invalid_provider_attempt");
       return false;
     }
-    const existing = this.providerRounds.get(round);
-    if (existing && (existing.session !== session || existing.turn !== turn || existing.operation !== normalizedOperation)) {
-      this.issue("provider_round_mismatch");
-      return false;
-    }
     const attempt = (existing?.attempts ?? 0) + 1;
-    const binding = normalizedOperation === "model" ? turnKeyOf(sessionId, turnId) : null;
+    const binding = normalizedOperation === "model" ? turnKeyOf(sessionRaw, turnRaw) : null;
     this.providerRounds.set(round, {
       attempts: attempt,
       session,
