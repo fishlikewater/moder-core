@@ -72,7 +72,9 @@
   `skip` 或回退到其他平台 binary。source-only 本地运行未设置该变量时才允许
   明确标记为 skip。
 - Build CI 还必须运行 TypeScript SDK、生成器 drift、Playground、诊断、兼容性
-  和 release verifier 测试；平台结果必须绑定当前候选 SHA。
+  和 release verifier 测试；三平台 Build 与 Deploy Pages 的运行、job 和
+  artifact 证据必须绑定同一最终候选 SHA，不能用旧提交或不同快照的绿色结果
+  替代。
 - `--current` 绑定当前 checkout `HEAD`；非历史 `--release` 绑定本地发布 tag，
   且该 tag 的提交必须等于当前 checkout。每个 manifest 的 `commit` 必须匹配
   预期候选提交（允许至少 7 位的 Git 短 SHA 前缀或完整提交），缺失、过短、
