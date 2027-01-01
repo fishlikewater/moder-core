@@ -2,7 +2,10 @@
 export const protocolVersion = "mbp/1" as const;
 
 export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
+export type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
+
+declare const rpcIdBrand: unique symbol;
 
 export type Schema_accepted = Schema_turnId & {
   "accepted": true;
@@ -326,7 +329,7 @@ export type Schema_goalResult = {
   "goal": Schema_goal;
 };
 
-export type Schema_id = (number | string);
+export type Schema_id = (number | string) & { readonly [rpcIdBrand]: true };
 
 export type Schema_identity = {
   "name": Schema_text;
@@ -1706,7 +1709,7 @@ export interface ParamsByEvent {
 export type ErrorCode = -32700 | -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014;
 export interface RpcRequest<M extends MethodName = MethodName> {
   jsonrpc: "2.0";
-  id: string | number;
+  id: Schema_id;
   method: M;
   params: ParamsByMethod[M];
 }
@@ -1716,7 +1719,7 @@ export interface RpcNotification<E extends EventName = EventName> {
   params: ParamsByEvent[E];
 }
 export type RpcError = Schema_error;
-export interface RpcSuccess<T = JsonValue> {
+export interface RpcSuccess<T extends JsonObject = JsonObject> {
   jsonrpc: "2.0";
   method?: never;
   params?: never;
@@ -1746,7 +1749,7 @@ export type RpcFailure = {
   "result"?: never;
   "error": Schema_error & { "code": -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014 };
 };
-export type RpcResponse<T = JsonValue> = RpcSuccess<T> | RpcFailure;
+export type RpcResponse<T extends JsonObject = JsonObject> = RpcSuccess<T> | RpcFailure;
 export type EventHandler<E extends EventName = EventName> = (
   event: RpcNotification<E>,
 ) => void;

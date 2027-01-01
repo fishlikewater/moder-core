@@ -429,26 +429,42 @@ test("generated TypeScript RPC responses and errors are strict discriminated typ
       `import type {
   ErrorCode,
   RpcError,
+  RpcRequest,
   RpcResponse,
   RpcSuccess,
   Schema_error,
+  Schema_id,
   Schema_response,
 } from "../src/types.generated.js";
+import { parseRpcId, type ReverseRequestHandler } from "../src/client.js";
 
 const errorCode: ErrorCode = -32700;
+const requireRpcId = (value: string | number): Schema_id => {
+  const parsed = parseRpcId(value);
+  if (parsed === null) throw new Error("valid RPC ID rejected");
+  return parsed;
+};
+const numericId = requireRpcId(1);
+const stringId = requireRpcId("request-1");
 const numericSuccess: RpcResponse = {
   jsonrpc: "2.0",
-  id: 1,
+  id: numericId,
   result: { ok: true },
 };
 const stringSuccess: RpcResponse<{ ok: boolean }> = {
   jsonrpc: "2.0",
-  id: "request-1",
+  id: stringId,
   result: { ok: true },
+};
+const requestWithId: RpcRequest = {
+  jsonrpc: "2.0",
+  id: numericId,
+  method: "server/info",
+  params: {},
 };
 const methodError: RpcResponse = {
   jsonrpc: "2.0",
-  id: 2,
+  id: requireRpcId(2),
   error: { code: -32601, message: "method_not_found", data: { method: "x" } },
 };
 const parseError: RpcResponse = {
@@ -483,7 +499,7 @@ const mediaJobError: Schema_error = {
 };
 const schemaSuccess: Schema_response = {
   jsonrpc: "2.0",
-  id: 1,
+  id: numericId,
   result: { ok: true },
 };
 const schemaParseError: Schema_response = {
@@ -493,13 +509,15 @@ const schemaParseError: Schema_response = {
 };
 const successAlias: RpcSuccess = {
   jsonrpc: "2.0",
-  id: "request-2",
-  result: null,
+  id: stringId,
+  result: { ok: true },
 };
+const reverseHandler: ReverseRequestHandler = async () => ({ ok: true });
 void [
   errorCode,
   numericSuccess,
   stringSuccess,
+  requestWithId,
   methodError,
   parseError,
   invalidRequestNullId,
@@ -510,6 +528,7 @@ void [
   schemaSuccess,
   schemaParseError,
   successAlias,
+  reverseHandler,
 ];
 
 // @ts-expect-error response needs result or error
@@ -531,7 +550,32 @@ const mediaMissingJobId: Schema_error = { code: -32013, message: "media_job_not_
 // @ts-expect-error error requires data
 const errorMissingData: RpcError = { code: -32603, message: "internal" };
 // @ts-expect-error success requires result
-const successMissingResult: RpcSuccess = { jsonrpc: "2.0", id: 1 };
+const successMissingResult: RpcSuccess = { jsonrpc: "2.0", id: numericId };
+// @ts-expect-error success result cannot be null
+const nullResult: RpcResponse = { jsonrpc: "2.0", id: numericId, result: null };
+// @ts-expect-error success result cannot be a number
+const numericResult: RpcSuccess = { jsonrpc: "2.0", id: numericId, result: 42 };
+// @ts-expect-error success result cannot be an array
+const arrayResult: RpcSuccess = { jsonrpc: "2.0", id: stringId, result: [42] };
+// @ts-expect-error success result generic cannot be null
+const invalidResultAlias: RpcSuccess<null> = { jsonrpc: "2.0", id: stringId, result: null };
+// @ts-expect-error response result generic cannot be null
+const invalidResponseResult: RpcResponse<null> = { jsonrpc: "2.0", id: stringId, result: null };
+// @ts-expect-error reverse handler cannot return null
+const nullReverseHandler: ReverseRequestHandler = () => null;
+// @ts-expect-error success ID must be a JSON integer
+const decimalSuccessId: RpcResponse = { jsonrpc: "2.0", id: 1.5, result: {} };
+// @ts-expect-error success ID must be non-empty
+const emptySuccessId: Schema_response = { jsonrpc: "2.0", id: "", result: {} };
+// @ts-expect-error decimal ID is not a Schema_id
+const rawDecimalId: Schema_id = 1.5;
+// @ts-expect-error empty string is not a Schema_id
+const rawEmptyId: Schema_id = "";
+// @ts-expect-error request ID must be a JSON integer
+const decimalRequestId: RpcRequest = { jsonrpc: "2.0", id: 1.5, method: "server/info", params: {} };
+// @ts-expect-error request ID must be non-empty
+const emptyRequestId: RpcRequest = { jsonrpc: "2.0", id: "", method: "server/info", params: {} };
+const validIntegerIds: Schema_id[] = [numericId, requireRpcId(-2), requireRpcId("request-1")];
 void [
   missingResultAndError,
   bothResultAndError,
@@ -543,6 +587,19 @@ void [
   mediaMissingJobId,
   errorMissingData,
   successMissingResult,
+  nullResult,
+  numericResult,
+  arrayResult,
+  invalidResultAlias,
+  invalidResponseResult,
+  nullReverseHandler,
+  decimalSuccessId,
+  emptySuccessId,
+  rawDecimalId,
+  rawEmptyId,
+  decimalRequestId,
+  emptyRequestId,
+  validIntegerIds,
 ];
 `,
       { encoding: "utf8" },

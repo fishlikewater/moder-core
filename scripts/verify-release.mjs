@@ -50,9 +50,61 @@ function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function expectedContractFor(version, contractRoot) {
-  if (version === LEGACY_CORE_RELEASE.version) return LEGACY_CORE_RELEASE.contract;
-  return releaseContract(contractRoot);
+function gitCommit(root, revision, description) {
+  const result = spawnSync(
+    "git",
+    ["-C", root, "rev-parse", "--verify", `${revision}^{commit}`],
+    { encoding: "utf8", windowsHide: true },
+  );
+  const commit = (result.stdout ?? "").trim().toLowerCase();
+  if (result.status !== 0 || !/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error(`${description} not found as a commit`);
+  }
+  return commit;
+}
+
+export function resolveExpectedCommit({
+  root = REPOSITORY_ROOT,
+  version,
+  current = false,
+  release = null,
+}) {
+  if (current) {
+    return gitCommit(root, "HEAD", "checked out commit");
+  }
+  if (release) {
+    if (version === LEGACY_CORE_RELEASE.version && release === LEGACY_CORE_RELEASE.tag) {
+      return null;
+    }
+    const tagCommit = gitCommit(root, `refs/tags/${release}`, `release tag ${release}`);
+    const headCommit = gitCommit(root, "HEAD", "checked out commit");
+    if (tagCommit !== headCommit) {
+      throw new Error(
+        `release tag ${release} (${tagCommit}) does not match checked out commit ${headCommit}`,
+      );
+    }
+    return tagCommit;
+  }
+  return null;
+}
+
+function normalizeExpectedCommit(expectedCommit) {
+  if (typeof expectedCommit !== "string" || expectedCommit.trim().length === 0) {
+    throw new Error("expected candidate commit is required for a non-historical release");
+  }
+  const commit = expectedCommit.trim().toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error(`expected candidate commit is invalid: ${expectedCommit}`);
+  }
+  return commit;
+}
+
+function manifestMatchesCommit(manifestCommit, expectedCommit) {
+  if (typeof manifestCommit !== "string" || !/^[0-9a-f]{7,40}$/i.test(manifestCommit)) {
+    return false;
+  }
+  const commit = manifestCommit.toLowerCase();
+  return commit.startsWith(expectedCommit) || expectedCommit.startsWith(commit);
 }
 
 function verifyManifestContract(name, version, contract, expectedContract) {
@@ -81,7 +133,7 @@ function verifyManifestContract(name, version, contract, expectedContract) {
   }
 }
 
-function runSmoke(binaryPath, version) {
+function runSmoke(binaryPath, version, manifest) {
   const versionRun = spawnSync(binaryPath, ["version"], {
     cwd: path.dirname(binaryPath),
     encoding: "utf8",
@@ -107,6 +159,19 @@ function runSmoke(binaryPath, version) {
   if (doctor?.protocolVersion !== MBP_VERSION || doctor?.serverInfo?.version !== version) {
     throw new Error(`doctor smoke contract mismatch for ${binaryPath}`);
   }
+  if (
+    doctor?.buildInfo?.commit !== manifest.commit ||
+    doctor?.buildInfo?.platform !== manifest.platform ||
+    doctor?.buildInfo?.builtAt !== manifest.builtAt
+  ) {
+    throw new Error(
+      `doctor buildInfo mismatch for ${binaryPath}: expected ${JSON.stringify({
+        commit: manifest.commit,
+        platform: manifest.platform,
+        builtAt: manifest.builtAt,
+      })}, got ${JSON.stringify(doctor?.buildInfo)}`,
+    );
+  }
 }
 
 export function verifyReleaseDirectory({
@@ -115,6 +180,7 @@ export function verifyReleaseDirectory({
   platforms = DEFAULT_PLATFORMS,
   smokePlatform = null,
   contractRoot = REPOSITORY_ROOT,
+  expectedCommit = null,
 }) {
   const root = path.resolve(directory);
   if (!existsSync(root)) throw new Error(`release directory not found: ${root}`);
@@ -136,7 +202,14 @@ export function verifyReleaseDirectory({
   if (sums.size !== expected.length || expected.some((name) => !sums.has(name))) {
     throw new Error("SHA256SUMS does not contain exactly the expected release archives");
   }
-  const expectedContract = expectedContractFor(version, contractRoot);
+  const historicalRelease =
+    version === LEGACY_CORE_RELEASE.version && expectedCommit === null;
+  const expectedCandidate = historicalRelease
+    ? null
+    : normalizeExpectedCommit(expectedCommit);
+  const expectedContract = historicalRelease
+    ? LEGACY_CORE_RELEASE.contract
+    : releaseContract(contractRoot);
 
   const manifests = [];
   for (const platform of platforms) {
@@ -164,6 +237,14 @@ export function verifyReleaseDirectory({
     ) {
       throw new Error(`manifest mismatch for ${name}`);
     }
+    if (
+      !historicalRelease &&
+      !manifestMatchesCommit(manifest?.commit, expectedCandidate)
+    ) {
+      throw new Error(
+        `manifest commit mismatch for ${name}: expected ${expectedCandidate}, got ${manifest?.commit}`,
+      );
+    }
     verifyManifestContract(name, version, manifest.contract, expectedContract);
     manifests.push(manifest);
     if (smokePlatform === platform) {
@@ -172,7 +253,7 @@ export function verifyReleaseDirectory({
         const binaryPath = path.join(smokeRoot, unpacked.binaryName);
         writeFileSync(binaryPath, unpacked.binary);
         if (process.platform !== "win32") chmodSync(binaryPath, 0o755);
-        runSmoke(binaryPath, version);
+        runSmoke(binaryPath, version, manifest);
       } finally {
         rmSync(smokeRoot, { recursive: true, force: true });
       }
@@ -233,7 +314,15 @@ function main() {
       }
     }
     if (!args.version) throw new Error("--version, --release or --current is required");
-    const result = verifyReleaseDirectory(args);
+    const result = verifyReleaseDirectory({
+      ...args,
+      expectedCommit: resolveExpectedCommit({
+        root: REPOSITORY_ROOT,
+        version: args.version,
+        current: args.current,
+        release: args.release,
+      }),
+    });
     console.log(JSON.stringify(result));
   } catch (error) {
     console.error(`verify-release: ${error.message}`);

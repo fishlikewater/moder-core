@@ -202,6 +202,7 @@ test("build checksum output verifies as a clean current-platform release", () =>
   const root = temporaryRoot("moder-core-build-verify-");
   try {
     const version = "0.1.7";
+    const commit = "0123456789abcdef0123456789abcdef01234567";
     const platform = platformKey();
     const binaryName = platform.startsWith("win32") ? "moder-core.exe" : "moder-core";
     const binaryPath = writeText(root, binaryName, "binary-content\n");
@@ -219,6 +220,7 @@ test("build checksum output verifies as a clean current-platform release", () =>
         platform,
         binary: binaryName,
         binarySha256: "",
+        commit,
         contract: releaseContract(REPOSITORY_ROOT),
       },
       mtime: 1700000000,
@@ -226,7 +228,7 @@ test("build checksum output verifies as a clean current-platform release", () =>
     writeFileSync(path.join(root, "SHA256SUMS"), "stale\n", "utf8");
     writeReleaseChecksums(root, [{ name: archiveName, sha256: packed.archiveSha256 }]);
     assert.deepEqual(
-      verifyReleaseDirectory({ directory: root, version, platforms: [platform] }),
+      verifyReleaseDirectory({ directory: root, version, platforms: [platform], expectedCommit: commit }),
       { ok: true, version, platforms: [platform] },
     );
   } finally {

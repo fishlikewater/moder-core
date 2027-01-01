@@ -19,6 +19,11 @@
 - 反向响应序列化或发送失败（包括 `FrameTooLargeError`）必须按受控 transport
   error 处理：确定性关闭连接、清除 `isInitialized`、按结果未知规则结算待处理
   请求，并且不得从异步反向处理链路泄漏为未处理的 Promise 拒绝。
+- 反向 handler 的成功结果必须是 JSON 对象；`null`、标量、数组或其他非对象值
+  必须返回带 `data={}` 的 `-32603` 结构化错误，不泄漏返回值，也不关闭连接。
+- 公开成功响应类型的结果约束为非数组 JSON 对象；`Schema_id` 只接受整数或
+  非空字符串，经 `parseRpcId` 校验后构造。非法入站反向 ID 返回
+  `id=null` 的 `-32600`；`cancelRequest` 拒绝非法 ID。
 
 ## 超时与结果未知
 
@@ -68,6 +73,13 @@
   明确标记为 skip。
 - Build CI 还必须运行 TypeScript SDK、生成器 drift、Playground、诊断、兼容性
   和 release verifier 测试；平台结果必须绑定当前候选 SHA。
+- `--current` 绑定当前 checkout `HEAD`；非历史 `--release` 绑定本地发布 tag，
+  且该 tag 的提交必须等于当前 checkout。每个 manifest 的 `commit` 必须匹配
+  预期候选提交（允许至少 7 位的 Git 短 SHA 前缀或完整提交），缺失、过短、
+  非法或不匹配均拒绝。
+- native smoke 必须同时核对实际二进制的 `doctor.buildInfo` 提交、平台和构建
+  时间与 manifest 一致；缺少预期候选的编程调用失败关闭。`v0.1.10` 历史分支
+  只核对固定旧合同，不代表通过当前候选校验，也不能授权再次发布。
 - 发布 manifest 的 contract 必须绑定 `docs/mbp-sdk-playground.md` 的路径和摘要；
   该文档发生漂移时 release verifier 必须拒绝归档。
 

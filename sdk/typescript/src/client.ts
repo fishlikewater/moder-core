@@ -7,6 +7,7 @@ import {
 import type {
   EventHandler,
   EventName,
+  JsonObject,
   JsonValue,
   MethodName,
   ParamsByEvent,
@@ -14,6 +15,7 @@ import type {
   ResultByMethod,
   RpcError,
   RpcResponse,
+  Schema_id,
   Schema_initialize,
   Schema_initialized,
 } from "./types.generated.js";
@@ -32,7 +34,28 @@ export interface InitializeOptions {
 
 export type ReverseRequestHandler = (
   params: JsonValue,
-) => JsonValue | Promise<JsonValue>;
+) => JsonObject | Promise<JsonObject>;
+
+export function parseRpcId(value: unknown): Schema_id | null {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return value as Schema_id;
+  }
+  if (typeof value === "string" && value.length > 0) {
+    return value as Schema_id;
+  }
+  return null;
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    typeof (value as { toJSON?: unknown }).toJSON !== "function"
+  );
+}
 
 export class ModerRpcError extends Error {
   public constructor(
@@ -166,8 +189,12 @@ export class ModerClient {
   }
 
   public cancelRequest(requestId: string | number, reason?: string): void {
+    const id = parseRpcId(requestId);
+    if (id === null) {
+      throw new RangeError("invalid RPC request ID");
+    }
     this.sendNotification("request/cancel", {
-      id: requestId,
+      id,
       ...(reason === undefined ? {} : { reason }),
     });
   }
@@ -319,44 +346,65 @@ export class ModerClient {
     params: JsonValue | undefined,
     generation: number,
   ): Promise<void> {
-    const handler = this.reverseHandlers.get(method);
-    if (!handler) {
-      this.sendResponse(id, undefined, {
-        code: -32601,
-        message: `method_not_found: ${method}`,
-        data: {},
+    const responseId = parseRpcId(id);
+    if (responseId === null) {
+      this.sendResponse({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "invalid_request_id", data: { field: "id" } },
       }, generation);
       return;
     }
-    let result: JsonValue | undefined;
-    let error: RpcError | undefined;
+    const handler = this.reverseHandlers.get(method);
+    if (!handler) {
+      this.sendResponse({
+        jsonrpc: "2.0",
+        id: responseId,
+        error: {
+          code: -32601,
+          message: `method_not_found: ${method}`,
+          data: {},
+        },
+      }, generation);
+      return;
+    }
+    let response: RpcResponse;
     try {
-      result = await handler(params ?? {});
+      const result = await handler(params ?? {});
+      response = isJsonObject(result)
+        ? { jsonrpc: "2.0", id: responseId, result }
+        : {
+            jsonrpc: "2.0",
+            id: responseId,
+            error: {
+              code: -32603,
+              message: "reverse handler returned a non-object result",
+              data: {},
+            },
+          };
     } catch (handlerError) {
-      error = {
-        code: -32603,
-        message: handlerError instanceof Error ? handlerError.message : "reverse request failed",
-        data: {},
+      response = {
+        jsonrpc: "2.0",
+        id: responseId,
+        error: {
+          code: -32603,
+          message: handlerError instanceof Error ? handlerError.message : "reverse request failed",
+          data: {},
+        },
       };
     }
-    this.sendResponse(id, result, error, generation);
+    this.sendResponse(response, generation);
   }
 
   private sendResponse(
-    id: string | number,
-    result?: JsonValue,
-    error?: RpcError,
+    response: RpcResponse,
     generation = this.transport.connectionGeneration,
   ): void {
     if (generation !== this.transport.connectionGeneration || !this.transport.isOpen) {
       return;
     }
     try {
-      this.transport.send({
-        jsonrpc: "2.0",
-        id,
-        ...(error === undefined ? { result } : { error }),
-      });
+      this.transport.send(response);
     } catch (sendError) {
       if (!(sendError instanceof TransportClosedError)) {
         this.failTransport(sendError);

@@ -10,6 +10,7 @@ import {
   ModerClient,
   NdjsonTransport,
   OutcomeUnknownError,
+  parseRpcId,
   RequestTimeoutError,
 } from "../dist/src/client.js";
 
@@ -145,6 +146,148 @@ test("client handles reverse request and notification", async () => {
     );
     assert.equal(seen.length, 1);
     assert.deepEqual(parseReverseReply(), { tools: [] });
+  } finally {
+    client.close();
+  }
+});
+
+test("reverse handlers returning non-objects send structured errors", async () => {
+  const invalidResults = [
+    ["null", "null"],
+    ["number", "17"],
+    ["string", "\"private-value\""],
+    ["array", "[42]"],
+    ["undefined", "undefined"],
+  ];
+  const transport = fakeCore(`
+    let sentReverse = false;
+    process.stdin.on("data", chunk => {
+      for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+        const frame = JSON.parse(line);
+        if (frame.method === "server/info") {
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{ok:true}}) + "\\n");
+          if (!sentReverse) {
+            sentReverse = true;
+            ${invalidResults.map(([label], index) =>
+              `process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:"m-${index + 1}",method:"host/test/${label}",params:{}}) + "\\n");`
+            ).join("\n            ")}
+          }
+          continue;
+        }
+        if (frame.method === undefined) {
+          process.stderr.write("reply:" + JSON.stringify(frame) + "\\n");
+        }
+      }
+    });
+  `);
+  const client = new ModerClient(transport);
+  const replies = new Map();
+  let replyBuffer = "";
+  transport.on("stderr", (chunk) => {
+    replyBuffer += chunk;
+    let newline = replyBuffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = replyBuffer.slice(0, newline).trimEnd();
+      replyBuffer = replyBuffer.slice(newline + 1);
+      newline = replyBuffer.indexOf("\n");
+      if (!line.startsWith("reply:")) continue;
+      const frame = JSON.parse(line.slice(6));
+      replies.set(frame.id, frame);
+    }
+  });
+  for (const [label, value] of invalidResults) {
+    client.onReverseRequest(`host/test/${label}`, () => value);
+  }
+  try {
+    client.start();
+    await client.request("server/info", {});
+    await waitFor(
+      () => replies.size === invalidResults.length,
+      `invalid reverse results did not all receive errors: ${JSON.stringify([...replies.values()])}`,
+    );
+    for (const [index, [label]] of invalidResults.entries()) {
+      const reply = replies.get(`m-${index + 1}`);
+      assert.equal(reply.jsonrpc, "2.0", label);
+      assert.equal(reply.id, `m-${index + 1}`, label);
+      assert.equal(Object.hasOwn(reply, "result"), false, `${label}: invalid success result sent`);
+      assert.equal(reply.error?.code, -32603, `${label}: error code`);
+      assert.deepEqual(reply.error?.data, {}, `${label}: error data`);
+      assert.equal(String(reply.error?.message).includes("private-value"), false, label);
+    }
+    const current = await client.request("server/info", {});
+    assert.deepEqual(current, { ok: true });
+    assert.equal(transport.isOpen, true);
+    assert.equal(client.isInitialized, false);
+  } finally {
+    client.close();
+  }
+});
+
+test("strict RPC IDs reject non-integers and empty strings", () => {
+  assert.equal(parseRpcId(0), 0);
+  assert.equal(parseRpcId(-2), -2);
+  assert.equal(parseRpcId("request-1"), "request-1");
+  assert.equal(parseRpcId(" "), " ");
+  for (const invalid of [1.5, Number.NaN, Number.POSITIVE_INFINITY, "", null, true, {}, []]) {
+    assert.equal(parseRpcId(invalid), null, `accepted invalid RPC ID: ${String(invalid)}`);
+  }
+});
+
+test("invalid reverse request IDs receive invalid-request errors without invoking handlers", async () => {
+  const transport = fakeCore(`
+    let sentReverse = false;
+    process.stdin.on("data", chunk => {
+      for (const line of chunk.toString().split("\\n").filter(Boolean)) {
+        const frame = JSON.parse(line);
+        if (frame.method === "server/info") {
+          process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:frame.id,result:{ok:true}}) + "\\n");
+          if (!sentReverse) {
+            sentReverse = true;
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:1.5,method:"host/test/decimal",params:{}}) + "\\n");
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:"",method:"host/test/empty",params:{}}) + "\\n");
+            process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:null,method:"host/test/null",params:{}}) + "\\n");
+          }
+          continue;
+        }
+        if (frame.method === undefined) {
+          process.stderr.write("reply:" + JSON.stringify(frame) + "\\n");
+        }
+      }
+    });
+  `);
+  const client = new ModerClient(transport);
+  const replies = [];
+  let replyBuffer = "";
+  transport.on("stderr", (chunk) => {
+    replyBuffer += chunk;
+    let newline = replyBuffer.indexOf("\n");
+    while (newline !== -1) {
+      const line = replyBuffer.slice(0, newline).trimEnd();
+      replyBuffer = replyBuffer.slice(newline + 1);
+      newline = replyBuffer.indexOf("\n");
+      if (line.startsWith("reply:")) replies.push(JSON.parse(line.slice(6)));
+    }
+  });
+  let calls = 0;
+  for (const method of ["host/test/decimal", "host/test/empty", "host/test/null"]) {
+    client.onReverseRequest(method, () => {
+      calls += 1;
+      return {};
+    });
+  }
+  try {
+    client.start();
+    await client.request("server/info", {});
+    await waitFor(() => replies.length === 3, `invalid reverse IDs missing errors: ${JSON.stringify(replies)}`);
+    for (const reply of replies) {
+      assert.equal(reply.jsonrpc, "2.0");
+      assert.equal(reply.id, null);
+      assert.equal(Object.hasOwn(reply, "result"), false);
+      assert.equal(reply.error?.code, -32600);
+      assert.deepEqual(reply.error?.data, { field: "id" });
+    }
+    assert.equal(calls, 0);
+    assert.equal(transport.isOpen, true);
   } finally {
     client.close();
   }
@@ -446,6 +589,8 @@ test("notification, cancellation and replay helpers emit typed protocol frames",
   });
   try {
     client.start();
+    assert.throws(() => client.cancelRequest(1.5, "user"), /invalid RPC request ID/);
+    assert.throws(() => client.cancelRequest("", "user"), /invalid RPC request ID/);
     client.cancelRequest("request-1", "user");
     await client.loadSession("s");
     await client.readSessionEvents("s", 3, 7);
