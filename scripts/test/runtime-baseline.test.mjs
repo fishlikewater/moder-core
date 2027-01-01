@@ -511,13 +511,43 @@ test("fails closed when required Core peak RSS measurement is unavailable", asyn
       assert.equal(run.report.configuration.requirePeakRss, true);
       assert.equal(run.report.configuration.rssSupport, "unavailable");
       assert.equal(run.report.trials.filter((trial) => trial.expectationMatched === true).length, 5);
+      assert.equal(run.report.trials.filter((trial) => trial.businessSuccess === true).length, 3);
       assert.equal(run.report.failures.length, 5);
       assert.equal(run.report.failures.every((item) => item.reason === "peak_rss_required"), true);
+      assert.equal(run.report.trials.every((trial) => trial.ok === false), true);
+      assert.equal(run.report.summary.allOk, false);
+      assert.equal(run.report.summary.passedTrials, 0);
+      assert.equal(run.report.summary.scenarios.every((group) => (
+        group.passedTrials === 0 && group.passRate === 0
+        && group.expectationMatches === 1 && group.expectationMatchRate === 1
+      )), true);
+      assert.equal(
+        run.report.summary.scenarios.reduce((total, group) => total + group.businessSuccesses, 0),
+        3,
+      );
       assert.equal(run.report.trials.every((trial) => (
         trial.metrics.peakRssKiB === null && trial.metrics.peakRssSource === "unavailable"
       )), true);
       assertNoSensitiveText("report.json", readFileSync(run.reportPath, "utf8"));
       assertNoSensitiveText("trace.jsonl", readFileSync(run.tracePath, "utf8"));
+
+      const optional = await runRuntimeBaseline({
+        binaryPath: DIST_BINARY,
+        outDir: path.join(tempRoot, "out-optional"),
+        repeats: 1,
+        env: {},
+        requirePeakRss: false,
+        gnuTimePath: path.join(tempRoot, "missing-gnu-time"),
+      });
+      assert.equal(optional.report.ok, true);
+      assert.equal(optional.report.configuration.requirePeakRss, false);
+      assert.equal(optional.report.summary.allOk, true);
+      assert.equal(optional.report.summary.passedTrials, 5);
+      assert.deepEqual(optional.report.failures, []);
+      assert.equal(optional.report.trials.every((trial) => (
+        trial.ok === true && trial.expectationMatched === true
+        && trial.metrics.peakRssKiB === null && trial.metrics.peakRssSource === "unavailable"
+      )), true);
     } else {
       const result = spawnSync(
         process.execPath,
@@ -534,6 +564,7 @@ test("fails closed when required Core peak RSS measurement is unavailable", asyn
       assertNoSensitiveText("stdout", result.stdout);
       const summary = JSON.parse(result.stdout.trim());
       assert.equal(summary.ok, false);
+      assert.equal(summary.passedTrials, 0);
       const runDirectories = readdirSync(outDir);
       assert.equal(runDirectories.length, 1);
       const report = JSON.parse(
@@ -542,8 +573,20 @@ test("fails closed when required Core peak RSS measurement is unavailable", asyn
       assert.equal(report.ok, false);
       assert.equal(report.configuration.requirePeakRss, true);
       assert.equal(report.trials.filter((trial) => trial.expectationMatched === true).length, 5);
+      assert.equal(report.trials.filter((trial) => trial.businessSuccess === true).length, 3);
       assert.equal(report.failures.length, 5);
       assert.equal(report.failures.every((item) => item.reason === "peak_rss_required"), true);
+      assert.equal(report.trials.every((trial) => trial.ok === false), true);
+      assert.equal(report.summary.allOk, false);
+      assert.equal(report.summary.passedTrials, 0);
+      assert.equal(report.summary.scenarios.every((group) => (
+        group.passedTrials === 0 && group.passRate === 0
+        && group.expectationMatches === 1 && group.expectationMatchRate === 1
+      )), true);
+      assert.equal(
+        report.summary.scenarios.reduce((total, group) => total + group.businessSuccesses, 0),
+        3,
+      );
       assert.equal(report.trials.every((trial) => (
         trial.metrics.peakRssKiB === null && trial.metrics.peakRssSource === "unsupported_platform"
       )), true);

@@ -101,6 +101,9 @@ SHA 推断二进制提交。
   `server/shutdown` 优雅退出后再读取正整数，单位 KiB；`peakRssSource="gnu-time"`。
   Windows/macOS 首版不采集，记录 `null`/`unsupported_platform`；Linux 缺 GNU time
   记录 `null`/`unavailable`，`--require-peak-rss` 下该试次失败为 `peak_rss_required`。
+  基线先计算每个试次的最终失败原因，再以该结果确定试次 `ok`；场景与全局
+  `passedTrials`、`allOk`、报告 `ok` 与 CLI 输出共用这一口径，`businessSuccess` 与
+  `expectationMatched` 指标独立保留。未强制 RSS 时缺测只记为缺测，不判试次失败。
   不用 Node 或子进程树内存替代。首版不设无基线支撑的时延或 RSS 性能门槛。
 
 ## 脱敏轨迹合同

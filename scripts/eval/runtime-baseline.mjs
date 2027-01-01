@@ -385,9 +385,10 @@ export async function runRuntimeBaseline(options = {}) {
       } else if (JSON.stringify(reportedServerInfo) !== JSON.stringify(serverInfo)) {
         throw new BaselineError("inconsistent_server_info");
       }
-      results.push(observed.result);
-      traces.push(observed.trace);
       const reason = failureReason(observed, requirePeakRss);
+      const result = reason === null ? observed.result : { ...observed.result, ok: false };
+      results.push(result);
+      traces.push(observed.trace);
       if (reason !== null) {
         failures.push({ scenario, trial, reason });
       }
