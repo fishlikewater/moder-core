@@ -1042,6 +1042,51 @@ test("validates repeated summaries before ignoring duplicate sequences or commit
   assert.equal(recovered.committed.length, 1);
   assert.equal(recovered.committed[0].droppedBeforeSeq, 1);
   assert.equal(recovered.trace.confirmCompaction({ sessionId, summarySeq: 2 }), true);
+
+  function runAfterUnseenSummary(includeInvalid) {
+    const trace = createRuntimeTrace({ scenario: "summary-unseen", trial: 1, now: () => 0 });
+    if (includeInvalid) {
+      trace.observeEvent(event("summary", {
+        sessionId: "sess-summary-rejected",
+        seq: 2,
+        ts: 1,
+        droppedBeforeSeq: 0,
+      }));
+    }
+    trace.observeEvent(event("turn/started", {
+      sessionId: "sess-summary-valid",
+      seq: 1,
+      ts: 2,
+      turnId: "turn-summary-valid",
+    }));
+    trace.observeEvent(event("turn/completed", {
+      sessionId: "sess-summary-valid",
+      seq: 2,
+      ts: 3,
+      turnId: "turn-summary-valid",
+      stopReason: "end_turn",
+    }));
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted"],
+    });
+    const started = trace.records.find((record) => record.type === "turn" && record.action === "started");
+    return { trace, result, started };
+  }
+
+  const control = runAfterUnseenSummary(false);
+  const malformedFirst = runAfterUnseenSummary(true);
+  assert.equal(control.result.ok, true);
+  assert.deepEqual(control.result.issues, []);
+  assert.equal(control.result.metrics.compactions, 0);
+  assert.equal(control.started.session, "session-1");
+  assert.equal(malformedFirst.result.ok, false);
+  assert.deepEqual(malformedFirst.result.issues, ["invalid_event"]);
+  assert.equal(malformedFirst.result.metrics.compactions, 0);
+  assert.equal(malformedFirst.started.session, control.started.session);
+  assert.equal(malformedFirst.trace.records.some((record) => record.type === "compaction"), false);
+  assert.equal(malformedFirst.trace.lookup("session", "sess-summary-rejected"), null);
 });
 
 test("fails closed on malformed events, mismatched bindings and record overflow", () => {

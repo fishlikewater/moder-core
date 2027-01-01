@@ -337,6 +337,10 @@ class RuntimeTrace {
       this.ignoredEvents += 1;
       return;
     }
+    if (method === "summary") {
+      this.observeSummary(params);
+      return;
+    }
     const at = this.now();
     const session = typeof params.sessionId === "string"
       ? this.intern("session", params.sessionId)
@@ -382,10 +386,6 @@ class RuntimeTrace {
     }
     if (method === "background/updated") {
       this.observeBackgroundUpdated(params, session);
-      return;
-    }
-    if (method === "summary") {
-      this.observeSummary(params, session);
       return;
     }
     if (method === "usage/updated") {
@@ -728,7 +728,11 @@ class RuntimeTrace {
     this.pushRecord(record);
   }
 
-  observeSummary(params, session) {
+  observeSummary(params) {
+    if (typeof params.sessionId !== "string") {
+      this.issue("invalid_event");
+      return;
+    }
     const seq = boundedInt(params.seq, 1, MAX_DURATION_MS);
     if (seq === null) {
       this.issue("invalid_event");
@@ -744,6 +748,11 @@ class RuntimeTrace {
     }
     const key = `${params.sessionId}\u0000${seq}`;
     if (this.summarySeqs.has(key)) {
+      return;
+    }
+    const session = this.intern("session", params.sessionId);
+    if (!session) {
+      this.issue("invalid_event");
       return;
     }
     this.summarySeqs.add(key);
