@@ -1557,6 +1557,133 @@ test("rejects provider round mismatches before allocating aliases", () => {
   assert.ok(oversized.issues.has("invalid_provider_attempt"));
 });
 
+test("rejects unbound background parents before committing state or aliases", () => {
+  const trace = createRuntimeTrace({ scenario: "background-binding", trial: 1, now: () => 0 });
+  trace.observeEvent(event("turn/started", {
+    sessionId: "sess-parent",
+    seq: 1,
+    ts: 1,
+    turnId: "turn-parent",
+  }));
+  const baselineRecords = trace.records.length;
+
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-parent",
+    seq: 2,
+    ts: 2,
+    kind: "subagent",
+    id: "child-rejected",
+    status: "running",
+    parentTurnId: "turn-missing",
+  }));
+  assert.ok(trace.issues.has("subagent_parent_unbound"));
+  assert.equal(trace.lookup("subagent", "child-rejected"), null);
+  assert.equal(trace.lookup("session", "child-rejected"), null);
+  assert.equal(trace.records.length, baselineRecords);
+
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-parent",
+    seq: 3,
+    ts: 3,
+    kind: "subagent",
+    id: "child-rejected",
+    status: "running",
+    parentTurnId: "turn-parent",
+  }));
+  const subagentUpdates = trace.records.filter((record) => record.type === "subagent");
+  const parentTurn = trace.lookup("turn", "sess-parent\u0000turn-parent");
+  assert.equal(subagentUpdates.length, 1);
+  assert.equal(subagentUpdates[0].parentTurn, parentTurn);
+  assert.equal(trace.lookup("session", "child-rejected"), subagentUpdates[0].childSession);
+
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-parent",
+    seq: 4,
+    ts: 4,
+    kind: "bash",
+    id: "job-rejected",
+    status: "running",
+    parentTurnId: "turn-missing",
+  }));
+  assert.ok(trace.issues.has("job_parent_unbound"));
+  assert.equal(trace.lookup("job", "job-rejected"), null);
+  assert.equal(trace.records.filter((record) => record.type === "job").length, 0);
+
+  trace.observeEvent(event("background/updated", {
+    sessionId: "sess-parent",
+    seq: 5,
+    ts: 5,
+    kind: "bash",
+    id: "job-rejected",
+    status: "running",
+    parentTurnId: "turn-parent",
+  }));
+  const jobUpdates = trace.records.filter((record) => record.type === "job");
+  assert.equal(jobUpdates.length, 1);
+  assert.equal(jobUpdates[0].parentTurn, parentTurn);
+
+  trace.observeEvent(event("turn/completed", {
+    sessionId: "sess-parent",
+    seq: 6,
+    ts: 6,
+    turnId: "turn-parent",
+    stopReason: "end_turn",
+  }));
+  const result = trace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+  assert.equal(result.ok, false);
+  assert.equal(result.metrics.subagents, 1);
+  assert.equal(result.metrics.subagentLinked, 1);
+});
+
+test("rejects identifiers containing the internal delimiter before aliasing", () => {
+  const trace = createRuntimeTrace({ scenario: "identifier-delimiter", trial: 1, now: () => 0 });
+  trace.observeEvent(event("turn/started", {
+    sessionId: "a\u0000b",
+    seq: 1,
+    ts: 1,
+    turnId: "c",
+  }));
+  trace.observeEvent(event("turn/started", {
+    sessionId: "a",
+    seq: 2,
+    ts: 2,
+    turnId: "b\u0000c",
+  }));
+  assert.ok(trace.issues.has("invalid_event"));
+  assert.equal(trace.lookup("session", "a\u0000b"), null);
+  assert.equal(trace.lookup("session", "a"), null);
+  assert.equal(trace.lookup("turn", "a\u0000b\u0000c"), null);
+
+  trace.observeEvent(event("turn/started", {
+    sessionId: "a",
+    seq: 3,
+    ts: 3,
+    turnId: "plain",
+  }));
+  const started = trace.records.filter((record) => record.type === "turn" && record.action === "started");
+  assert.equal(started.length, 1);
+  assert.equal(started[0].session, "session-1");
+  assert.equal(started[0].turn, "turn-1");
+
+  trace.observeEvent(event("tool/started", {
+    sessionId: "a",
+    seq: 4,
+    ts: 4,
+    turnId: "plain",
+    callId: "call\u0000injected",
+    tool: "read_file",
+  }));
+  assert.equal(trace.records.filter((record) => record.type === "tool").length, 0);
+  assert.equal(trace.recordProviderAttempt({
+    sessionId: "a",
+    turnId: "plain",
+    roundId: "round\u0000injected",
+    outcome: "success",
+  }), false);
+  assert.ok(trace.issues.has("invalid_provider_attempt"));
+  assert.equal(trace.lookup("round", "round\u0000injected"), null);
+});
+
 test("fails closed on malformed events, mismatched bindings and record overflow", () => {
   const trace = createRuntimeTrace({ scenario: "bounds", trial: 1, now: () => 0 });
   trace.observeEvent(null);

@@ -85,8 +85,12 @@ function enumOf(value, allowed) {
   return typeof value === "string" && allowed.has(value) ? value : null;
 }
 
+function boundedKey(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_KEY_LENGTH;
+}
+
 function rawIdentifier(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_KEY_LENGTH ? value : null;
+  return boundedKey(value) && !value.includes("\u0000") ? value : null;
 }
 
 function toolClassOf(name) {
@@ -171,7 +175,7 @@ function createAliasRegistry() {
   const counts = new Map();
   return {
     intern(kind, raw) {
-      if (rawIdentifier(raw) === null) {
+      if (!boundedKey(raw)) {
         return null;
       }
       const key = `${kind}\u0000${raw}`;
@@ -186,7 +190,7 @@ function createAliasRegistry() {
       return alias;
     },
     lookup(kind, raw) {
-      if (typeof raw !== "string") {
+      if (!boundedKey(raw)) {
         return null;
       }
       return aliases.get(`${kind}\u0000${raw}`) ?? null;
@@ -414,11 +418,12 @@ class RuntimeTrace {
   }
 
   observeTurnStarted(params, sessionId) {
-    if (typeof params.turnId !== "string" || params.turnId.length === 0) {
+    const turnId = rawIdentifier(params.turnId);
+    if (!turnId) {
       this.issue("invalid_event");
       return;
     }
-    const key = turnKeyOf(sessionId, params.turnId);
+    const key = turnKeyOf(sessionId, turnId);
     if (key.length > MAX_KEY_LENGTH) {
       this.issue("invalid_event");
       return;
@@ -428,7 +433,7 @@ class RuntimeTrace {
       return;
     }
     const session = this.intern("session", sessionId);
-    const turn = this.turnAliasFor(sessionId, params.turnId);
+    const turn = this.turnAliasFor(sessionId, turnId);
     if (!session || !turn) {
       this.issue("invalid_event");
       return;
@@ -445,7 +450,7 @@ class RuntimeTrace {
       alias: turn,
       session: session,
       sessionRaw: sessionId,
-      turnRaw: params.turnId,
+      turnRaw: turnId,
       dispatchAt,
       firstTextAt: null,
       completedAt: null,
@@ -711,7 +716,6 @@ class RuntimeTrace {
       return;
     }
     let parentTurn = null;
-    let parentIssue = null;
     if (params.parentTurnId !== undefined) {
       const parentTurnId = rawIdentifier(params.parentTurnId);
       if (!parentTurnId || turnKeyOf(sessionId, parentTurnId).length > MAX_KEY_LENGTH) {
@@ -720,14 +724,12 @@ class RuntimeTrace {
       }
       parentTurn = this.lookupTurn(sessionId, parentTurnId);
       if (parentTurn === null) {
-        parentIssue = kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound";
+        this.issue(kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound");
+        return;
       }
     }
     const key = `${kind}\u0000${id}`;
     if (this.backgroundStatus.get(key) === status) {
-      if (parentIssue) {
-        this.issue(parentIssue);
-      }
       return;
     }
     const session = this.intern("session", sessionId);
@@ -743,9 +745,6 @@ class RuntimeTrace {
         return;
       }
       this.backgroundStatus.set(key, status);
-      if (parentIssue) {
-        this.issue(parentIssue);
-      }
       const relation = this.subagentRelations.get(id) ?? {
         subagent,
         childSession,
@@ -779,9 +778,6 @@ class RuntimeTrace {
       return;
     }
     this.backgroundStatus.set(key, status);
-    if (parentIssue) {
-      this.issue(parentIssue);
-    }
     const record = { type: "job", action: "updated", job, session, status };
     if (parentTurn) {
       record.parentTurn = parentTurn;
