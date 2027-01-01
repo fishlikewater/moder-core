@@ -174,19 +174,7 @@ function runSmoke(binaryPath, version, manifest) {
   }
 }
 
-export function verifyReleaseDirectory({
-  directory,
-  version,
-  platforms = DEFAULT_PLATFORMS,
-  smokePlatform = null,
-  contractRoot = REPOSITORY_ROOT,
-  expectedCommit = null,
-}) {
-  const root = path.resolve(directory);
-  if (!existsSync(root)) throw new Error(`release directory not found: ${root}`);
-  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Error(`invalid release version: ${version}`);
-  }
+function verifyReleaseAssets(root, version, platforms) {
   const expected = platforms.map((platform) => expectedArchive(version, platform));
   const files = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -202,6 +190,77 @@ export function verifyReleaseDirectory({
   if (sums.size !== expected.length || expected.some((name) => !sums.has(name))) {
     throw new Error("SHA256SUMS does not contain exactly the expected release archives");
   }
+  return sums;
+}
+
+function verifyReleaseArchive({
+  root,
+  name,
+  platform,
+  version,
+  sums,
+  expectedContract,
+  expectedCandidate,
+  historicalRelease,
+}) {
+  const archive = readFileSync(path.join(root, name));
+  const actualHash = sha256(archive);
+  if (actualHash !== sums.get(name)) throw new Error(`SHA256SUMS mismatch for ${name}`);
+  const unpacked = unpackCorePackage(archive);
+  const manifest = unpacked.manifest;
+  const expectedBinary = coreBinaryName(platform.split("-")[0]);
+  if (manifest?.binary !== expectedBinary) {
+    throw new Error(`binary name mismatch for ${name}: expected ${expectedBinary}`);
+  }
+  if (TEST_HELPER_MARKERS.some((marker) => unpacked.binary.includes(marker))) {
+    throw new Error(`release binary exports test-only sandbox helpers: ${name}`);
+  }
+  if (
+    manifest?.schemaVersion !== 1 ||
+    manifest?.name !== "moder-core" ||
+    manifest?.version !== version ||
+    manifest?.mbpVersion !== MBP_VERSION ||
+    manifest?.platform !== platform ||
+    manifest?.binary !== unpacked.binaryName ||
+    manifest?.binarySha256 !== unpacked.binarySha256
+  ) {
+    throw new Error(`manifest mismatch for ${name}`);
+  }
+  if (!historicalRelease && !manifestMatchesCommit(manifest?.commit, expectedCandidate)) {
+    throw new Error(
+      `manifest commit mismatch for ${name}: expected ${expectedCandidate}, got ${manifest?.commit}`,
+    );
+  }
+  verifyManifestContract(name, version, manifest.contract, expectedContract);
+  return unpacked;
+}
+
+function smokePackagedBinary(unpacked, version) {
+  const smokeRoot = mkdtempSync(path.join(os.tmpdir(), "moder-core-release-smoke-"));
+  try {
+    const binaryPath = path.join(smokeRoot, unpacked.binaryName);
+    writeFileSync(binaryPath, unpacked.binary);
+    if (process.platform !== "win32") chmodSync(binaryPath, 0o755);
+    runSmoke(binaryPath, version, unpacked.manifest);
+  } finally {
+    rmSync(smokeRoot, { recursive: true, force: true });
+  }
+}
+
+export function verifyReleaseDirectory({
+  directory,
+  version,
+  platforms = DEFAULT_PLATFORMS,
+  smokePlatform = null,
+  contractRoot = REPOSITORY_ROOT,
+  expectedCommit = null,
+}) {
+  const root = path.resolve(directory);
+  if (!existsSync(root)) throw new Error(`release directory not found: ${root}`);
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`invalid release version: ${version}`);
+  }
+  const sums = verifyReleaseAssets(root, version, platforms);
   const historicalRelease =
     version === LEGACY_CORE_RELEASE.version && expectedCommit === null;
   const expectedCandidate = historicalRelease
@@ -214,49 +273,19 @@ export function verifyReleaseDirectory({
   const manifests = [];
   for (const platform of platforms) {
     const name = expectedArchive(version, platform);
-    const archive = readFileSync(path.join(root, name));
-    const actualHash = sha256(archive);
-    if (actualHash !== sums.get(name)) throw new Error(`SHA256SUMS mismatch for ${name}`);
-    const unpacked = unpackCorePackage(archive);
-    const manifest = unpacked.manifest;
-    const expectedBinary = coreBinaryName(platform.split("-")[0]);
-    if (manifest?.binary !== expectedBinary) {
-      throw new Error(`binary name mismatch for ${name}: expected ${expectedBinary}`);
-    }
-    if (TEST_HELPER_MARKERS.some((marker) => unpacked.binary.includes(marker))) {
-      throw new Error(`release binary exports test-only sandbox helpers: ${name}`);
-    }
-    if (
-      manifest?.schemaVersion !== 1 ||
-      manifest?.name !== "moder-core" ||
-      manifest?.version !== version ||
-      manifest?.mbpVersion !== MBP_VERSION ||
-      manifest?.platform !== platform ||
-      manifest?.binary !== unpacked.binaryName ||
-      manifest?.binarySha256 !== unpacked.binarySha256
-    ) {
-      throw new Error(`manifest mismatch for ${name}`);
-    }
-    if (
-      !historicalRelease &&
-      !manifestMatchesCommit(manifest?.commit, expectedCandidate)
-    ) {
-      throw new Error(
-        `manifest commit mismatch for ${name}: expected ${expectedCandidate}, got ${manifest?.commit}`,
-      );
-    }
-    verifyManifestContract(name, version, manifest.contract, expectedContract);
-    manifests.push(manifest);
+    const unpacked = verifyReleaseArchive({
+      root,
+      name,
+      platform,
+      version,
+      sums,
+      expectedContract,
+      expectedCandidate,
+      historicalRelease,
+    });
+    manifests.push(unpacked.manifest);
     if (smokePlatform === platform) {
-      const smokeRoot = mkdtempSync(path.join(os.tmpdir(), "moder-core-release-smoke-"));
-      try {
-        const binaryPath = path.join(smokeRoot, unpacked.binaryName);
-        writeFileSync(binaryPath, unpacked.binary);
-        if (process.platform !== "win32") chmodSync(binaryPath, 0o755);
-        runSmoke(binaryPath, version, manifest);
-      } finally {
-        rmSync(smokeRoot, { recursive: true, force: true });
-      }
+      smokePackagedBinary(unpacked, version);
     }
   }
   return { ok: true, version, platforms: manifests.map((manifest) => manifest.platform) };

@@ -429,6 +429,7 @@ test("generated TypeScript RPC responses and errors are strict discriminated typ
       `import type {
   ErrorCode,
   RpcError,
+  RpcFailure,
   RpcRequest,
   RpcResponse,
   RpcSuccess,
@@ -464,8 +465,23 @@ const requestWithId: RpcRequest = {
 };
 const methodError: RpcResponse = {
   jsonrpc: "2.0",
-  id: requireRpcId(2),
+  id: 1,
   error: { code: -32601, message: "method_not_found", data: { method: "x" } },
+};
+const ordinaryStringError: RpcResponse = {
+  jsonrpc: "2.0",
+  id: "request-1",
+  error: { code: -32603, message: "internal_error", data: {} },
+};
+const ordinaryEmptyStringError: Schema_response = {
+  jsonrpc: "2.0",
+  id: "",
+  error: { code: -32603, message: "internal_error", data: {} },
+};
+const ordinaryErrorAlias: RpcFailure = {
+  jsonrpc: "2.0",
+  id: "anonymous",
+  error: { code: -32603, message: "internal_error", data: {} },
 };
 const parseError: RpcResponse = {
   jsonrpc: "2.0",
@@ -519,6 +535,9 @@ void [
   stringSuccess,
   requestWithId,
   methodError,
+  ordinaryStringError,
+  ordinaryEmptyStringError,
+  ordinaryErrorAlias,
   parseError,
   invalidRequestNullId,
   invalidParamsNullId,
@@ -541,6 +560,10 @@ const unknownErrorCode: RpcResponse = { jsonrpc: "2.0", id: 1, error: { code: -9
 const parseErrorWithId: RpcResponse = { jsonrpc: "2.0", id: 1, error: { code: -32700, message: "parse", data: {} } };
 // @ts-expect-error null id is only allowed for protocol parse/invalid errors
 const nullIdOnInternalError: RpcResponse = { jsonrpc: "2.0", id: null, error: { code: -32603, message: "internal", data: {} } };
+// @ts-expect-error method_not_found error cannot use a null id
+const nullIdOnMethodNotFound: RpcResponse = { jsonrpc: "2.0", id: null, error: { code: -32601, message: "missing", data: {} } };
+// @ts-expect-error ordinary error id must still be an integer or string
+const booleanErrorId: RpcResponse = { jsonrpc: "2.0", id: true, error: { code: -32603, message: "internal", data: {} } };
 // @ts-expect-error schema response requires id
 const schemaMissingId: Schema_response = { jsonrpc: "2.0", result: {} };
 // @ts-expect-error error data requires provider retryable
@@ -582,6 +605,8 @@ void [
   unknownErrorCode,
   parseErrorWithId,
   nullIdOnInternalError,
+  nullIdOnMethodNotFound,
+  booleanErrorId,
   schemaMissingId,
   providerMissingRetryable,
   mediaMissingJobId,

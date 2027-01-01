@@ -1704,24 +1704,32 @@ function tsResponseShape(defs) {
   const branches = Array.isArray(response.oneOf) ? response.oneOf : [];
   const success = branches.find((branch) => branch?.required?.includes("result")) || {};
   const failure = branches.find((branch) => branch?.required?.includes("error")) || {};
+  const failureElseBranches = Array.isArray(failure.else?.oneOf) ? failure.else.oneOf : [];
   const parseErrorCode = failure.if?.properties?.error?.properties?.code?.const;
   const nullIdCodes = [
     ...new Set(
-      (failure.else?.oneOf || []).flatMap(
+      failureElseBranches.flatMap(
         (branch) => branch?.properties?.error?.properties?.code?.enum || [],
       ),
     ),
   ];
+  const failureIdSchema = failureElseBranches
+    .map((branch) => branch?.properties?.id)
+    .find((schema) => schema !== undefined && schema.type !== "null");
+  if (failureIdSchema === undefined) {
+    throw new Error("TypeScript emitter cannot locate the non-null failure response ID schema");
+  }
   return {
     resultType: tsType(success.properties?.result || true),
-    idType: tsType(success.properties?.id || { $ref: "#/$defs/id" }),
+    successIdType: tsType(success.properties?.id || { $ref: "#/$defs/id" }),
+    failureIdType: tsType(failureIdSchema),
     parseErrorCode,
     nullIdCodes,
   };
 }
 
 function tsResponseFailureBranches(defs) {
-  const { idType, parseErrorCode, nullIdCodes } = tsResponseShape(defs);
+  const { failureIdType, parseErrorCode, nullIdCodes } = tsResponseShape(defs);
   const errorCodes = defs.error?.properties?.code?.enum || [];
   const nonParseErrorCodes = errorCodes.filter((code) => code !== parseErrorCode);
   const makeBranch = (idTypeText, errorTypeText) =>
@@ -1745,7 +1753,7 @@ function tsResponseFailureBranches(defs) {
   }
   branches.push(
     makeBranch(
-      idType,
+      failureIdType,
       nonParseErrorCodes.length > 0
         ? `Schema_error & { "code": ${nonParseErrorCodes.map(tsLiteral).join(" | ")} }`
         : "Schema_error",
@@ -1755,9 +1763,9 @@ function tsResponseFailureBranches(defs) {
 }
 
 function tsResponseType(defs) {
-  const { idType, resultType } = tsResponseShape(defs);
+  const { successIdType, resultType } = tsResponseShape(defs);
   const success =
-    `{\n  "jsonrpc": "2.0";\n  "method"?: never;\n  "params"?: never;\n  "id": ${idType};\n  "result": ${resultType};\n  "error"?: never;\n}`;
+    `{\n  "jsonrpc": "2.0";\n  "method"?: never;\n  "params"?: never;\n  "id": ${successIdType};\n  "result": ${resultType};\n  "error"?: never;\n}`;
   return [success, ...tsResponseFailureBranches(defs)].join(" | ");
 }
 

@@ -1173,7 +1173,7 @@ export type Schema_response = {
   "jsonrpc": "2.0";
   "method"?: never;
   "params"?: never;
-  "id": Schema_id;
+  "id": (number | string);
   "result"?: never;
   "error": Schema_error & { "code": -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014 };
 };
@@ -1745,7 +1745,7 @@ export type RpcFailure = {
   "jsonrpc": "2.0";
   "method"?: never;
   "params"?: never;
-  "id": Schema_id;
+  "id": (number | string);
   "result"?: never;
   "error": Schema_error & { "code": -32600 | -32601 | -32602 | -32603 | -32000 | -32001 | -32002 | -32003 | -32004 | -32005 | -32006 | -32007 | -32008 | -32009 | -32010 | -32011 | -32012 | -32013 | -32014 };
 };
