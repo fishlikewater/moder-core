@@ -18,6 +18,7 @@
     "positive": { "type": "integer", "minimum": 1 },
     "reverseId": { "type": "string", "pattern": "^m-[1-9][0-9]*$" },
     "id": { "oneOf": [{ "type": "integer" }, { "type": "string", "minLength": 1 }] },
+    "capabilityName": { "enum": ["attachments", "media", "sandbox", "streaming", "text-generation", "tools", "vision", "session-replay"] },
     "mode": { "enum": ["plan", "build", "edit", "yolo", "guarded"] },
     "kind": { "enum": ["root", "subagent", "background"] },
     "decision": { "enum": ["allow", "allow_always", "deny", "cancelled"] },
@@ -170,7 +171,7 @@
     "capability": {
       "type": "object", "required": ["name", "supported", "available", "reason", "sources", "scope", "methods", "constraints"], "additionalProperties": false,
       "properties": {
-        "name": { "$ref": "#/$defs/nonBlank", "maxLength": 64 },
+        "name": { "$ref": "#/$defs/capabilityName" },
         "supported": { "type": "boolean" }, "available": { "type": "boolean" },
         "reason": { "type": "string", "maxLength": 128 },
         "sources": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/nonBlank", "maxLength": 64 } },
@@ -651,7 +652,7 @@
         { "properties": { "method": { "const": "server/info" }, "result": { "$ref": "#/$defs/server", "type": "object", "required": ["uptimeMs"], "properties": { "uptimeMs": { "$ref": "#/$defs/count" } } } } },
         { "properties": { "method": { "const": "server/shutdown" }, "params": { "type": "object", "properties": { "reason": { "type": "string" } } }, "result": { "type": "object" } } },
         { "properties": { "method": { "const": "capabilities/list" }, "params": { "type": "object", "additionalProperties": false, "properties": { "cursor": { "type": "string", "pattern": "^0*[0-8]$" }, "limit": { "type": "integer", "minimum": 1, "maximum": 64 } } }, "result": { "$ref": "#/$defs/capabilityList" } } },
-        { "properties": { "method": { "const": "capabilities/get" }, "params": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "$ref": "#/$defs/nonBlank" }, "sessionId": { "$ref": "#/$defs/nonBlank" }, "model": { "type": "object", "additionalProperties": false, "required": ["providerId", "modelId"], "properties": { "providerId": { "$ref": "#/$defs/nonBlank" }, "modelId": { "$ref": "#/$defs/nonBlank" } } } } }, "result": { "$ref": "#/$defs/capabilityGet" } } },
+        { "properties": { "method": { "const": "capabilities/get" }, "params": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "$ref": "#/$defs/capabilityName" }, "sessionId": { "$ref": "#/$defs/nonBlank" }, "model": { "type": "object", "additionalProperties": false, "required": ["providerId", "modelId"], "properties": { "providerId": { "$ref": "#/$defs/nonBlank" }, "modelId": { "$ref": "#/$defs/nonBlank" } } } } }, "result": { "$ref": "#/$defs/capabilityGet" } } },
         { "properties": { "method": { "const": "config/providers/set" },
           "params": { "type": "object", "required": ["providers"], "properties": { "providers": { "type": "array", "items": { "$ref": "#/$defs/provider" } } } },
           "result": { "$ref": "#/$defs/applied", "type": "object", "required": ["providers"], "properties": { "providers": { "$ref": "#/$defs/names" } } } } },

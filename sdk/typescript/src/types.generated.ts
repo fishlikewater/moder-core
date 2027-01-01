@@ -64,7 +64,7 @@ export type Schema_callEnvelope = {
 };
 
 export type Schema_capability = {
-  "name": Schema_nonBlank;
+  "name": Schema_capabilityName;
   "supported": boolean;
   "available": boolean;
   "reason": string;
@@ -83,6 +83,8 @@ export type Schema_capabilityList = {
   "nextCursor"?: Schema_nonBlank;
   "hasMore": boolean;
 };
+
+export type Schema_capabilityName = "attachments" | "media" | "sandbox" | "streaming" | "text-generation" | "tools" | "vision" | "session-replay";
 
 export type Schema_compacted = {
   "compacted": true;
@@ -741,7 +743,7 @@ export type Schema_method = Schema_callEnvelope & {
 } | {
   "method"?: "capabilities/get";
   "params"?: {
-  "name": Schema_nonBlank;
+  "name": Schema_capabilityName;
   "sessionId"?: Schema_nonBlank;
   "model"?: {
   "providerId": Schema_nonBlank;
@@ -1439,7 +1441,7 @@ export type EventName = "background/updated" | "goal/updated" | "hook/audited" |
 
 export interface ParamsByMethod {
   "capabilities/get": {
-  "name": Schema_nonBlank;
+  "name": Schema_capabilityName;
   "sessionId"?: Schema_nonBlank;
   "model"?: {
   "providerId": Schema_nonBlank;

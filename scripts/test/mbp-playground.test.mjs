@@ -388,6 +388,45 @@ test("offline playground enforces oneOf exactly-one and Unicode code point lengt
       `modelId ${label}`,
     );
   }
+  for (const name of [
+    "attachments",
+    "media",
+    "sandbox",
+    "streaming",
+    "text-generation",
+    "tools",
+    "vision",
+    "session-replay",
+  ]) {
+    assert.doesNotThrow(
+      () => validate("capabilities/get", { name }),
+      `capability name ${name}`,
+    );
+  }
+  for (const name of [
+    "not-a-capability",
+    "Not-A-Capability",
+    "NOT-A-CAPABILITY",
+    "Tools",
+    "tools ",
+    " tools",
+    "not-a-capability ",
+  ]) {
+    assert.throws(
+      () => validate("capabilities/get", { name }),
+      /E_ENUM at \$\.params\.name/,
+      `unknown capability name ${JSON.stringify(name)}`,
+    );
+  }
+  assert.throws(
+    () =>
+      validate("capabilities/get", {
+        name: "tools",
+        model: { providerId: "p1", modelId: "m1", extra: true },
+      }),
+    /E_UNKNOWN_FIELD at \$\.params\.model\.extra/,
+    "model extra property",
+  );
 });
 
 test("offline playground enforces authoritative request envelope ids and forbidden fields", () => {

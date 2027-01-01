@@ -335,7 +335,7 @@ test("generated TypeScript types retain object fields and reject invalid field t
     path.join(REPOSITORY_ROOT, "sdk", "typescript", "src", "types.generated.ts"),
     { encoding: "utf8" },
   );
-  assert.match(generated, /export type Schema_capability = \{\s+"name": Schema_nonBlank;/);
+  assert.match(generated, /export type Schema_capability = \{\s+"name": Schema_capabilityName;/);
   assert.doesNotMatch(generated, /Schema_capability = JsonValue/);
 
   const sdkRoot = path.join(REPOSITORY_ROOT, "sdk", "typescript");
@@ -367,7 +367,7 @@ test("generated TypeScript types retain object fields and reject invalid field t
     );
     const valid = `import type { Schema_capability } from "../src/types.generated.js";
 const capability: Schema_capability = {
-  name: "protocol",
+  name: "tools",
   supported: true,
   available: true,
   reason: "",
@@ -392,6 +392,14 @@ void capability;
     });
     const invalidResult = spawnSync(compiler, ["-p", config], spawnOptions);
     assert.notEqual(invalidResult.status, 0);
+
+    writeFileSync(
+      source,
+      valid.replace('name: "tools"', 'name: "not-a-capability"'),
+      { encoding: "utf8" },
+    );
+    const invalidNameResult = spawnSync(compiler, ["-p", config], spawnOptions);
+    assert.notEqual(invalidNameResult.status, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -658,12 +666,12 @@ test("capability query schema matches runtime cursor and nonblank constraints", 
     method: "capabilities/list",
     params: { cursor, limit: 1 },
   });
-  const getFrame = (sessionId, model) => ({
+  const getFrame = (sessionId, model, name = "tools") => ({
     jsonrpc: "2.0",
     id: 2,
     method: "capabilities/get",
     params: {
-      name: "tools",
+      name,
       ...(sessionId === undefined ? {} : { sessionId }),
       ...(model === undefined ? {} : { model }),
     },
@@ -678,6 +686,42 @@ test("capability query schema matches runtime cursor and nonblank constraints", 
       `cursor ${invalid}`,
     );
   }
+  for (const name of [
+    "attachments",
+    "media",
+    "sandbox",
+    "streaming",
+    "text-generation",
+    "tools",
+    "vision",
+    "session-replay",
+  ]) {
+    assert.deepEqual(
+      schemaErrors(getFrame(undefined, undefined, name)),
+      [],
+      `capability name ${name}`,
+    );
+  }
+  for (const name of [
+    "not-a-capability",
+    "Not-A-Capability",
+    "NOT-A-CAPABILITY",
+    "Tools",
+    "tools ",
+    " tools",
+    "not-a-capability ",
+  ]) {
+    assert.notDeepEqual(
+      schemaErrors(getFrame(undefined, undefined, name)),
+      [],
+      `unknown capability name ${JSON.stringify(name)}`,
+    );
+  }
+  assert.notDeepEqual(
+    schemaErrors(getFrame(undefined, { providerId: "p1", modelId: "m1", extra: true })),
+    [],
+    "model extra property",
+  );
   for (const valid of ["s1", " s1 "]) {
     assert.deepEqual(schemaErrors(getFrame(valid)), [], `sessionId ${JSON.stringify(valid)}`);
   }

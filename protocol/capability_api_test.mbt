@@ -590,6 +590,53 @@ async test "capability discovery params match pagination and nonblank runtime ru
     server,
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true}}}",
   )
+  for name in [
+    "attachments",
+    "media",
+    "sandbox",
+    "streaming",
+    "text-generation",
+    "tools",
+    "vision",
+    "session-replay",
+  ] {
+    let accepted = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"capabilities/get\",\"params\":{\"name\":\"" +
+      name +
+      "\"}}",
+    )
+    match accepted {
+      Object(response) => {
+        @test.assert_eq(response.contains("error"), false)
+        let capability = json_field(json_field(accepted, "result"), "capability")
+        @test.assert_eq(json_field(capability, "name"), Json::string(name))
+      }
+      _ => abort("known capability response must be a JSON object")
+    }
+  }
+  for name in [
+    "not-a-capability",
+    "Not-A-Capability",
+    "NOT-A-CAPABILITY",
+    "Tools",
+    "tools ",
+    " tools",
+    "not-a-capability ",
+  ] {
+    let rejected_name = run_line(
+      server,
+      "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"capabilities/get\",\"params\":{\"name\":\"" +
+      name +
+      "\"}}",
+    )
+    @test.assert_eq(json_error_code(rejected_name), -32602)
+  }
+  let extra_model_field = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\",\"extra\":true}}}",
+  )
+  @test.assert_eq(json_error_code(extra_model_field), -32602)
   for cursor in ["abc", "9", "0009", "10", "-1", " 1", "1 "] {
     let rejected = run_line(
       server,

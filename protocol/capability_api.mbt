@@ -92,6 +92,11 @@ fn capability_model_from_params(
 ) -> (String, String)? {
   match params.get("model") {
     Some(Object(model)) => {
+      for key, _value in model {
+        if key != "providerId" && key != "modelId" {
+          return None
+        }
+      }
       let provider_id = match model.get("providerId") {
         Some(String(value)) if !value.trim().is_empty() => value
         _ => return None

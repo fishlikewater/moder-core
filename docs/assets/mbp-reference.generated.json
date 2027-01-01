@@ -5,7 +5,7 @@
   "source": {
     "catalogPath": "schema/mbp-catalog.json",
     "schemaPath": "schema/mbp-v1.schema.json",
-    "schemaSha256": "c85d1375d4db9de21cf7f82e6843e1472fa5896c28f90f7f8f7d6bb45b942a2b",
+    "schemaSha256": "2611a011cb47103b12ec455505f0b214a73ba173c80340f8bc53888e9f4686a7",
     "fixtures": [
       {
         "path": "fixtures/mbp/config.json",
@@ -645,8 +645,16 @@
         ],
         "properties": {
           "name": {
-            "type": "string",
-            "pattern": "[^\\t\\n\\r ]"
+            "enum": [
+              "attachments",
+              "media",
+              "sandbox",
+              "streaming",
+              "text-generation",
+              "tools",
+              "vision",
+              "session-replay"
+            ]
           },
           "sessionId": {
             "type": "string",
@@ -693,9 +701,16 @@
             ],
             "properties": {
               "name": {
-                "type": "string",
-                "pattern": "[^\\t\\n\\r ]",
-                "maxLength": 64
+                "enum": [
+                  "attachments",
+                  "media",
+                  "sandbox",
+                  "streaming",
+                  "text-generation",
+                  "tools",
+                  "vision",
+                  "session-replay"
+                ]
               },
               "supported": {
                 "type": "boolean"
@@ -922,9 +937,16 @@
               ],
               "properties": {
                 "name": {
-                  "type": "string",
-                  "pattern": "[^\\t\\n\\r ]",
-                  "maxLength": 64
+                  "enum": [
+                    "attachments",
+                    "media",
+                    "sandbox",
+                    "streaming",
+                    "text-generation",
+                    "tools",
+                    "vision",
+                    "session-replay"
+                  ]
                 },
                 "supported": {
                   "type": "boolean"
