@@ -406,7 +406,14 @@ test("validates repeated usage samples before ignoring duplicate sequences", () 
     usageComplete: true,
     providerTelemetry: [{ retries: 1, firstTokenMs: 5, requestId: SECRET }],
   };
-  for (const overrides of [{ providerTelemetry: {} }, { turnId: 42 }]) {
+  for (const { overrides, expectedIssues } of [
+    { overrides: { providerTelemetry: {} }, expectedIssues: ["invalid_event"] },
+    { overrides: { turnId: 42 }, expectedIssues: ["invalid_event"] },
+    {
+      overrides: { turnId: "turn-usage-duplicate-missing" },
+      expectedIssues: ["invalid_event", "turn_unbound"],
+    },
+  ]) {
     const trace = createRuntimeTrace({ scenario: "usage-duplicate", trial: 1, now: () => 0 });
     trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
     trace.observeEvent(event("usage/updated", reported));
@@ -418,7 +425,7 @@ test("validates repeated usage samples before ignoring duplicate sequences", () 
       expectationMatched: true,
       requiredSignals: ["turnStarted", "turnCompleted", "usage", "usageComplete"],
     });
-    assert.deepEqual(result.issues, ["invalid_event"], JSON.stringify(overrides));
+    assert.deepEqual(result.issues, expectedIssues, JSON.stringify(overrides));
     assert.equal(result.ok, false, JSON.stringify(overrides));
     assert.deepEqual(result.metrics.tokens, {
       inputTokens: 30,
@@ -992,6 +999,49 @@ test("records compaction requests without pretending they belong to a turn", () 
   assert.equal(wrong.confirmCompaction({ sessionId: "session-b", summarySeq: 7 }), false);
   assert.equal(wrong.confirmCompaction({ sessionId: "session-a", summarySeq: 99 }), false);
   assert.ok(wrong.issues.has("compaction_unconfirmed"));
+});
+
+test("validates repeated summaries before ignoring duplicate sequences or committing state", () => {
+  const sessionId = "sess-summary-duplicate";
+  const turnId = "turn-summary-duplicate";
+  function runSummary(samples) {
+    const trace = createRuntimeTrace({ scenario: "summary-duplicate", trial: 1, now: () => 0 });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    for (const fields of samples) {
+      trace.observeEvent(event("summary", { sessionId, seq: 2, ts: 2, ...fields }));
+    }
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 3, ts: 3, turnId, stopReason: "end_turn" }));
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted"],
+    });
+    const committed = trace.records.filter((record) => record.type === "compaction" && record.action === "committed");
+    return { trace, result, committed };
+  }
+
+  const legal = runSummary([{ droppedBeforeSeq: 1 }, { droppedBeforeSeq: 1 }]);
+  assert.equal(legal.result.ok, true);
+  assert.deepEqual(legal.result.issues, []);
+  assert.equal(legal.result.metrics.compactions, 1);
+  assert.equal(legal.committed.length, 1);
+  assert.equal(legal.committed[0].droppedBeforeSeq, 1);
+
+  const malformedDuplicate = runSummary([{ droppedBeforeSeq: 1 }, { droppedBeforeSeq: "bad" }]);
+  assert.deepEqual(malformedDuplicate.result.issues, ["invalid_event"]);
+  assert.equal(malformedDuplicate.result.ok, false);
+  assert.equal(malformedDuplicate.result.metrics.compactions, 1);
+  assert.equal(malformedDuplicate.committed.length, 1);
+  assert.equal(malformedDuplicate.committed[0].droppedBeforeSeq, 1);
+  assert.equal(malformedDuplicate.trace.confirmCompaction({ sessionId, summarySeq: 2 }), true);
+
+  const recovered = runSummary([{ droppedBeforeSeq: "bad" }, { droppedBeforeSeq: 1 }]);
+  assert.deepEqual(recovered.result.issues, ["invalid_event"]);
+  assert.equal(recovered.result.ok, false);
+  assert.equal(recovered.result.metrics.compactions, 1);
+  assert.equal(recovered.committed.length, 1);
+  assert.equal(recovered.committed[0].droppedBeforeSeq, 1);
+  assert.equal(recovered.trace.confirmCompaction({ sessionId, summarySeq: 2 }), true);
 });
 
 test("fails closed on malformed events, mismatched bindings and record overflow", () => {

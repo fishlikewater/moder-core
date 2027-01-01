@@ -734,6 +734,14 @@ class RuntimeTrace {
       this.issue("invalid_event");
       return;
     }
+    let dropped = null;
+    if (params.droppedBeforeSeq !== undefined) {
+      dropped = boundedInt(params.droppedBeforeSeq, 1, MAX_DURATION_MS);
+      if (dropped === null) {
+        this.issue("invalid_event");
+        return;
+      }
+    }
     const key = `${params.sessionId}\u0000${seq}`;
     if (this.summarySeqs.has(key)) {
       return;
@@ -741,13 +749,8 @@ class RuntimeTrace {
     this.summarySeqs.add(key);
     this.summarySessionAliases.add(session);
     const record = { type: "compaction", action: "committed", session, summarySeq: seq };
-    if (params.droppedBeforeSeq !== undefined) {
-      const dropped = boundedInt(params.droppedBeforeSeq, 1, MAX_DURATION_MS);
-      if (dropped === null) {
-        this.issue("invalid_event");
-      } else {
-        record.droppedBeforeSeq = dropped;
-      }
+    if (dropped !== null) {
+      record.droppedBeforeSeq = dropped;
     }
     this.pushRecord(record);
   }
@@ -772,6 +775,9 @@ class RuntimeTrace {
         const state = this.turns.get(turnKeyOf(params.sessionId, params.turnId));
         turn = state?.alias ?? null;
         if (turn === null) {
+          if (this.usageSeqs.has(`${params.sessionId}\u0000${sample.seq}`)) {
+            this.issue("invalid_event");
+          }
           this.issue("turn_unbound");
           return;
         }
