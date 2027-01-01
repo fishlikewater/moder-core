@@ -123,6 +123,11 @@ SHA 推断二进制提交。
 - `compaction`：`committed` 与 `confirmed` 的摘要序号；
 - `usage`：去重后的用量增量与完整性。
 
+`background/updated` 的 `parentTurnId` 必须指向已实际启动的父回合；仅预留了 turn
+别名但尚未收到 `turn/started` 不算绑定。未绑定时分别记录
+`subagent_parent_unbound`/`job_parent_unbound`，不分配子别名、不提交后台状态或记录，
+待父回合启动后同状态合法事件仍可正常提交并建立关联。
+
 未知外围事件只计入 `ignoredEvents`；已知事件缺字段、重复/错配关联、非法枚举或类型，
 以及为空、超 4096 字符或含 NUL 的原始标识符写入 `issues` 并使试次 `ok=false`；
 校验失败的事件不分配匿名别名、不消耗去重序号，也不提交部分状态或记录。每试次最多
@@ -130,6 +135,10 @@ SHA 推断二进制提交。
 `issues:["trace_truncated"]`，汇总为失败。落盘前用合成标记扫描完整报告与轨迹，命中
 则中止且不写报告。成功、预期故障、取消、强制 RSS 失败和 Core 无法启动的测试都验证
 输出无合成敏感内容。
+
+`summarizeTrials` 在累加前校验所有消费的计数为非负安全整数，并校验
+`usageComplete` 为布尔或 `null`、且与 `tokens: null` 一一对应；畸形试次结果抛出
+`TypeError`，不把字符串计数静默归零，也不把缺测误计为完整用量或报 `allOk=true`。
 
 ## CI 与解释边界
 

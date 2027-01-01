@@ -722,11 +722,12 @@ class RuntimeTrace {
         this.issue("invalid_event");
         return;
       }
-      parentTurn = this.lookupTurn(sessionId, parentTurnId);
-      if (parentTurn === null) {
+      const boundParent = this.turns.get(turnKeyOf(sessionId, parentTurnId));
+      if (!boundParent) {
         this.issue(kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound");
         return;
       }
+      parentTurn = boundParent.alias;
     }
     const key = `${kind}\u0000${id}`;
     if (this.backgroundStatus.get(key) === status) {
@@ -1341,6 +1342,28 @@ export function summarizeTrials(trials) {
   if (!Array.isArray(trials) || trials.length === 0) {
     throw new TypeError("trials must be a non-empty array");
   }
+  const countKeys = [
+    "requests",
+    "modelRequests",
+    "compactionRequests",
+    "retries",
+    "invalidRetries",
+    "providerRounds",
+    "turnsStarted",
+    "turnsCompleted",
+    "turnsSucceeded",
+    "turnsCancelled",
+    "turnsFailed",
+    "toolCalls",
+    "toolsCompleted",
+    "approvals",
+    "compactions",
+    "confirmedCompactions",
+    "goalUpdates",
+    "subagents",
+    "subagentLinked",
+    "subagentChildTurns",
+  ];
   const groups = new Map();
   for (const trial of trials) {
     if (
@@ -1361,10 +1384,14 @@ export function summarizeTrials(trials) {
       throw new TypeError("invalid trial result");
     }
     const metrics = trial.metrics;
+    const tokenMetrics = metrics.tokens;
     if (
-      (metrics.tokens !== null && !isPlainObject(metrics.tokens))
-      || (isPlainObject(metrics.tokens) && !["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]
-        .every((key) => Number.isSafeInteger(metrics.tokens[key]) && metrics.tokens[key] >= 0))
+      !countKeys.every((key) => Number.isSafeInteger(metrics[key]) && metrics[key] >= 0)
+      || (tokenMetrics !== null && !isPlainObject(tokenMetrics))
+      || (isPlainObject(tokenMetrics) && !["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]
+        .every((key) => Number.isSafeInteger(tokenMetrics[key]) && tokenMetrics[key] >= 0))
+      || (typeof metrics.usageComplete !== "boolean" && metrics.usageComplete !== null)
+      || (tokenMetrics === null ? metrics.usageComplete !== null : metrics.usageComplete === null)
       || !["firstTextMs", "cancelMs", "approvalWaitMs", "toolDurationMs"]
         .every((key) => Array.isArray(metrics[key]) && metrics[key].every((value) => Number.isSafeInteger(value) && value >= 0))
       || (metrics.peakRssKiB !== null && !(Number.isSafeInteger(metrics.peakRssKiB) && metrics.peakRssKiB > 0))
@@ -1380,28 +1407,7 @@ export function summarizeTrials(trials) {
         businessSuccesses: 0,
         expectationMatches: 0,
         stopReasons: new Map(),
-        counts: {
-          requests: 0,
-          modelRequests: 0,
-          compactionRequests: 0,
-          retries: 0,
-          invalidRetries: 0,
-          providerRounds: 0,
-          turnsStarted: 0,
-          turnsCompleted: 0,
-          turnsSucceeded: 0,
-          turnsCancelled: 0,
-          turnsFailed: 0,
-          toolCalls: 0,
-          toolsCompleted: 0,
-          approvals: 0,
-          compactions: 0,
-          confirmedCompactions: 0,
-          goalUpdates: 0,
-          subagents: 0,
-          subagentLinked: 0,
-          subagentChildTurns: 0,
-        },
+        counts: Object.fromEntries(countKeys.map((key) => [key, 0])),
         tokens: { samples: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
         usageCompleteTrials: 0,
         firstTextMs: [],
@@ -1426,45 +1432,29 @@ export function summarizeTrials(trials) {
     }
     const reason = trial.stopReason === null ? "none" : trial.stopReason;
     group.stopReasons.set(reason, (group.stopReasons.get(reason) ?? 0) + 1);
-    for (const key of Object.keys(group.counts)) {
-      const value = metrics[key];
-      if (Number.isSafeInteger(value) && value >= 0) {
-        group.counts[key] += value;
-      }
+    for (const key of countKeys) {
+      group.counts[key] += metrics[key];
     }
-    if (isPlainObject(metrics.tokens)) {
+    if (tokenMetrics !== null) {
       group.tokens.samples += 1;
       for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
-        const value = metrics.tokens[key];
-        if (Number.isSafeInteger(value) && value >= 0) {
-          group.tokens[key] += value;
-        }
+        group.tokens[key] += tokenMetrics[key];
       }
     }
     if (metrics.usageComplete === true) {
       group.usageCompleteTrials += 1;
     }
     for (const key of ["firstTextMs", "cancelMs", "approvalWaitMs", "toolDurationMs"]) {
-      if (Array.isArray(metrics[key])) {
-        group[key].push(...metrics[key].filter((value) => Number.isSafeInteger(value) && value >= 0));
-      }
+      group[key].push(...metrics[key]);
     }
-    if (Number.isSafeInteger(metrics.peakRssKiB) && metrics.peakRssKiB > 0) {
+    if (metrics.peakRssKiB !== null) {
       group.peakRssKiB.push(metrics.peakRssKiB);
     }
-    if (Array.isArray(trial.missing)) {
-      for (const reasonCode of trial.missing) {
-        if (typeof reasonCode === "string") {
-          group.missing.set(reasonCode, (group.missing.get(reasonCode) ?? 0) + 1);
-        }
-      }
+    for (const reasonCode of trial.missing) {
+      group.missing.set(reasonCode, (group.missing.get(reasonCode) ?? 0) + 1);
     }
-    if (Array.isArray(trial.issues)) {
-      for (const code of trial.issues) {
-        if (typeof code === "string") {
-          group.issues.set(code, (group.issues.get(code) ?? 0) + 1);
-        }
-      }
+    for (const code of trial.issues) {
+      group.issues.set(code, (group.issues.get(code) ?? 0) + 1);
     }
   }
 

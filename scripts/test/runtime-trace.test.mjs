@@ -1635,6 +1635,68 @@ test("rejects unbound background parents before committing state or aliases", ()
   assert.equal(result.metrics.subagentLinked, 1);
 });
 
+test("requires an actually started parent turn before committing background updates", () => {
+  for (const kind of ["subagent", "bash"]) {
+    const trace = createRuntimeTrace({ scenario: "reserved-parent", trial: 1, now: () => 0 });
+    const sessionId = "sess-parent";
+    const parentTurnId = "turn-parent";
+    const childId = "child-reserved";
+    const backgroundType = kind === "subagent" ? "subagent" : "job";
+    assert.equal(trace.recordProviderAttempt({
+      sessionId,
+      turnId: parentTurnId,
+      roundId: "round-reserved",
+      outcome: "success",
+    }), true);
+    assert.notEqual(trace.lookup("turn", `${sessionId}\u0000${parentTurnId}`), null);
+
+    const recordsBeforeUpdate = trace.records.length;
+    const update = {
+      sessionId,
+      seq: 1,
+      ts: 1,
+      kind,
+      id: childId,
+      status: "running",
+      parentTurnId,
+    };
+    trace.observeEvent(event("background/updated", update));
+    const unboundIssue = kind === "subagent" ? "subagent_parent_unbound" : "job_parent_unbound";
+    assert.ok(trace.issues.has(unboundIssue), kind);
+    assert.equal(trace.lookup(backgroundType, childId), null, kind);
+    if (kind === "subagent") {
+      assert.equal(trace.lookup("session", childId), null, kind);
+    }
+    assert.equal(trace.records.length, recordsBeforeUpdate, kind);
+
+    trace.observeEvent(event("turn/started", {
+      sessionId,
+      seq: 2,
+      ts: 2,
+      turnId: parentTurnId,
+    }));
+    const recordsAfterStart = trace.records.length;
+    trace.observeEvent(event("background/updated", { ...update, seq: 3, ts: 3 }));
+    const updates = trace.records.filter((record) => record.type === backgroundType);
+    assert.equal(updates.length, 1, kind);
+    assert.equal(updates[0].parentTurn, trace.lookup("turn", `${sessionId}\u0000${parentTurnId}`), kind);
+    assert.equal(trace.records.length, recordsAfterStart + 1, kind);
+    if (kind === "subagent") {
+      assert.equal(trace.lookup("session", childId), updates[0].childSession);
+    }
+    trace.observeEvent(event("turn/completed", {
+      sessionId,
+      seq: 4,
+      ts: 4,
+      turnId: parentTurnId,
+      stopReason: "end_turn",
+    }));
+    const result = trace.finish({ requiredSignals: ["turnStarted", "turnCompleted"] });
+    assert.equal(result.ok, false, kind);
+    assert.deepEqual(result.issues, [unboundIssue], kind);
+  }
+});
+
 test("rejects identifiers containing the internal delimiter before aliasing", () => {
   const trace = createRuntimeTrace({ scenario: "identifier-delimiter", trial: 1, now: () => 0 });
   trace.observeEvent(event("turn/started", {
@@ -1936,7 +1998,38 @@ test("summarization rejects malformed trial results instead of coercing them", (
     { ...trial, metrics: { ...trial.metrics, tokens: { inputTokens: -1 } } },
     { ...trial, metrics: { ...trial.metrics, firstTextMs: ["1"] } },
     { ...trial, ok: "true" },
+    { ...trial, metrics: { ...trial.metrics, requests: "1" } },
+    { ...trial, metrics: { ...trial.metrics, usageComplete: true } },
+    { ...trial, metrics: {
+      ...trial.metrics,
+      tokens: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      usageComplete: null,
+    } },
   ];
+  for (const key of [
+    "requests",
+    "modelRequests",
+    "compactionRequests",
+    "retries",
+    "invalidRetries",
+    "providerRounds",
+    "turnsStarted",
+    "turnsCompleted",
+    "turnsSucceeded",
+    "turnsCancelled",
+    "turnsFailed",
+    "toolCalls",
+    "toolsCompleted",
+    "approvals",
+    "compactions",
+    "confirmedCompactions",
+    "goalUpdates",
+    "subagents",
+    "subagentLinked",
+    "subagentChildTurns",
+  ]) {
+    invalidVariants.push({ ...trial, metrics: { ...trial.metrics, [key]: "1" } });
+  }
   for (const invalid of invalidVariants) {
     assert.throws(() => summarizeTrials([invalid]), /invalid trial result/);
   }
