@@ -1296,6 +1296,98 @@ test("rejects malformed completions before committing terminal state", () => {
   );
 });
 
+test("validates completed message structure before recording completion", () => {
+  const run = (message, includeMessage = true) => {
+    const trace = createRuntimeTrace({ scenario: "message-schema", trial: 1, now: () => 0 });
+    const ids = { sessionId: "sess-message", turnId: "turn-message" };
+    trace.observeEvent(event("turn/started", { ...ids, seq: 1, ts: 1 }));
+    const completed = { ...ids, seq: 2, ts: 2 };
+    if (includeMessage) {
+      completed.message = message;
+    }
+    trace.observeEvent(event("message/completed", completed));
+    trace.observeEvent(event("turn/completed", { ...ids, seq: 3, ts: 3, stopReason: "end_turn" }));
+    const trial = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted"],
+    });
+    return {
+      trial,
+      summary: summarizeTrials([trial]),
+      trace,
+      completionLines: trace.serializeTrace().split("\n").filter((line) => (
+        line.includes('"type":"message"') && line.includes('"action":"completed"')
+      )).length,
+      serialized: `${trace.serializeTrace()}${JSON.stringify(trial)}`,
+    };
+  };
+
+  const valid = run({
+    messageId: `msg-${SECRET}`,
+    role: "assistant",
+    parts: [
+      { type: "reasoning", text: `reasoning ${SECRET}` },
+      { type: "text", text: `text ${SECRET}` },
+      { type: "tool_call", callId: `call-${SECRET}`, tool: `tool-${SECRET}`, input: { secret: SECRET } },
+    ],
+  });
+  assert.equal(valid.trial.ok, true);
+  assert.deepEqual(valid.trial.issues, []);
+  assert.equal(valid.completionLines, 1);
+  assert.equal(valid.summary.passedTrials, 1);
+  assert.deepEqual(findSensitiveMarkers(valid.serialized, [SECRET]), []);
+  assert.deepEqual(
+    valid.trace.records.filter((record) => record.type === "message"),
+    [{ trial: 1, scenario: "message-schema", type: "message", action: "completed", turn: "turn-1" }],
+  );
+
+  const emptyParts = run({ messageId: "msg-empty", role: "assistant", parts: [] });
+  assert.equal(emptyParts.trial.ok, true);
+  assert.equal(emptyParts.completionLines, 1);
+  const minimalTool = run({
+    messageId: "msg-tool",
+    role: "assistant",
+    parts: [{ type: "tool_call", callId: "call-tool", tool: "shell" }],
+  });
+  assert.equal(minimalTool.trial.ok, true);
+  assert.equal(minimalTool.completionLines, 1);
+
+  const sparseParts = [];
+  sparseParts[1] = { type: "text", text: "ok" };
+  const malformed = [
+    { label: "missing message", message: undefined, includeMessage: false },
+    { label: "null message", message: null },
+    { label: "scalar message", message: SECRET },
+    { label: "missing messageId", message: { role: "assistant", parts: [] } },
+    { label: "empty messageId", message: { messageId: "", role: "assistant", parts: [] } },
+    { label: "non-string messageId", message: { messageId: 42, role: "assistant", parts: [] } },
+    { label: "wrong role", message: { messageId: `msg-${SECRET}`, role: "user", parts: [] } },
+    { label: "missing parts", message: { messageId: `msg-${SECRET}`, role: "assistant" } },
+    { label: "non-array parts", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: SECRET } },
+    { label: "sparse parts", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: sparseParts } },
+    { label: "null part", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [null] } },
+    { label: "missing part type", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ text: SECRET }] } },
+    { label: "unknown part type", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "audio", text: SECRET }] } },
+    { label: "missing text payload", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "text" }] } },
+    { label: "non-string text payload", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "text", text: 42 }] } },
+    { label: "missing callId", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "tool_call", tool: "shell" }] } },
+    { label: "empty tool", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "tool_call", callId: "call-tool", tool: "" }] } },
+    { label: "non-object input", message: { messageId: `msg-${SECRET}`, role: "assistant", parts: [{ type: "tool_call", callId: "call-tool", tool: "shell", input: SECRET }] } },
+  ];
+  for (const candidate of malformed) {
+    const observed = run(candidate.message, candidate.includeMessage ?? true);
+    assert.equal(observed.trial.ok, false, candidate.label);
+    assert.deepEqual(observed.trial.issues, ["invalid_event"], candidate.label);
+    assert.equal(observed.completionLines, 0, candidate.label);
+    assert.equal(observed.summary.passedTrials, 0, candidate.label);
+    assert.equal(observed.summary.allOk, false, candidate.label);
+    assert.equal(observed.summary.scenarios[0].passedTrials, 0, candidate.label);
+    assert.equal(observed.summary.scenarios[0].passRate, 0, candidate.label);
+    assert.deepEqual(findSensitiveMarkers(observed.serialized, [SECRET]), [], candidate.label);
+  }
+});
+
 test("rejects type-coerced identifiers without committing tool or approval state", () => {
   const trace = createRuntimeTrace({ scenario: "identifier-types", trial: 1, now: () => 0 });
   trace.observeEvent(event("turn/started", {

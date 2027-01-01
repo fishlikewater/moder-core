@@ -198,6 +198,41 @@ function rawIdentifier(value) {
   return boundedKey(value) && !value.includes("\u0000") ? value : null;
 }
 
+function isSchemaText(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isMessagePart(value) {
+  if (
+    !isPlainObject(value)
+    || !Object.prototype.hasOwnProperty.call(value, "type")
+    || typeof value.type !== "string"
+  ) {
+    return false;
+  }
+  if (value.type === "text" || value.type === "reasoning") {
+    return Object.prototype.hasOwnProperty.call(value, "text") && typeof value.text === "string";
+  }
+  if (value.type !== "tool_call") {
+    return false;
+  }
+  return Object.prototype.hasOwnProperty.call(value, "callId")
+    && isSchemaText(value.callId)
+    && Object.prototype.hasOwnProperty.call(value, "tool")
+    && isSchemaText(value.tool)
+    && (value.input === undefined || isPlainObject(value.input));
+}
+
+function isCompletedMessage(value) {
+  return isPlainObject(value)
+    && Object.prototype.hasOwnProperty.call(value, "messageId")
+    && isSchemaText(value.messageId)
+    && Object.prototype.hasOwnProperty.call(value, "role")
+    && value.role === "assistant"
+    && Object.prototype.hasOwnProperty.call(value, "parts")
+    && isDenseArray(value.parts, isMessagePart);
+}
+
 function toolClassOf(name) {
   if (typeof name !== "string") {
     return "other";
@@ -481,10 +516,7 @@ class RuntimeTrace {
       return;
     }
     if (method === "message/completed") {
-      const turn = this.turnFor(params);
-      if (turn) {
-        this.pushRecord({ type: "message", action: "completed", turn: turn.alias });
-      }
+      this.observeMessageCompleted(params);
       return;
     }
     if (method === "tool/started") {
@@ -604,6 +636,17 @@ class RuntimeTrace {
     if (turn.firstTextAt === null) {
       turn.firstTextAt = at;
       this.pushRecord({ type: "message", action: "first_text", turn: turn.alias });
+    }
+  }
+
+  observeMessageCompleted(params) {
+    if (!isCompletedMessage(params.message)) {
+      this.issue("invalid_event");
+      return;
+    }
+    const turn = this.turnFor(params);
+    if (turn) {
+      this.pushRecord({ type: "message", action: "completed", turn: turn.alias });
     }
   }
 
