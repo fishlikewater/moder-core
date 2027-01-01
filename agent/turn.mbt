@@ -55,11 +55,17 @@ fn append_hook_context_text(base : String, contexts : Array[String]) -> String {
   builder.to_string()
 }
 
-fn can_parallelize_tool_call(job : @protocol.TurnJob, call : @model.ModelToolCall) -> Bool {
-  if job.mode != "yolo" {
+fn can_parallelize_tool_call(
+  server : @protocol.Server,
+  job : @protocol.TurnJob,
+  available_builtin_names : Array[String],
+  call : @model.ModelToolCall,
+) -> Bool {
+  if job.mode != "yolo" ||
+    !server.session_tool_source_enabled(job.tool_sources, "builtin") {
     return false
   }
-  match @tools.find_builtin_definition(call.name) {
+  match available_builtin_definition(available_builtin_names, call.name) {
     Some(definition) => definition.source == "builtin" && definition.category == "read"
     None => false
   }
@@ -169,8 +175,9 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       server.workspace_skills_dirs(),
     )
   }
+  let available_builtin_names = server.available_builtin_tool_names()
   let raw_tool_specs = if server.session_tool_source_enabled(job.tool_sources, "builtin") {
-    builtin_tool_specs(server, !skills_catalog.is_empty())
+    builtin_tool_specs(available_builtin_names)
   } else {
     []
   }
@@ -496,7 +503,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           let mut parallel = result.tool_calls.length() > 1
           if parallel {
             for call in result.tool_calls {
-              if !can_parallelize_tool_call(job, call) {
+              if !can_parallelize_tool_call(server, job, available_builtin_names, call) {
                 parallel = false
               }
             }

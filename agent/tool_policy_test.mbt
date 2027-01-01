@@ -719,13 +719,14 @@ fn tool_policy_provider_object(entries : Array[(String, Json)]) -> Json {
   Json::object(map)
 }
 
-fn tool_policy_provider_tool_call_delta(
+fn tool_policy_provider_tool_call_delta_at(
+  index : Int,
   call_id : String,
   tool_name : String,
   arguments : String,
 ) -> String {
   let tool_call = tool_policy_provider_object([
-    ("index", Json::number(0.0, repr="0")),
+    ("index", Json::number(index.to_double(), repr=index.to_string())),
     ("id", Json::string(call_id)),
     (
       "function",
@@ -745,6 +746,19 @@ fn tool_policy_provider_tool_call_delta(
     ])),
   ])
   "data: " + delta.stringify() + "\n\n"
+}
+
+fn tool_policy_provider_tool_call_delta(
+  call_id : String,
+  tool_name : String,
+  arguments : String,
+) -> String {
+  tool_policy_provider_tool_call_delta_at(
+    0,
+    call_id,
+    tool_name,
+    arguments,
+  )
 }
 
 fn tool_policy_reverse_request(frame : String) -> (String, String)? {
@@ -776,6 +790,104 @@ fn tool_policy_frames_contain(frames : Array[String], needle : String) -> Bool {
     }
   }
   false
+}
+
+fn tool_policy_reverse_tool_name(frame : String) -> String {
+  let parsed = try @json.parse(frame) catch { _ => Json::null() }
+  match parsed {
+    Object(map) =>
+      match map.get("params") {
+        Some(Object(params)) =>
+          match params.get("tool") {
+            Some(String(name)) => name
+            _ => ""
+          }
+        _ => ""
+      }
+    _ => ""
+  }
+}
+
+fn tool_policy_provider_tool_functions(
+  request : Json,
+) -> Array[Map[String, Json]] {
+  match request {
+    Object(map) =>
+      match map.get("tools") {
+        Some(Array(tools)) => {
+          let functions : Array[Map[String, Json]] = []
+          for tool in tools {
+            match tool {
+              Object(entry) =>
+                match entry.get("function") {
+                  Some(Object(function)) => functions.push(function)
+                  _ => abort("expected provider function object")
+                }
+              _ => abort("expected provider tool object")
+            }
+          }
+          functions
+        }
+        _ => abort("expected provider tools array")
+      }
+    _ => abort("expected provider request object")
+  }
+}
+
+async fn tool_policy_session_tools_capability(
+  server : @protocol.Server,
+  session_id : String,
+) -> (String, Bool, String) {
+  let response = match server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":9001,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"" +
+    session_id +
+    "\"}}",
+  ) {
+    Some(text) => @json.parse(text)
+    None => abort("expected capabilities/get response")
+  }
+  match response {
+    Object(map) => {
+      if map.contains("error") {
+        abort("capabilities/get returned an error: " + response.stringify())
+      }
+      let capability = match map.get("result") {
+        Some(Object(result)) =>
+          match result.get("capability") {
+            Some(value) => value
+            None => abort("capabilities/get result missing capability")
+          }
+        _ => abort("capabilities/get missing result")
+      }
+      let scope = match capability {
+        Object(fields) =>
+          match fields.get("scope") {
+            Some(String(value)) => value
+            _ => abort("capability missing string scope")
+          }
+        _ => abort("capability must be an object")
+      }
+      let available = match capability {
+        Object(fields) =>
+          match fields.get("available") {
+            Some(True) => true
+            Some(_) => false
+            None => abort("capability missing available")
+          }
+        _ => abort("capability must be an object")
+      }
+      let reason = match capability {
+        Object(fields) =>
+          match fields.get("reason") {
+            Some(String(value)) => value
+            _ => abort("capability missing string reason")
+          }
+        _ => abort("capability must be an object")
+      }
+      (scope, available, reason)
+    }
+    _ => abort("capabilities/get response must be an object")
+  }
 }
 
 async test "capability discovery matches turn tools and builtin execution on host collision" {
@@ -1108,6 +1220,13 @@ async test "mcp and host tool collision uses mcp spec and execution" {
     let _ = server.handle_line(
       "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_mcp_priority\",\"sessionId\":\"sess_mcp_priority\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"mcp__fs__echo\"]}}}",
     )
+    let (mcp_scope, mcp_available, mcp_reason) = tool_policy_session_tools_capability(
+      server,
+      "sess_mcp_priority",
+    )
+    assert_eq(mcp_scope, "session")
+    assert_eq(mcp_available, true)
+    assert_eq(mcp_reason, "")
     let _ = server.handle_line(
       "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_mcp_priority\",\"input\":{\"text\":\"调用同名 MCP 工具\"}}}",
     )
@@ -1208,6 +1327,555 @@ async test "mcp and host tool collision uses mcp spec and execution" {
     assert_eq(completed_ok, true)
     assert_eq(tool_policy_frames_contain(frames, "host/tool/invoke"), false)
     assert_eq(tool_policy_frames_contain(frames, "HOST_ECHO_USED"), false)
+  })
+}
+
+async test "host skill executes on host when builtin skill is unavailable" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_host_skill",
+              "Skill",
+              "{\"hostOnly\":\"x\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-agent-host-skill-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-host-skill-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_host_skill\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Business assistant\",\"toolSources\":[\"builtin\",\"host\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_host_skill\",\"sessionId\":\"sess_host_skill\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+    )
+    let (scope, available, reason) = tool_policy_session_tools_capability(
+      server,
+      "sess_host_skill",
+    )
+    assert_eq(scope, "session")
+    assert_eq(available, true)
+    assert_eq(reason, "")
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_host_skill\",\"input\":{\"text\":\"调用 Host Skill\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending Host Skill turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_host_skill").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"Skill\",\"description\":\"Host Skill\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"hostOnly\":{\"type\":\"string\"}},\"required\":[\"hostOnly\"]}}]}}",
+                  )
+                } else {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"HOST_SKILL_RESULT\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 1)
+    let function = functions[0]
+    assert_eq(function.get("name"), Some(Json::string("Skill")))
+    assert_eq(function.get("description"), Some(Json::string("Host Skill")))
+    let parameters = match function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected Host Skill parameters object")
+    }
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected Host Skill properties object")
+    }
+    assert_eq(properties.contains("hostOnly"), true)
+    assert_eq(properties.contains("skill"), false)
+    assert_eq(properties.contains("args"), false)
+    match parameters.get("required") {
+      Some(Array(required)) => {
+        assert_eq(required.length(), 1)
+        match required[0] {
+          String("hostOnly") => ()
+          _ => fail("expected Host Skill required hostOnly only")
+        }
+      }
+      _ => fail("expected Host Skill required array")
+    }
+    let mut source = ""
+    let mut output = ""
+    let mut completed_ok = false
+    for event in server.events("sess_host_skill") {
+      if event.method_name == "tool/started" &&
+        tool_policy_event_string(event, "callId") == "call_host_skill" {
+        source = tool_policy_event_string(event, "source")
+      }
+      if event.method_name == "tool/completed" &&
+        tool_policy_event_string(event, "callId") == "call_host_skill" {
+        match event.data {
+          Object(map) =>
+            match map.get("ok") {
+              Some(True) => completed_ok = true
+              _ => ()
+            }
+          _ => ()
+        }
+        output = tool_policy_event_string(event, "output")
+      }
+    }
+    assert_eq(source, "plugin")
+    assert_eq(completed_ok, true)
+    assert_eq(output.contains("HOST_SKILL_RESULT"), true)
+    let mut invoke_count = 0
+    let mut saw_skill_invoke = false
+    for frame in frames {
+      match tool_policy_reverse_request(frame) {
+        Some((method_name, _reverse_id)) =>
+          if method_name == "host/tool/invoke" {
+            invoke_count = invoke_count + 1
+            if tool_policy_reverse_tool_name(frame) == "Skill" {
+              saw_skill_invoke = true
+            }
+          }
+        None => ()
+      }
+    }
+    assert_eq(invoke_count, 1)
+    assert_eq(saw_skill_invoke, true)
+  })
+}
+
+async test "yolo executes host read-only tools serially" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              0,
+              "call_host_read",
+              "read_file",
+              "{\"path\":\"read.txt\"}",
+            ),
+          )
+          conn.text.write(
+            tool_policy_provider_tool_call_delta_at(
+              1,
+              "call_host_list",
+              "list_dir",
+              "{\"path\":\".\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-agent-host-yolo-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-host-yolo-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    @fs.write_text(
+      @platform.path_join(workspace_norm, "read.txt"),
+      "BUILTIN_FILE_CONTENT",
+    )
+    let frames : Array[String] = []
+    let sink : @protocol.FrameSink = async fn(frame : String) {
+      @async.sleep(0)
+      frames.push(frame)
+    }
+    let server = @protocol.Server::with_sink(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+      sink,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_host_yolo\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Business assistant\",\"toolSources\":[\"host\"]}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_host_yolo\",\"sessionId\":\"sess_host_yolo\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"root\",\"toolPolicy\":{\"allowlist\":[\"read_file\",\"list_dir\"]}}}",
+    )
+    let (scope, available, reason) = tool_policy_session_tools_capability(
+      server,
+      "sess_host_yolo",
+    )
+    assert_eq(scope, "session")
+    assert_eq(available, true)
+    assert_eq(reason, "")
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_host_yolo\",\"input\":{\"text\":\"调用两个 Host 只读工具\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending Host yolo turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    let invoked : Array[String] = []
+    @async.with_timeout(8000, async fn() {
+      let handled : Array[String] = []
+      while server.events("sess_host_yolo").count_if(event =>
+        event.method_name == "turn/completed") == 0 {
+        for frame in frames {
+          match tool_policy_reverse_request(frame) {
+            Some((method_name, reverse_id)) =>
+              if !handled.contains(reverse_id) {
+                let reply = if method_name == "host/tool/list" {
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"tools\":[{\"name\":\"read_file\",\"description\":\"Host read\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hostReadOnly\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"list_dir\",\"description\":\"Host list\",\"source\":\"plugin\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hostListOnly\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}}",
+                  )
+                } else {
+                  let tool_name = tool_policy_reverse_tool_name(frame)
+                  invoked.push(tool_name)
+                  let output = if tool_name == "read_file" {
+                    "HOST_READ_RESULT"
+                  } else if tool_name == "list_dir" {
+                    "HOST_LIST_RESULT"
+                  } else {
+                    "UNEXPECTED_HOST_TOOL"
+                  }
+                  @json.parse(
+                    "{\"jsonrpc\":\"2.0\",\"id\":\"" +
+                    reverse_id +
+                    "\",\"result\":{\"ok\":true,\"output\":\"" +
+                    output +
+                    "\"}}",
+                  )
+                }
+                if server.settle_reverse_response(reverse_id, reply) {
+                  handled.push(reverse_id)
+                }
+              }
+            None => ()
+          }
+        }
+        @async.sleep(5)
+      }
+      task.wait()
+    })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 2)
+    let read_function = functions[0]
+    assert_eq(read_function.get("name"), Some(Json::string("read_file")))
+    assert_eq(read_function.get("description"), Some(Json::string("Host read")))
+    let read_parameters = match read_function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected Host read parameters object")
+    }
+    let read_properties = match read_parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected Host read properties object")
+    }
+    assert_eq(read_properties.contains("path"), true)
+    assert_eq(read_properties.contains("hostReadOnly"), true)
+    assert_eq(read_properties.contains("offset"), false)
+    let list_function = functions[1]
+    assert_eq(list_function.get("name"), Some(Json::string("list_dir")))
+    assert_eq(list_function.get("description"), Some(Json::string("Host list")))
+    let list_parameters = match list_function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected Host list parameters object")
+    }
+    let list_properties = match list_parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected Host list properties object")
+    }
+    assert_eq(list_properties.contains("path"), true)
+    assert_eq(list_properties.contains("hostListOnly"), true)
+    assert_eq(list_properties.contains("recursive"), false)
+    assert_eq(invoked, ["read_file", "list_dir"])
+    let mut read_source = ""
+    let mut list_source = ""
+    let mut read_ok = false
+    let mut list_ok = false
+    let mut read_output = ""
+    let mut list_output = ""
+    for event in server.events("sess_host_yolo") {
+      if event.method_name == "tool/started" {
+        let call_id = tool_policy_event_string(event, "callId")
+        if call_id == "call_host_read" {
+          read_source = tool_policy_event_string(event, "source")
+        } else if call_id == "call_host_list" {
+          list_source = tool_policy_event_string(event, "source")
+        }
+      }
+      if event.method_name == "tool/completed" {
+        let call_id = tool_policy_event_string(event, "callId")
+        if call_id == "call_host_read" {
+          match event.data {
+            Object(map) =>
+              match map.get("ok") {
+                Some(True) => read_ok = true
+                _ => ()
+              }
+            _ => ()
+          }
+          read_output = tool_policy_event_string(event, "output")
+        } else if call_id == "call_host_list" {
+          match event.data {
+            Object(map) =>
+              match map.get("ok") {
+                Some(True) => list_ok = true
+                _ => ()
+              }
+            _ => ()
+          }
+          list_output = tool_policy_event_string(event, "output")
+        }
+      }
+    }
+    assert_eq(read_source, "plugin")
+    assert_eq(list_source, "plugin")
+    assert_eq(read_ok, true)
+    assert_eq(list_ok, true)
+    assert_eq(read_output.contains("HOST_READ_RESULT"), true)
+    assert_eq(read_output.contains("BUILTIN_FILE_CONTENT"), false)
+    assert_eq(list_output.contains("HOST_LIST_RESULT"), true)
+  })
+}
+
+async test "capability and execution stay consistent for a real skill catalog" {
+  @async.with_task_group(group => {
+    let http_server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+    let port = http_server.local_addr().port
+    let captured : Array[Json] = []
+    let mut provider_requests = 0
+    group.spawn_bg(no_wait=true, async fn() {
+      http_server.run_forever(async fn(_request, conn) {
+        let body_text = conn.text.read_all()
+        captured.push(@json.parse(body_text))
+        provider_requests = provider_requests + 1
+        conn.send_response(200, "OK")
+        if provider_requests == 1 {
+          conn.text.write(
+            tool_policy_provider_tool_call_delta(
+              "call_skill_positive",
+              "Skill",
+              "{\"skill\":\"deploy\"}",
+            ),
+          )
+        } else {
+          conn.text.write(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\n\n",
+          )
+        }
+        conn.text.write("data: [DONE]\n\n")
+        conn.end_response()
+      })
+    })
+    let root = @fs.tmpdir(prefix="moder-agent-skill-positive-")
+    let workspace = @fs.tmpdir(prefix="moder-agent-skill-positive-ws-")
+    let workspace_norm = @platform.normalize_path(workspace)
+    let skill_dir = @platform.path_join(workspace_norm, ".moder/skills/deploy")
+    let _ = @fs.mkdir(skill_dir, recursive=true, allow_existing=true)
+    @fs.write_text(
+      @platform.path_join(skill_dir, "SKILL.md"),
+      "---\nname: deploy\ndescription: Deploy checklist\n---\n\nRUN-DEPLOY-BODY\n",
+    )
+    let server = @protocol.Server::new(
+      "0.1.0",
+      "win32",
+      "x64",
+      root,
+      true,
+    )
+    defer {
+      @async.protect_from_cancel(async fn() {
+        for path in [root, workspace] {
+          let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+            _ => ()
+          }
+        }
+      })
+    }
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_skill_positive\",\"root\":\"" +
+      workspace_norm +
+      "\"},\"capabilities\":{\"capabilityDiscovery\":true}}}",
+    )
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:" +
+      port.to_string() +
+      "/v1\",\"apiKey\":\"sk-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+    )
+    let _ = server.handle_line(
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_skill_positive\",\"sessionId\":\"sess_skill_positive\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\",\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+    )
+    let (scope, available, reason) = tool_policy_session_tools_capability(
+      server,
+      "sess_skill_positive",
+    )
+    assert_eq(scope, "session")
+    assert_eq(available, true)
+    assert_eq(reason, "")
+    let _ = server.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"sessionId\":\"sess_skill_positive\",\"input\":{\"text\":\"加载真实技能\"}}}",
+    )
+    let job = match server.take_pending_turn() {
+      Some(value) => value
+      None => fail("expected pending skill turn")
+    }
+    let task = group.spawn(async fn() { @agent.run_turn(server, job) })
+    @async.with_timeout(8000, async fn() { task.wait() })
+    assert_eq(captured.length(), 2)
+    let functions = tool_policy_provider_tool_functions(captured[0])
+    assert_eq(functions.length(), 1)
+    let function = functions[0]
+    assert_eq(function.get("name"), Some(Json::string("Skill")))
+    assert_eq(
+      function.get("description"),
+      Some(
+        Json::string(
+          "Load the full instructions and base directory of a workspace skill listed in the available skills catalog.",
+        ),
+      ),
+    )
+    let parameters = match function.get("parameters") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill parameters object")
+    }
+    let properties = match parameters.get("properties") {
+      Some(Object(map)) => map
+      _ => fail("expected builtin Skill properties object")
+    }
+    assert_eq(properties.contains("skill"), true)
+    assert_eq(properties.contains("args"), true)
+    assert_eq(properties.contains("hostOnly"), false)
+    match parameters.get("required") {
+      Some(Array(required)) => {
+        assert_eq(required.length(), 1)
+        match required[0] {
+          String("skill") => ()
+          _ => fail("expected builtin Skill required skill only")
+        }
+      }
+      _ => fail("expected builtin Skill required array")
+    }
+    let mut source = ""
+    let mut output = ""
+    let mut completed_ok = false
+    for event in server.events("sess_skill_positive") {
+      if event.method_name == "tool/started" &&
+        tool_policy_event_string(event, "callId") == "call_skill_positive" {
+        source = tool_policy_event_string(event, "source")
+      }
+      if event.method_name == "tool/completed" &&
+        tool_policy_event_string(event, "callId") == "call_skill_positive" {
+        match event.data {
+          Object(map) =>
+            match map.get("ok") {
+              Some(True) => completed_ok = true
+              _ => ()
+            }
+          _ => ()
+        }
+        output = tool_policy_event_string(event, "output")
+      }
+    }
+    assert_eq(source, "builtin")
+    assert_eq(completed_ok, true)
+    assert_eq(output.contains("RUN-DEPLOY-BODY"), true)
   })
 }
 

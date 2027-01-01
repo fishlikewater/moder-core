@@ -24,11 +24,10 @@ fn model_tool_spec(
   ])
 }
 
-fn builtin_tool_specs(server : @protocol.Server, include_skill : Bool) -> Array[Json] {
+fn builtin_tool_specs(available_names : Array[String]) -> Array[Json] {
   let specs : Array[Json] = []
   for definition in @tools.builtin_tool_definitions() {
-    if (definition.name == "Skill" && !include_skill) ||
-      (definition.name == "image_generate" && !server.has_image_models()) {
+    if !available_names.contains(definition.name) {
       continue
     }
     specs.push(
@@ -40,6 +39,17 @@ fn builtin_tool_specs(server : @protocol.Server, include_skill : Bool) -> Array[
     )
   }
   specs
+}
+
+fn available_builtin_definition(
+  available_names : Array[String],
+  tool_name : String,
+) -> @tools.ToolDefinition? {
+  if available_names.contains(tool_name) {
+    @tools.find_builtin_definition(tool_name)
+  } else {
+    None
+  }
 }
 
 fn host_tool_specs(host_tools : Array[Json]) -> Array[Json] {
@@ -502,13 +512,13 @@ pub async fn execute_tool_call(
   let tool_name = call.name
   let input = parse_tool_arguments(call.arguments)
   let public_input = public_tool_input(tool_name, input)
-  let builtin_definition = if tool_name == "image_generate" && !server.has_image_models() {
-    None
-  } else {
-    @tools.find_builtin_definition(tool_name)
-  }
+  let registered_builtin = @tools.find_builtin_definition(tool_name)
   let builtin_enabled = server.session_tool_source_enabled(job.tool_sources, "builtin")
-  let builtin_def = if builtin_enabled { builtin_definition } else { None }
+  let builtin_def = if builtin_enabled {
+    available_builtin_definition(server.available_builtin_tool_names(), tool_name)
+  } else {
+    None
+  }
   let mcp_definition = server.mcp_has_tool(tool_name)
   let mcp_enabled = server.session_tool_source_enabled(job.tool_sources, "mcp")
   let mcp_tool = mcp_enabled && mcp_definition
@@ -517,7 +527,7 @@ pub async fn execute_tool_call(
   } else {
     None
   }
-  let has_disabled_registration = (builtin_definition is Some(_) && !builtin_enabled) ||
+  let has_disabled_registration = (registered_builtin is Some(_) && !builtin_enabled) ||
     (mcp_definition && !mcp_enabled)
   let source = match builtin_def {
     Some(_) => "builtin"

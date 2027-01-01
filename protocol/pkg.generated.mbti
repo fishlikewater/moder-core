@@ -240,6 +240,7 @@ pub struct Server {
 pub fn Server::agent_profile(Self) -> AgentProfile?
 pub async fn Server::append_notified_event(Self, String, String, @json.Json) -> @session.SessionEvent?
 pub async fn Server::apply_generated_title(Self, String, UInt64, String) -> Bool
+pub async fn Server::available_builtin_tool_names(Self) -> Array[String]
 pub async fn Server::begin_derived_turn_background(Self, String, String, UInt64) -> Bool
 pub async fn Server::call_host_interaction(Self, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json
 pub async fn Server::call_host_tool_invoke(Self, String, String, String, String, @json.Json, Int32, () -> Bool) -> @json.Json

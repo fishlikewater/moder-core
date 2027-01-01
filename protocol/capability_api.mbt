@@ -643,7 +643,7 @@ fn capability_host_policy_has_candidate(
   false
 }
 
-async fn Server::capability_builtin_tool_names(self : Server) -> Array[String] {
+pub async fn Server::available_builtin_tool_names(self : Server) -> Array[String] {
   let names : Array[String] = []
   let include_skill = match self.agent_profile {
     Some(_) => false
@@ -683,7 +683,7 @@ async fn Server::capability_session_has_tools(
   sources : Array[String]?,
 ) -> Bool {
   if self.session_tool_source_enabled(sources, "builtin") {
-    for name in self.capability_builtin_tool_names() {
+    for name in self.available_builtin_tool_names() {
       if @tools.tool_policy_allows(name, allowlist, denylist) {
         return true
       }

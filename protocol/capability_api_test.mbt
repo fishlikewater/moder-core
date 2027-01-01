@@ -457,6 +457,129 @@ async test "capability session tools honor persisted policy and tool sources" {
   )
 }
 
+async test "capability session tools report enabled MCP host and skill positives" {
+  let root = @fs.tmpdir(prefix="moder-capability-positive-root-")
+  let workspace = @fs.tmpdir(prefix="moder-capability-positive-ws-")
+  let host_root = @fs.tmpdir(prefix="moder-capability-positive-host-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace, host_root] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  let skill_dir = @platform.path_join(workspace_norm, ".moder/skills/deploy")
+  let _ = @fs.mkdir(skill_dir, recursive=true, allow_existing=true)
+  @fs.write_text(
+    @platform.path_join(skill_dir, "SKILL.md"),
+    "---\nname: deploy\ndescription: Deploy checklist\n---\n\nDEPLOY-BODY\n",
+  )
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"workspace\":{\"id\":\"ws_positive\",\"root\":\"" +
+    workspace_norm +
+    "\"},\"capabilities\":{\"capabilityDiscovery\":true}}}",
+  )
+  let configured = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+  )
+  @test.assert_eq(configured is Object(_), true)
+
+  let skill_session = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_positive\",\"sessionId\":\"sess_positive_skill\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"Skill\"]}}}",
+  )
+  @test.assert_eq(skill_session is Object(_), true)
+  let skill_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_positive_skill\"}}",
+  )
+  let skill_capability = json_field(json_field(skill_get, "result"), "capability")
+  @test.assert_eq(
+    json_field(skill_capability, "scope"),
+    Json::string("session"),
+  )
+  @test.assert_eq(
+    json_field(skill_capability, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(json_field(skill_capability, "reason"), Json::string(""))
+
+  let script = @platform.path_join(workspace_norm, "capability_positive_mcp.cjs")
+  @fs.write_text(script, mcp_api_fake_script())
+  let mcp_applied = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"config/mcp/set\",\"params\":{\"servers\":[{\"name\":\"fs\",\"transport\":\"stdio\",\"command\":\"node\",\"args\":[\"" +
+    script +
+    "\"],\"env\":{},\"enabled\":true}]}}",
+  )
+  @test.assert_eq(
+    json_field(json_field(mcp_applied, "result"), "applied"),
+    Json::boolean(true),
+  )
+  let mcp_session = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_positive\",\"sessionId\":\"sess_positive_mcp\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"kind\":\"background\",\"toolPolicy\":{\"allowlist\":[\"mcp__fs__echo\"]}}}",
+  )
+  @test.assert_eq(mcp_session is Object(_), true)
+  let mcp_get = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_positive_mcp\"}}",
+  )
+  let mcp_capability = json_field(json_field(mcp_get, "result"), "capability")
+  @test.assert_eq(
+    json_field(mcp_capability, "scope"),
+    Json::string("session"),
+  )
+  @test.assert_eq(
+    json_field(mcp_capability, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(json_field(mcp_capability, "reason"), Json::string(""))
+  server.close_mcp()
+
+  let host_server = @protocol.Server::new(
+    "0.1.0",
+    "win32",
+    "x64",
+    host_root,
+    true,
+  )
+  let _ = run_line(
+    host_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"mbp/1\",\"capabilities\":{\"capabilityDiscovery\":true,\"pluginTools\":true},\"agentProfile\":{\"systemPrompt\":\"Host positive\",\"toolSources\":[\"host\"]}}}",
+  )
+  let host_configured = run_line(
+    host_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p1\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":128,\"capabilities\":[\"text\",\"tools\"]}]}]}}",
+  )
+  @test.assert_eq(host_configured is Object(_), true)
+  let host_session = run_line(
+    host_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_positive_host\",\"sessionId\":\"sess_positive_host\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"toolPolicy\":{\"allowlist\":[\"host_positive\"]}}}",
+  )
+  @test.assert_eq(host_session is Object(_), true)
+  let host_get = run_line(
+    host_server,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\"sess_positive_host\"}}",
+  )
+  let host_capability = json_field(json_field(host_get, "result"), "capability")
+  @test.assert_eq(
+    json_field(host_capability, "scope"),
+    Json::string("session"),
+  )
+  @test.assert_eq(
+    json_field(host_capability, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(json_field(host_capability, "reason"), Json::string(""))
+}
+
 async test "capability discovery params match pagination and nonblank runtime rules" {
   let root = @fs.tmpdir(prefix="moder-capability-params-")
   defer {
@@ -567,6 +690,40 @@ async test "capability discovery params match pagination and nonblank runtime ru
   )
   @test.assert_eq(
     json_field(padded_capability, "reason"),
+    Json::string(""),
+  )
+  let padded_session_created = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_01\",\"sessionId\":\" s1 \",\"model\":{\"providerId\":\" p1 \",\"modelId\":\" m1 \"}}}",
+  )
+  match padded_session_created {
+    Object(response) =>
+      @test.assert_eq(response.contains("error"), false)
+    _ => abort("padded session creation response must be a JSON object")
+  }
+  let padded_session = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"capabilities/get\",\"params\":{\"name\":\"tools\",\"sessionId\":\" s1 \"}}",
+  )
+  match padded_session {
+    Object(response) =>
+      @test.assert_eq(response.contains("error"), false)
+    _ => abort("padded session response must be a JSON object")
+  }
+  let padded_session_capability = json_field(
+    json_field(padded_session, "result"),
+    "capability",
+  )
+  @test.assert_eq(
+    json_field(padded_session_capability, "scope"),
+    Json::string("session"),
+  )
+  @test.assert_eq(
+    json_field(padded_session_capability, "available"),
+    Json::boolean(true),
+  )
+  @test.assert_eq(
+    json_field(padded_session_capability, "reason"),
     Json::string(""),
   )
 }
