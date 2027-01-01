@@ -463,11 +463,11 @@ class RuntimeTrace {
       this.issue("invalid_event");
       return;
     }
-    if (channel === "reasoning" || params.delta.length === 0) {
-      return;
-    }
     const turn = this.turnFor(params);
     if (!turn) {
+      return;
+    }
+    if (channel === "reasoning" || params.delta.length === 0) {
       return;
     }
     turn.textDeltas += 1;
@@ -758,10 +758,6 @@ class RuntimeTrace {
       this.issue("invalid_event");
       return;
     }
-    const key = `${params.sessionId}\u0000${sample.seq}`;
-    if (this.usageSeqs.has(key)) {
-      return;
-    }
     const telemetry = parseProviderTelemetry(params.providerTelemetry);
     if (telemetry === null) {
       this.issue("invalid_event");
@@ -777,8 +773,13 @@ class RuntimeTrace {
         turn = state?.alias ?? null;
         if (turn === null) {
           this.issue("turn_unbound");
+          return;
         }
       }
+    }
+    const key = `${params.sessionId}\u0000${sample.seq}`;
+    if (this.usageSeqs.has(key)) {
+      return;
     }
     this.recordUsageSample(sample, telemetry, turn, session, key);
   }

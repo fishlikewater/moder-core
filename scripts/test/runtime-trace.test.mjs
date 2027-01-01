@@ -394,6 +394,153 @@ test("validates usage metadata and turn bindings before treating samples as unre
   assert.deepEqual(findSensitiveMarkers(`${valid.trace.serializeTrace()}${JSON.stringify(valid.result)}`, [SECRET]), []);
 });
 
+test("validates repeated usage samples before ignoring duplicate sequences", () => {
+  const sessionId = "sess-usage-duplicate";
+  const turnId = "turn-usage-duplicate";
+  const reported = {
+    sessionId,
+    seq: 2,
+    ts: 2,
+    turnId,
+    turnUsage: { inputTokens: 30, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    usageComplete: true,
+    providerTelemetry: [{ retries: 1, firstTokenMs: 5, requestId: SECRET }],
+  };
+  for (const overrides of [{ providerTelemetry: {} }, { turnId: 42 }]) {
+    const trace = createRuntimeTrace({ scenario: "usage-duplicate", trial: 1, now: () => 0 });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.observeEvent(event("usage/updated", reported));
+    trace.observeEvent(event("usage/updated", { ...reported, ...overrides }));
+    trace.observeEvent(event("usage/updated", reported));
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 3, ts: 3, turnId, stopReason: "end_turn" }));
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted", "usage", "usageComplete"],
+    });
+    assert.deepEqual(result.issues, ["invalid_event"], JSON.stringify(overrides));
+    assert.equal(result.ok, false, JSON.stringify(overrides));
+    assert.deepEqual(result.metrics.tokens, {
+      inputTokens: 30,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    }, JSON.stringify(overrides));
+    assert.equal(result.metrics.usageComplete, true, JSON.stringify(overrides));
+    assert.deepEqual(result.metrics.providerTelemetry, {
+      entries: 1,
+      retries: 1,
+      firstTokenSamples: 1,
+    }, JSON.stringify(overrides));
+    assert.equal(trace.records.filter((record) => record.type === "usage").length, 1);
+    assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+  }
+});
+
+test("does not commit or consume a usage sequence for an unbound turn", () => {
+  const sessionId = "sess-usage-unbound";
+  const turnId = "turn-usage-unbound";
+  const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const trace = createRuntimeTrace({ scenario: "usage-unbound", trial: 1, now: () => 0 });
+  trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+  trace.observeEvent(event("usage/updated", {
+    sessionId,
+    seq: 2,
+    ts: 2,
+    turnId,
+    turnUsage: { ...zero, inputTokens: 30 },
+    usageComplete: true,
+  }));
+  trace.observeEvent(event("usage/updated", {
+    sessionId,
+    seq: 3,
+    ts: 3,
+    turnId: "turn-usage-missing",
+    turnUsage: zero,
+    usageComplete: false,
+    providerTelemetry: [{ retries: 9, firstTokenMs: 3, requestId: SECRET }],
+  }));
+  trace.observeEvent(event("usage/updated", {
+    sessionId,
+    seq: 3,
+    ts: 3,
+    turnId,
+    turnUsage: { ...zero, inputTokens: 41 },
+    usageComplete: true,
+  }));
+  trace.observeEvent(event("turn/completed", { sessionId, seq: 4, ts: 4, turnId, stopReason: "end_turn" }));
+  const result = trace.finish({
+    businessSuccess: true,
+    expectationMatched: true,
+    requiredSignals: ["turnStarted", "turnCompleted", "usage", "usageComplete"],
+  });
+  assert.deepEqual(result.issues, ["turn_unbound"]);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.metrics.tokens, {
+    inputTokens: 71,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  });
+  assert.equal(result.metrics.usageComplete, true);
+  assert.deepEqual(result.metrics.providerTelemetry, {
+    entries: 0,
+    retries: 0,
+    firstTokenSamples: 0,
+  });
+  assert.equal(result.missing.includes("usage_incomplete"), false);
+  assert.equal(result.missing.includes("usage_not_reported"), false);
+  assert.equal(trace.records.filter((record) => record.type === "usage").length, 2);
+  assert.deepEqual(findSensitiveMarkers(`${trace.serializeTrace()}${JSON.stringify(result)}`, [SECRET]), []);
+});
+
+test("validates turn bindings before ignoring empty or reasoning deltas", () => {
+  const cases = [
+    { channel: "text", delta: "", turnId: 42, issue: "invalid_event" },
+    { channel: "text", delta: "", turnId: "turn-delta-missing", issue: "turn_unbound" },
+    { channel: "reasoning", delta: "ignored", turnId: 42, issue: "invalid_event" },
+    { channel: "reasoning", delta: "ignored", turnId: "turn-delta-missing", issue: "turn_unbound" },
+  ];
+  for (const candidate of cases) {
+    const sessionId = "sess-delta-binding";
+    const turnId = "turn-delta-binding";
+    const label = `${candidate.channel}:${String(candidate.turnId)}`;
+    const trace = createRuntimeTrace({ scenario: "delta-binding", trial: 1, now: () => 0 });
+    trace.noteHostRequest({ sessionId, method: "turn/start" });
+    trace.observeEvent(event("turn/started", { sessionId, seq: 1, ts: 1, turnId }));
+    trace.observeEvent(event("message/delta", {
+      sessionId,
+      seq: 2,
+      ts: 2,
+      turnId,
+      channel: "text",
+      delta: "visible",
+    }));
+    trace.observeEvent(event("message/delta", {
+      sessionId,
+      seq: 3,
+      ts: 3,
+      turnId: candidate.turnId,
+      channel: candidate.channel,
+      delta: candidate.delta,
+    }));
+    trace.observeEvent(event("turn/completed", { sessionId, seq: 4, ts: 4, turnId, stopReason: "end_turn" }));
+    const result = trace.finish({
+      businessSuccess: true,
+      expectationMatched: true,
+      requiredSignals: ["turnStarted", "turnCompleted", "text", "firstText"],
+    });
+    assert.deepEqual(result.issues, [candidate.issue], label);
+    assert.equal(result.ok, false, label);
+    assert.deepEqual(result.metrics.firstTextMs, [0], label);
+    assert.equal(
+      trace.records.filter((record) => record.type === "message" && record.action === "first_text").length,
+      1,
+      label,
+    );
+  }
+});
+
 test("rejects invalid text deltas while keeping empty text as a no-op", () => {
   function finishWithDeltas(deltas) {
     const sessionId = "sess-delta";
