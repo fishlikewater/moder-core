@@ -342,6 +342,9 @@ fn adapt_request_options(
       "unsupported_promptCache",
     ))
   }
+  if !tools.is_empty() && !model.supports("tools") {
+    return Err(unsupported_capability_failure("tools"))
+  }
   if validate_request_capabilities(model, options) is Some(error) { return Err(error) }
   if validate_provider_adapter_options(config, options) is Some(error) { return Err(error) }
   if options.max_output_tokens is Some(Number(value, ..)) &&
@@ -397,9 +400,6 @@ pub fn ProviderConfig::compile_agent_request(
       token_counter: "generic-v1",
       token_counter_explicit: false,
     }
-  }
-  if !tools.is_empty() && !model.supports("tools") {
-    return Err(unsupported_capability_failure("tools"))
   }
   let options = match adapt_request_options(self, model, tools, parsed) {
     Ok(value) => value

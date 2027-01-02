@@ -1434,7 +1434,7 @@ async fn Server::handle_session_get(
           )
         None => ()
       }
-      match self.store.latest_prompt_plan(session_id) {
+      match self.latest_prompt_plan(session_id) {
         Some(prompt_plan) => result_map.set("promptPlan", prompt_plan)
         None => ()
       }

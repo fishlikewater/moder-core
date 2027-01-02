@@ -129,3 +129,63 @@ async test "session get omits prompt plan for legacy sessions without snapshot" 
     _ => abort("session/get result must be an object")
   }
 }
+
+async test "session get omits malformed prompt plan after store reload" {
+  let root = @fs.tmpdir(prefix="moder-prompt-plan-malformed-")
+  defer {
+    @async.protect_from_cancel(async fn() {
+      let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch {
+        _ => ()
+      }
+    })
+  }
+  let server = @protocol.Server::new("0.1.11", "win32", "x64", root, true)
+  let _ = run_line(server, init_request(1))
+  let provider = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"config/providers/set\",\"params\":{\"providers\":[{\"id\":\"p_prompt\",\"kind\":\"openai-compatible\",\"baseUrl\":\"http://127.0.0.1:1/v1\",\"apiKey\":\"sk-prompt-test\",\"models\":[{\"id\":\"m1\",\"contextWindow\":8192,\"maxOutput\":1024}]}]}}"
+  let _ = run_line(server, provider)
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_prompt\",\"sessionId\":\"sess_malformed\",\"model\":{\"providerId\":\"p_prompt\",\"modelId\":\"m1\"},\"mode\":\"build\"}}",
+  )
+  let valid_plan = @protocol.prompt_plan_snapshot(
+    pp_plan("WORKSPACE_V1"),
+    [],
+    "openai-compatible",
+    Some("auto"),
+    None,
+  )
+  let usage = @session.Usage::{
+    input_tokens: 20,
+    output_tokens: 5,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+  }.to_json()
+  let _ = server.store.append_event(
+    "sess_malformed",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", usage),
+      ("promptPlan", valid_plan),
+    ]),
+  )
+  let malformed : Json = { "version": 1 }
+  let _ = server.store.append_event(
+    "sess_malformed",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", usage),
+      ("promptPlan", malformed),
+    ]),
+  )
+  let restarted = @protocol.Server::new("0.1.11", "win32", "x64", root, true)
+  let _ = run_line(restarted, init_request(4))
+  let _ = run_line(restarted, provider)
+  let response = run_line(
+    restarted,
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/get\",\"params\":{\"sessionId\":\"sess_malformed\"}}",
+  )
+  match json_field(response, "result") {
+    Object(map) => assert_eq(map.get("promptPlan") is None, true)
+    _ => abort("session/get result must be an object")
+  }
+}

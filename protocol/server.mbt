@@ -647,7 +647,14 @@ pub fn Server::latest_prompt_plan(
   self : Server,
   session_id : String,
 ) -> Json? {
-  self.store.latest_prompt_plan(session_id)
+  match self.store.latest_prompt_plan(session_id) {
+    Some(prompt_plan) =>
+      match prompt_valid_snapshot(prompt_plan) {
+        Some(_) => Some(prompt_plan)
+        None => None
+      }
+    None => None
+  }
 }
 
 pub fn Server::is_turn_cancelled(

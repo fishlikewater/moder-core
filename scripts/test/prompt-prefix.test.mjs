@@ -250,6 +250,8 @@ test("cache wire matches the protocol and rejection stays pre-wire", { timeout: 
     anthropicBaseline,
     anthropicAutoRejected,
     anthropicDisabledRejected,
+    anthropicTextAutoRejected,
+    anthropicTextDisabledRejected,
   } = result.details;
   assert.equal(requestCount, 7);
   assert.deepEqual(
@@ -292,6 +294,23 @@ test("cache wire matches the protocol and rejection stays pre-wire", { timeout: 
     assert.deepEqual(rejection.sessionPlan.changeReasons, ["cache"]);
     assertPlanEnvelope(rejection.sessionPlan, `cache-protocols.rejected.${requested}`);
     assert.equal(rejection.sessionPlan.stablePrefixDigest, anthropicBaseline.plan.stablePrefixDigest);
+  }
+  for (const [rejection, requested, reasons] of [
+    [anthropicTextAutoRejected, "auto", ["baseline"]],
+    [anthropicTextDisabledRejected, "disabled", ["cache"]],
+  ]) {
+    assert.equal(rejection.stopReason, "error");
+    assert.equal(rejection.providerCode, "unsupported_promptCache");
+    assert.equal(rejection.requestsAdded, 0);
+    assert.deepEqual(rejection.sessionPlan.cache, {
+      providerKind: "anthropic",
+      optionSupported: false,
+      requested,
+      wire: "none",
+      key: "",
+    });
+    assert.deepEqual(rejection.sessionPlan.changeReasons, reasons);
+    assertPlanEnvelope(rejection.sessionPlan, `cache-protocols.text-only.${requested}`);
   }
 });
 

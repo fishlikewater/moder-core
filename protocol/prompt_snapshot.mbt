@@ -223,40 +223,31 @@ fn prompt_reasons_shape(value : Json) -> Bool {
   true
 }
 
-fn prompt_change_reasons(
-  previous : Json?,
-  current_digests : Array[String],
-  current_cache : Json,
-) -> Array[String] {
-  let baseline : Array[String] = ["baseline"]
-  let root = match previous {
-    Some(value) =>
-      match prompt_exact_object(
-        value,
-        [
-          "version",
-          "stablePrefixDigest",
-          "dynamicDigest",
-          "partitions",
-          "cache",
-          "changeReasons",
-        ],
-      ) {
-        Some(map) => map
-        None => return baseline
-      }
-    None => return baseline
+fn prompt_valid_snapshot(value : Json) -> (Array[String], Json)? {
+  let root = match prompt_exact_object(
+    value,
+    [
+      "version",
+      "stablePrefixDigest",
+      "dynamicDigest",
+      "partitions",
+      "cache",
+      "changeReasons",
+    ],
+  ) {
+    Some(map) => map
+    None => return None
   }
   let version_ok = match root.get("version") {
     Some(Number(value, ..)) => value == 1.0
     _ => false
   }
   if !version_ok {
-    return baseline
+    return None
   }
-  guard root.get("partitions") is Some(Array(items)) else { return baseline }
+  guard root.get("partitions") is Some(Array(items)) else { return None }
   if items.length() != 6 {
-    return baseline
+    return None
   }
   let previous_digests : Array[String] = []
   for index in 0..<6 {
@@ -265,31 +256,46 @@ fn prompt_change_reasons(
       prompt_partition_ids[index],
       prompt_partition_scopes[index],
     ) is Some(digest) else {
-      return baseline
+      return None
     }
     previous_digests.push(digest)
   }
   guard prompt_hex_field(root, "stablePrefixDigest") is Some(stable_digest) else {
-    return baseline
+    return None
   }
   if stable_digest != prompt_prefix_digest(previous_digests) {
-    return baseline
+    return None
   }
   guard prompt_hex_field(root, "dynamicDigest") is Some(dynamic_digest) else {
-    return baseline
+    return None
   }
   if dynamic_digest != previous_digests[5] {
-    return baseline
+    return None
   }
-  guard root.get("cache") is Some(cache_value) else { return baseline }
+  guard root.get("cache") is Some(cache_value) else { return None }
   guard prompt_previous_cache(cache_value) is Some(previous_cache) else {
-    return baseline
+    return None
   }
-  guard root.get("changeReasons") is Some(reasons_value) else {
-    return baseline
-  }
+  guard root.get("changeReasons") is Some(reasons_value) else { return None }
   if !prompt_reasons_shape(reasons_value) {
-    return baseline
+    return None
+  }
+  Some((previous_digests, previous_cache))
+}
+
+fn prompt_change_reasons(
+  previous : Json?,
+  current_digests : Array[String],
+  current_cache : Json,
+) -> Array[String] {
+  let baseline : Array[String] = ["baseline"]
+  let (previous_digests, previous_cache) = match previous {
+    Some(value) =>
+      match prompt_valid_snapshot(value) {
+        Some(parts) => parts
+        None => return baseline
+      }
+    None => return baseline
   }
   let reasons : Array[String] = []
   for index in 0..<6 {

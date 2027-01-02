@@ -28,9 +28,11 @@ const WORKSPACE_ID = "ws_e03";
 const CHAT_PROVIDER_ID = "e03-loopback-chat";
 const RESPONSES_PROVIDER_ID = "e03-loopback-responses";
 const ANTHROPIC_PROVIDER_ID = "e03-loopback-anthropic";
+const ANTHROPIC_TEXT_PROVIDER_ID = "e03-loopback-anthropic-text";
 const CHAT_MODEL_ID = "e03-chat-model";
 const RESPONSES_MODEL_ID = "e03-responses-model";
 const ANTHROPIC_MODEL_ID = "e03-anthropic-model";
+const ANTHROPIC_TEXT_MODEL_ID = "e03-anthropic-text-model";
 const EMPTY_ENV_KEYS = [
   "HTTP_PROXY",
   "HTTPS_PROXY",
@@ -91,6 +93,12 @@ const MODELS = Object.freeze({
     contextWindow: 16384,
     maxOutput: 512,
     capabilities: Object.freeze(["text", "tools"]),
+  },
+  [ANTHROPIC_TEXT_PROVIDER_ID]: {
+    id: ANTHROPIC_TEXT_MODEL_ID,
+    contextWindow: 16384,
+    maxOutput: 512,
+    capabilities: Object.freeze(["text"]),
   },
 });
 const PLAN_KEYS = Object.freeze([
@@ -1031,13 +1039,13 @@ function cacheProtocolsScenario() {
         "E03 anthropic omitted input.",
         { timeoutMs },
       );
-      const rejectAnthropic = async (requested) => {
+      const rejectAnthropic = async (sessionId, requested, label) => {
         const before = provider.received;
         const outcome = await runTurn(
           client,
           events,
-          anthropicSessionId,
-          `E03 anthropic ${requested} input.`,
+          sessionId,
+          `${label} input.`,
           { requestOptions: { promptCache: requested }, timeoutMs },
         );
         const terminalParams = paramsOf(outcome.terminal);
@@ -1052,8 +1060,8 @@ function cacheProtocolsScenario() {
         ensure(requestsAdded === 0, "anthropic_rejection_reached_wire", requested);
         const snapshot = await sessionSnapshot(
           client,
-          anthropicSessionId,
-          `e03_anthropic_${requested}`,
+          sessionId,
+          label,
         );
         return {
           stopReason: terminalParams.stopReason,
@@ -1063,8 +1071,28 @@ function cacheProtocolsScenario() {
           turnId: outcome.turnId,
         };
       };
-      const anthropicAutoRejected = await rejectAnthropic("auto");
-      const anthropicDisabledRejected = await rejectAnthropic("disabled");
+      const anthropicAutoRejected = await rejectAnthropic(
+        anthropicSessionId,
+        "auto",
+        "e03_anthropic_auto",
+      );
+      const anthropicDisabledRejected = await rejectAnthropic(
+        anthropicSessionId,
+        "disabled",
+        "e03_anthropic_disabled",
+      );
+      const anthropicTextSessionId = "e03_anthropic_text_cache";
+      await createSession(client, anthropicTextSessionId, ANTHROPIC_TEXT_PROVIDER_ID);
+      const anthropicTextAutoRejected = await rejectAnthropic(
+        anthropicTextSessionId,
+        "auto",
+        "e03_anthropic_text_auto",
+      );
+      const anthropicTextDisabledRejected = await rejectAnthropic(
+        anthropicTextSessionId,
+        "disabled",
+        "e03_anthropic_text_disabled",
+      );
       return {
         requestCount: provider.received,
         requests: provider.requests,
@@ -1080,6 +1108,8 @@ function cacheProtocolsScenario() {
         },
         anthropicAutoRejected,
         anthropicDisabledRejected,
+        anthropicTextAutoRejected,
+        anthropicTextDisabledRejected,
       };
     },
   };
@@ -1253,11 +1283,18 @@ export async function runPromptScenario({
           apiKey: "sk-e03-synthetic-loopback",
           models: [MODELS[ANTHROPIC_PROVIDER_ID]],
         },
+        {
+          id: ANTHROPIC_TEXT_PROVIDER_ID,
+          kind: "anthropic",
+          baseUrl: provider.baseUrl,
+          apiKey: "sk-e03-synthetic-loopback",
+          models: [MODELS[ANTHROPIC_TEXT_PROVIDER_ID]],
+        },
       ],
     });
     ensure(
       configured?.applied === true &&
-        [CHAT_PROVIDER_ID, RESPONSES_PROVIDER_ID, ANTHROPIC_PROVIDER_ID].every((providerId) =>
+        [CHAT_PROVIDER_ID, RESPONSES_PROVIDER_ID, ANTHROPIC_PROVIDER_ID, ANTHROPIC_TEXT_PROVIDER_ID].every((providerId) =>
           configured.providers?.includes(providerId)),
       "provider_configuration_failed",
     );

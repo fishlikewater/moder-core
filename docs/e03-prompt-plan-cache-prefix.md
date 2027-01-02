@@ -60,7 +60,9 @@ Anthropic 在当前协议版本不实现 `cache_control`；任何显式 `promptC
 为零，但回合仍通过既有 `usage/updated.promptPlan` 留下与拒绝选项一致的诊断：
 `providerKind="anthropic"`、`optionSupported=false`、`requested` 保留实际选项、
 `wire="none"`、`key=""`。该诊断回合不增加 token 用量，`usage/updated` 只承载同一
-请求前缀快照；非法 `promptCache` 值或非缓存失败不会写入伪造的缓存诊断。
+请求前缀快照；非法 `promptCache` 值或非缓存失败不会写入伪造的缓存诊断。该显式缓存
+拒绝先于模型能力（包括 `tools`）校验：即使模型只声明 `text` 且默认工具列表非空，
+也返回 `unsupported_promptCache` 而不是 `tools_not_supported`，且不发包。
 
 `cache` 描述的是策略与实际 wire，不是命中结果。`cacheReadTokens` 与
 `cacheWriteTokens` 继续原样来自 Provider usage，并出现在 `usage/updated.context`、
@@ -73,7 +75,9 @@ Anthropic 在当前协议版本不实现 `cache_control`；任何显式 `promptC
 与有效请求缓存选项生成新快照，并在该回合的 `usage/updated` 中写入一次。随后
 `session/get.promptPlan` 返回这份最新快照。回合成功、Provider 失败、取消和
 `max_steps` 路径沿用既有终态语义；零用量的预发包缓存拒绝也会留下快照，不把失败
-试次计为成功请求。
+试次计为成功请求。只有通过结构、摘要绑定、缓存诊断和变化原因校验的快照才会返回；
+历史中缺失或畸形的 `promptPlan` 在 `session/get` 中省略，下一次有效回合重新建立
+`baseline`。
 
 `promptPlan` 是现有事件和结果的追加可选字段，不新增 RPC/事件，也不改变
 `turn_digest` 的点分隔十进制输出。旧 Host 忽略未知字段即可继续工作。

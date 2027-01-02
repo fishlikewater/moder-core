@@ -20,21 +20,43 @@ test "explicit capability restrictions apply even without a tool catalog" {
 }
 
 test "anthropic rejects every explicit prompt cache option before capability checks" {
-  let config : @model.ProviderConfig = {
-    id: "p1", kind: "anthropic", base_url: "", api_key: "",
-    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: ["text"], token_counter: "generic-v1", token_counter_explicit: false }],
-    headers: Map([]),
+  let tool : Json = {
+    "name": "lookup",
+    "description": "lookup",
+    "input_schema": { "type": "object" },
   }
-  for requested in ["auto", "disabled"] {
+  let cases : Array[(Array[String], Array[Json])] = [
+    (["text"], []),
+    (["text"], [tool]),
+    (["text", "tools"], [tool]),
+    (["text", "tools", "promptCache"], [tool]),
+  ]
+  for example in cases {
+    let config : @model.ProviderConfig = {
+      id: "p1", kind: "anthropic", base_url: "", api_key: "",
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: example.0, token_counter: "generic-v1", token_counter_explicit: false }],
+      headers: Map([]),
+    }
+    for requested in ["auto", "disabled"] {
+      guard config.compile_agent_request(
+        "m1",
+        example.1,
+        Some({ "promptCache": Json::string(requested) }),
+      ) is Err(error) else {
+        fail("expected anthropic adapter rejection")
+      }
+      assert_eq(error.category, "invalid_request")
+      assert_eq(error.provider_code, Some("unsupported_promptCache"))
+    }
     guard config.compile_agent_request(
       "m1",
-      [],
-      Some({ "promptCache": Json::string(requested) }),
-    ) is Err(error) else {
-      fail("expected anthropic adapter rejection")
+      example.1,
+      Some({ "promptCache": Json::string("always") }),
+    ) is Err(invalid) else {
+      fail("expected invalid prompt cache option rejection")
     }
-    assert_eq(error.category, "invalid_request")
-    assert_eq(error.provider_code, Some("unsupported_promptCache"))
+    assert_eq(invalid.category, "invalid_request")
+    assert_eq(invalid.provider_code, Some("invalid_promptCache"))
   }
 }
 
