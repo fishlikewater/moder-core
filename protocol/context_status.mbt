@@ -31,46 +31,54 @@ fn context_window_values(model : @model.ProviderModel) -> (Int, Int, Int) {
   (model.context_window, effective, reserved)
 }
 
-pub fn current_session_budget(
-  provider_id : String,
-  model_id : String,
-  model : @model.ProviderModel?,
-  latest : Json,
-) -> Json {
-  let original = match latest {
-    Object(map) => map.copy()
-    _ => Map([])
-  }
-  let expected = context_identity(provider_id, model_id)
-  let old_identity = status_string_field(original, "measurementModel")
-  let has_measurement_identity = match original.get("measurementModel") {
+fn status_has_string_field(obj_map : Map[String, Json], key : String) -> Bool {
+  match obj_map.get(key) {
     Some(String(_)) => true
     _ => false
   }
-  let has_accounting_flag = match original.get("accountingComplete") {
+}
+
+fn status_has_bool_field(obj_map : Map[String, Json], key : String) -> Bool {
+  match obj_map.get(key) {
     Some(True) | Some(False) => true
     _ => false
   }
-  let accounting_complete = match original.get("accountingComplete") {
-    Some(True) => true
-    _ => false
+}
+
+fn snapshot_owner(fields : Map[String, Json]) -> String? {
+  match fields.get("snapshotModel") {
+    Some(String(identity)) =>
+      if identity.is_empty() { None } else { Some(identity) }
+    Some(_) => None
+    None =>
+      match fields.get("measurementModel") {
+        Some(String(identity)) =>
+          if identity.is_empty() { None } else { Some(identity) }
+        _ => None
+      }
   }
-  let is_legacy_snapshot = !has_measurement_identity || !has_accounting_flag
-  if old_identity == expected && !old_identity.is_empty() && !is_legacy_snapshot {
-    return Json::object(original)
+}
+
+fn status_remaining(window : Int, effective : Int, used : Int) -> Int {
+  if window <= 0 {
+    0
+  } else {
+    let remaining = effective - used
+    if remaining > 0 { remaining } else { 0 }
   }
-  let original_source = status_string_field(original, "source")
-  let original_measurement_source = status_string_field(
-    original,
-    "measurementSource",
-  )
-  let mut old_measured = status_int_field(original, "measuredPromptTokens")
-  if old_measured <= 0 && original_measurement_source.is_empty() &&
-    original_source == "provider-usage" {
-    old_measured = status_int_field(original, "usedTokens")
+}
+
+fn ensure_image_accounting_source(projected : Map[String, Json]) -> Unit {
+  if status_string_field(projected, "imageAccountingSource").is_empty() {
+    projected.set("imageAccountingSource", Json::string("none"))
   }
-  let old_calibration_delta = status_int_field(original, "calibrationDeltaTokens")
-  let old_profile = status_string_field(original, "counterProfile")
+}
+
+fn project_current_model(
+  projected : Map[String, Json],
+  model : @model.ProviderModel?,
+  old_profile : String,
+) -> (Int, Int, String) {
   let (window, effective, reserved) = match model {
     Some(value) => context_window_values(value)
     None => (0, 0, 0)
@@ -94,7 +102,6 @@ pub fn current_session_budget(
       }
     None => "generic-fallback"
   }
-  let projected = original.copy()
   projected.set("windowTokens", @model.json_int(window))
   projected.set("effectiveWindowTokens", @model.json_int(effective))
   projected.set("reservedOutputTokens", @model.json_int(reserved))
@@ -104,6 +111,137 @@ pub fn current_session_budget(
   )
   projected.set("counterProfile", Json::string(current_profile))
   projected.set("counterSource", Json::string(current_counter_source))
+  (window, effective, current_profile)
+}
+
+fn complete_snapshot_projection(
+  projected : Map[String, Json],
+  expected : String,
+  window : Int,
+  effective : Int,
+) -> Json? {
+  let measurement_source = status_string_field(projected, "measurementSource")
+  let measurement_model = status_string_field(projected, "measurementModel")
+  let estimated_prompt = status_int_field(projected, "estimatedPromptTokens")
+  let measured = status_int_field(projected, "measuredPromptTokens")
+  let incremental = status_int_field(projected, "incrementalTokens")
+  let calibration = status_int_field(projected, "calibrationDeltaTokens")
+  if measurement_source == "provider-usage" {
+    if measurement_model != expected || measurement_model.is_empty() ||
+      measured <= 0 || incremental < 0 {
+      return None
+    }
+    let used = measured + incremental
+    let remaining = status_remaining(window, effective, used)
+    projected.set("usedTokens", @model.json_int(used))
+    projected.set("remainingTokens", @model.json_int(remaining))
+    projected.set("nextRequestBudgetTokens", @model.json_int(remaining))
+    projected.set("measuredPromptTokens", @model.json_int(measured))
+    projected.set("incrementalTokens", @model.json_int(incremental))
+    projected.set("calibrationDeltaTokens", @model.json_int(calibration))
+    projected.set("measurementSource", Json::string("provider-usage"))
+    projected.set("measurementModel", Json::string(expected))
+    projected.set(
+      "source",
+      Json::string(if window > 0 { "provider-usage" } else { "unknown" }),
+    )
+    projected.set("accountingComplete", Json::boolean(true))
+    projected.set("estimated", Json::boolean(incremental > 0))
+    ensure_image_accounting_source(projected)
+    return Some(Json::object(projected))
+  }
+  if measurement_source == "none" {
+    if !measurement_model.is_empty() || measured != 0 || incremental != 0 ||
+      calibration != 0 || estimated_prompt < 0 {
+      return None
+    }
+    let used = estimated_prompt
+    let remaining = status_remaining(window, effective, used)
+    projected.set("usedTokens", @model.json_int(used))
+    projected.set("remainingTokens", @model.json_int(remaining))
+    projected.set("nextRequestBudgetTokens", @model.json_int(remaining))
+    projected.set("measuredPromptTokens", @model.json_int(0))
+    projected.set("incrementalTokens", @model.json_int(0))
+    projected.set("calibrationDeltaTokens", @model.json_int(0))
+    projected.set("measurementSource", Json::string("none"))
+    projected.set("measurementModel", Json::string(""))
+    projected.set(
+      "source",
+      Json::string(if window > 0 { "core-estimate" } else { "unknown" }),
+    )
+    projected.set("accountingComplete", Json::boolean(true))
+    projected.set("estimated", Json::boolean(true))
+    ensure_image_accounting_source(projected)
+    return Some(Json::object(projected))
+  }
+  None
+}
+
+fn incomplete_session_projection(
+  projected : Map[String, Json],
+  measurement_source : String,
+  old_identity : String,
+  old_measured : Int,
+  old_calibration_delta : Int,
+) -> Json {
+  if measurement_source != "none" {
+    return stale_session_projection(
+      projected,
+      old_identity,
+      old_measured,
+      old_calibration_delta,
+    )
+  }
+  projected.set("usedTokens", @model.json_int(0))
+  projected.set("remainingTokens", @model.json_int(0))
+  projected.set("nextRequestBudgetTokens", @model.json_int(0))
+  projected.set("incrementalTokens", @model.json_int(0))
+  projected.set("measuredPromptTokens", @model.json_int(0))
+  projected.set("calibrationDeltaTokens", @model.json_int(0))
+  projected.set("measurementSource", Json::string("none"))
+  projected.set("measurementModel", Json::string(""))
+  projected.set("source", Json::string("unknown"))
+  projected.set("accountingComplete", Json::boolean(false))
+  projected.set("estimated", Json::boolean(true))
+  ensure_image_accounting_source(projected)
+  Json::object(projected)
+}
+
+pub fn current_session_budget(
+  provider_id : String,
+  model_id : String,
+  model : @model.ProviderModel?,
+  latest : Json,
+) -> Json {
+  let original = match latest {
+    Object(map) => map.copy()
+    _ => Map([])
+  }
+  let expected = context_identity(provider_id, model_id)
+  let old_identity = status_string_field(original, "measurementModel")
+  let original_source = status_string_field(original, "source")
+  let original_measurement_source = status_string_field(
+    original,
+    "measurementSource",
+  )
+  let mut old_measured = status_int_field(original, "measuredPromptTokens")
+  if old_measured <= 0 && original_measurement_source.is_empty() &&
+    original_source == "provider-usage" {
+    old_measured = status_int_field(original, "usedTokens")
+  }
+  let old_calibration_delta = status_int_field(original, "calibrationDeltaTokens")
+  let old_profile = status_string_field(original, "counterProfile")
+  let projected = original.copy()
+  let (window, effective, current_profile) = project_current_model(
+    projected,
+    model,
+    old_profile,
+  )
+  let is_legacy_snapshot = !status_has_string_field(
+    original,
+    "measurementModel",
+  ) ||
+    !status_has_bool_field(original, "accountingComplete")
   if is_legacy_snapshot {
     return stale_session_projection(
       projected,
@@ -112,7 +250,22 @@ pub fn current_session_budget(
       old_calibration_delta,
     )
   }
-  if !old_identity.is_empty() {
+  let owner = snapshot_owner(original)
+  match owner {
+    Some(value) => projected.set("snapshotModel", Json::string(value))
+    None => ()
+  }
+  let model_available = match model {
+    Some(_) => true
+    None => false
+  }
+  let owner_matches = match owner {
+    Some(value) => model_available && value == expected
+    None => false
+  }
+  let profile_matches = !old_profile.is_empty() &&
+    old_profile == current_profile
+  if !owner_matches || !profile_matches {
     return stale_session_projection(
       projected,
       old_identity,
@@ -120,71 +273,29 @@ pub fn current_session_budget(
       old_calibration_delta,
     )
   }
-  if old_profile.is_empty() || old_profile != current_profile {
-    let mismatch = stale_session_projection(
+  let accounting_complete = match original.get("accountingComplete") {
+    Some(True) => true
+    _ => false
+  }
+  if !accounting_complete {
+    return incomplete_session_projection(
       projected,
-      "",
+      original_measurement_source,
+      old_identity,
       old_measured,
       old_calibration_delta,
     )
-    return mismatch
   }
-  if !accounting_complete {
-    projected.set("usedTokens", @model.json_int(0))
-    projected.set("remainingTokens", @model.json_int(0))
-    projected.set("nextRequestBudgetTokens", @model.json_int(0))
-    projected.set("incrementalTokens", @model.json_int(0))
-    projected.set("measuredPromptTokens", @model.json_int(0))
-    projected.set("calibrationDeltaTokens", @model.json_int(0))
-    projected.set(
-      "measurementSource",
-      Json::string(if original_measurement_source.is_empty() {
-        "none"
-      } else {
-        original_measurement_source
-      }),
-    )
-    projected.set("measurementModel", Json::string(""))
-    projected.set("source", Json::string("unknown"))
-    projected.set("accountingComplete", Json::boolean(false))
-    projected.set("estimated", Json::boolean(true))
-    if status_string_field(projected, "imageAccountingSource").is_empty() {
-      projected.set("imageAccountingSource", Json::string("none"))
-    }
-    return Json::object(projected)
+  match complete_snapshot_projection(projected, expected, window, effective) {
+    Some(value) => value
+    None =>
+      stale_session_projection(
+        projected,
+        old_identity,
+        old_measured,
+        old_calibration_delta,
+      )
   }
-  let used = status_int_field(original, "usedTokens")
-  let remaining = if window > 0 {
-    let bounded = effective - used
-    if bounded > 0 { bounded } else { 0 }
-  } else {
-    0
-  }
-  projected.set("usedTokens", @model.json_int(used))
-  projected.set("remainingTokens", @model.json_int(remaining))
-  projected.set("nextRequestBudgetTokens", @model.json_int(remaining))
-  projected.set("measurementModel", Json::string(""))
-  projected.set("measuredPromptTokens", @model.json_int(0))
-  projected.set("incrementalTokens", @model.json_int(0))
-  projected.set("calibrationDeltaTokens", @model.json_int(0))
-  projected.set(
-    "measurementSource",
-    Json::string(if original_measurement_source.is_empty() {
-      "none"
-    } else {
-      original_measurement_source
-    }),
-  )
-  projected.set(
-    "source",
-    Json::string(if window > 0 { "core-estimate" } else { "unknown" }),
-  )
-  projected.set("accountingComplete", Json::boolean(true))
-  projected.set("estimated", Json::boolean(true))
-  if status_string_field(projected, "imageAccountingSource").is_empty() {
-    projected.set("imageAccountingSource", Json::string("none"))
-  }
-  Json::object(projected)
 }
 
 fn stale_session_projection(
@@ -207,9 +318,7 @@ fn stale_session_projection(
   projected.set("source", Json::string("unknown"))
   projected.set("accountingComplete", Json::boolean(false))
   projected.set("estimated", Json::boolean(true))
-  if status_string_field(projected, "imageAccountingSource").is_empty() {
-    projected.set("imageAccountingSource", Json::string("none"))
-  }
+  ensure_image_accounting_source(projected)
   Json::object(projected)
 }
 
@@ -282,10 +391,8 @@ fn snapshot_identity_matches(
   fields : Map[String, Json],
   expected : String,
 ) -> Bool {
-  match fields.get("measurementModel") {
-    Some(String(identity)) if identity == expected => true
-    Some(String(identity)) if identity.is_empty() =>
-      status_string_field(fields, "measurementSource") == "none"
-    _ => false
+  match snapshot_owner(fields) {
+    Some(identity) => identity == expected
+    None => false
   }
 }

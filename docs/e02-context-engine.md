@@ -22,6 +22,13 @@ fixtures 与已发布 v0.1.10 Core 仍可解析和互通。
 | 增量估算 | `estimatedPromptTokens`、`incrementalTokens`、`counterProfile`、`counterSource` | `estimatedPromptTokens` 是当前 system、tool、history、image 的本地估算总和；`incrementalTokens = max(0, estimatedPromptTokens - 锚点时的本地估算)`。 |
 | 下次可用预算 | `nextRequestBudgetTokens`、`accountingComplete` | 仅在窗口已知且账本完整时等于 `remainingTokens = max(0, effectiveWindowTokens - usedTokens)`；否则为 0，不能把缺测当成预算充足。 |
 
+`snapshotModel` 记录这份预算快照归属的 `providerId/modelId`，新生成的快照总会写出。
+它独立于只表示完整 Provider 实测锚点的 `measurementModel`：压缩提交后实测锚点被清空
+（`measurementModel=""`、`measurementSource=none`），但压缩后的本地估算仍保留
+`snapshotModel`，所以切换到其他模型时不能把这份纯估算当成新模型的完整账本。
+旧帧缺少 `snapshotModel` 仍可解析；读取旧快照时只有非空 `measurementModel` 可作为
+归属兼容回退，没有可证明归属的纯估算快照按 `stale` 处理，不猜测模型身份。
+
 有完整 Provider 锚点时，`usedTokens = measuredPromptTokens + incrementalTokens`，
 `calibrationDeltaTokens = measuredPromptTokens - 锚点时的本地估算`；增量大于 0
 时 `estimated=true`，再次收到完整 Provider usage 后重新锚定并将增量归零。
@@ -128,10 +135,20 @@ usage 到达后重锚定；工具调用、工具结果和后续助手消息只�
   的最新快照为准，不发送已丢弃的旧历史。
 
 `session/get` 从最新的 `usage/updated` 或 `summary` 读取 context，并按当前会话
-模型投影。模型或 Provider 改变后，旧快照被标为 `measurementSource=stale`、
-`source=unknown`、`accountingComplete=false`，不沿用旧模型的窗口或剩余量；
-下一回合按新模型和档位重建。未知窗口始终 `windowSource=unknown`、
-`source=unknown`、剩余量为 0。
+模型配置投影，不直接复用历史窗口值。窗口、输出预留和计数档位变化时会重新判断：
+
+- 同一 `snapshotModel` 且计数档位一致时，保留完整 Provider 实测或压缩后的纯估算，
+  只用当前 `contextWindow`/`maxOutput` 重算 `effectiveWindowTokens`、`remainingTokens`
+  与 `nextRequestBudgetTokens`；窗口变为未知时保留估算或实测的逻辑用量，但剩余量
+  归零且 `source=unknown`。
+- `snapshotModel` 与当前 Provider/模型不匹配、计数档位变化或当前模型配置不可用时，
+  旧快照被标为 `measurementSource=stale`、`source=unknown`、
+  `accountingComplete=false`，`usedTokens`/`remainingTokens`/`nextRequestBudgetTokens`
+  归零，不沿用旧模型或旧档位的预算；下一回合按当前模型和档位重建。
+- 压缩后的纯估算虽然 `measurementModel=""`、`measurementSource=none`，仍携带原
+  `snapshotModel`；切换到同档位模型也必须转为 `stale`，不会把旧压缩估算算作新模型预算。
+
+未知窗口始终 `windowSource=unknown`、`source=unknown`、剩余量为 0。
 
 ## 复跑与解释边界
 
@@ -152,7 +169,8 @@ node --test scripts/test/context-engine.test.mjs scripts/test/generate-mbp.test.
 `scripts/test/context-engine.test.mjs` 对 `dist/<platform>-<arch>/moder-core[.exe]`
 执行真实 CLI 和本地环回 Provider 场景，缺少二进制会显式失败而不是跳过。固定
 场景覆盖 `text-profiles`、`image-detail`、`model-switch-unknown`、`cache-hit`、
-`tool-turn-incremental`、`manual-compaction`，并核对实际发出的请求帧、Providers
+`tool-turn-incremental`、`manual-compaction`、`config-reconfigure`、
+`post-compaction-switch`，并核对实际发出的请求帧、Providers
 usage、`usage/updated`、`session/get`、`session/compact` 与 `summary` 的字段关系。
 测试还验证非法 `tokenCounter`、非法 `detail`、损坏图片字节回退和旧字段兼容。
 

@@ -141,6 +141,7 @@ export type Schema_contextBudget = {
   "counterProfile"?: "generic-v1" | "compact-v1" | "dense-v1";
   "counterSource"?: "model-profile" | "generic-fallback";
   "measurementModel"?: string;
+  "snapshotModel"?: string;
   "estimatedPromptTokens"?: Schema_count;
   "measuredPromptTokens"?: Schema_count;
   "incrementalTokens"?: Schema_count;

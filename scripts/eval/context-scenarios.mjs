@@ -14,6 +14,8 @@ export const CONTEXT_SCENARIO_IDS = Object.freeze([
   "cache-hit",
   "tool-turn-incremental",
   "manual-compaction",
+  "config-reconfigure",
+  "post-compaction-switch",
 ]);
 
 const PROVIDER_ID = "e02-loopback";
@@ -99,6 +101,13 @@ const MODELS = Object.freeze([
     maxOutput: 1024,
     capabilities: ["text", "tools", "vision"],
     tokenCounter: "dense-v1",
+  },
+  {
+    id: "ctx-generic-small",
+    contextWindow: 4096,
+    maxOutput: 256,
+    capabilities: ["text", "tools", "vision"],
+    tokenCounter: "generic-v1",
   },
 ]);
 
@@ -219,6 +228,11 @@ export function assertContextContract(context, label = "context") {
     `${label}.measurementModel`,
   );
   ensure(
+    typeof value.snapshotModel === "string" && value.snapshotModel.length > 0,
+    "invalid_context_contract",
+    `${label}.snapshotModel`,
+  );
+  ensure(
     value.estimatedPromptTokens ===
       value.systemTokens + value.toolTokens + value.historyTokens + value.imageTokens,
     "invalid_context_contract",
@@ -284,6 +298,7 @@ export function assertContextContract(context, label = "context") {
     const localAtAnchor = value.estimatedPromptTokens - value.incrementalTokens;
     ensure(
       value.measurementModel.length > 0 &&
+        value.snapshotModel === value.measurementModel &&
         value.measuredPromptTokens > 0 &&
         value.usedTokens === value.measuredPromptTokens + value.incrementalTokens &&
         value.estimated === (value.incrementalTokens > 0) &&
@@ -1560,6 +1575,218 @@ function compactionScenario() {
   };
 }
 
+function configReconfigureScenario() {
+  const script = [
+    {
+      text: "E02 配置刷新回复。",
+      finishReason: "stop",
+      usage: { inputTokens: 1000, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+  ];
+  return {
+    script,
+    async drive({ client, events, provider, timeoutMs }) {
+      const sessionId = "sess_e02_config_reconfigure";
+      await createSession(client, sessionId, "ctx-generic");
+      const turnId = await runTurn(
+        client,
+        events,
+        sessionId,
+        { text: "E02 配置刷新前请求" },
+        timeoutMs,
+      );
+      const before = assertUsageContext(
+        usageContextFor(events, sessionId, turnId),
+        {
+          measurementSource: "provider-usage",
+          measurementModel: `${PROVIDER_ID}/ctx-generic`,
+          measuredPromptTokens: 1000,
+          windowTokens: 8192,
+          windowSource: "configured",
+          accountingComplete: true,
+        },
+        "reconfigure.before",
+      );
+      deepEqualContext(
+        await getContext(client, sessionId),
+        before,
+        "reconfigure_before_get_mismatch",
+      );
+      const reconfigured = await client.request("config/providers/set", {
+        providers: [{
+          id: PROVIDER_ID,
+          kind: "openai-compatible",
+          baseUrl: provider.baseUrl,
+          apiKey: "sk-e02-synthetic-loopback",
+          models: MODELS.map((model) => (
+            model.id === "ctx-generic"
+              ? { ...model, contextWindow: 0, tokenCounter: "dense-v1" }
+              : model
+          )),
+        }],
+      });
+      ensure(
+        reconfigured?.applied === true && reconfigured.providers?.includes(PROVIDER_ID),
+        "reconfigure_apply_failed",
+      );
+      const observed = assertContextContract(
+        await getContext(client, sessionId),
+        "reconfigure.after",
+      );
+      ensure(
+        observed.windowTokens === 0 &&
+          observed.effectiveWindowTokens === 0 &&
+          observed.windowSource === "unknown" &&
+          observed.nextRequestBudgetTokens === 0 &&
+          observed.remainingTokens === 0,
+        "reconfigure_window_not_refreshed",
+        JSON.stringify(observed),
+      );
+      ensure(
+        observed.counterProfile === "dense-v1" &&
+          observed.counterSource === "model-profile",
+        "reconfigure_counter_not_refreshed",
+        JSON.stringify(observed),
+      );
+      ensure(
+        observed.measurementSource === "stale" &&
+          observed.measurementModel === `${PROVIDER_ID}/ctx-generic` &&
+          observed.measuredPromptTokens === 1000 &&
+          observed.calibrationDeltaTokens === before.calibrationDeltaTokens &&
+          observed.accountingComplete === false &&
+          observed.usedTokens === 0 &&
+          observed.source === "unknown",
+        "reconfigure_old_profile_not_stale",
+        JSON.stringify(observed),
+      );
+      ensure(
+        observed.snapshotModel === `${PROVIDER_ID}/ctx-generic`,
+        "reconfigure_snapshot_owner_missing",
+        JSON.stringify(observed),
+      );
+      ensure(provider.received === 1, "reconfigure_request_count_mismatch");
+      return {
+        requestCount: provider.received,
+        windowTokens: observed.windowTokens,
+        windowSource: observed.windowSource,
+        counterProfile: observed.counterProfile,
+        measurementSource: observed.measurementSource,
+        accountingComplete: observed.accountingComplete,
+        nextRequestBudgetTokens: observed.nextRequestBudgetTokens,
+        snapshotModel: observed.snapshotModel,
+      };
+    },
+  };
+}
+
+function postCompactionSwitchScenario() {
+  const script = [
+    {
+      text: "E02 压缩前回复。",
+      finishReason: "stop",
+      usage: { inputTokens: 1000, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+    {
+      text: COMPACT_SUMMARY,
+      finishReason: "stop",
+      usage: { inputTokens: 850, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+  ];
+  return {
+    script,
+    async drive({ client, events, provider, timeoutMs }) {
+      const sessionId = "sess_e02_post_compaction_switch";
+      await createSession(client, sessionId, "ctx-generic");
+      await runTurn(client, events, sessionId, { text: COMPACT_INPUT }, timeoutMs);
+      const compacted = await client.request("session/compact", { sessionId });
+      ensure(
+        compacted?.compacted === true &&
+          Number.isSafeInteger(compacted.summarySeq) &&
+          compacted.summarySeq > 0 &&
+          Number.isSafeInteger(compacted.droppedBeforeSeq) &&
+          compacted.droppedBeforeSeq > 0,
+        "post_compaction_result_invalid",
+      );
+      const compactContext = assertUsageContext(
+        compacted.context,
+        {
+          measurementSource: "none",
+          measurementModel: "",
+          accountingComplete: true,
+          counterProfile: "generic-v1",
+          counterSource: "model-profile",
+          windowTokens: 8192,
+          source: "core-estimate",
+          estimated: true,
+        },
+        "post_compaction.compact.context",
+      );
+      ensure(
+        compactContext.usedTokens === compactContext.estimatedPromptTokens &&
+          compactContext.usedTokens > 0,
+        "post_compaction_estimate_missing",
+      );
+      deepEqualContext(
+        await getContext(client, sessionId),
+        compactContext,
+        "post_compaction_get_mismatch",
+      );
+      const setB = await client.request("session/setModel", {
+        sessionId,
+        providerId: PROVIDER_ID,
+        modelId: "ctx-generic-small",
+      });
+      ensure(setB?.model?.modelId === "ctx-generic-small", "set_model_b_failed");
+      const projected = assertContextContract(
+        await getContext(client, sessionId),
+        "post_compaction.switch.context",
+      );
+      ensure(
+        projected.windowTokens === 4096 &&
+          projected.effectiveWindowTokens === 3840 &&
+          projected.reservedOutputTokens === 256 &&
+          projected.windowSource === "configured",
+        "post_compaction_switch_window_mismatch",
+        JSON.stringify(projected),
+      );
+      ensure(
+        projected.measurementSource === "stale" &&
+          projected.accountingComplete === false &&
+          projected.usedTokens === 0 &&
+          projected.remainingTokens === 0 &&
+          projected.nextRequestBudgetTokens === 0 &&
+          projected.source === "unknown" &&
+          projected.estimated === true,
+        "post_compaction_estimate_leaked_into_switch",
+        JSON.stringify(projected),
+      );
+      ensure(
+        projected.counterProfile === "generic-v1" &&
+          projected.counterSource === "model-profile" &&
+          projected.measurementModel === "" &&
+          projected.measuredPromptTokens === 0 &&
+          projected.calibrationDeltaTokens === 0,
+        "post_compaction_switch_stale_fields_mismatch",
+        JSON.stringify(projected),
+      );
+      ensure(
+        projected.snapshotModel === `${PROVIDER_ID}/ctx-generic`,
+        "post_compaction_snapshot_owner_missing",
+        JSON.stringify(projected),
+      );
+      ensure(provider.received === 2, "post_compaction_switch_request_count_mismatch");
+      return {
+        requestCount: provider.received,
+        windowTokens: projected.windowTokens,
+        measurementSource: projected.measurementSource,
+        accountingComplete: projected.accountingComplete,
+        nextRequestBudgetTokens: projected.nextRequestBudgetTokens,
+        snapshotModel: projected.snapshotModel,
+      };
+    },
+  };
+}
+
 const SCENARIOS = Object.freeze({
   "text-profiles": textScenario,
   "image-detail": imageScenario,
@@ -1567,6 +1794,8 @@ const SCENARIOS = Object.freeze({
   "cache-hit": cacheScenario,
   "tool-turn-incremental": toolScenario,
   "manual-compaction": compactionScenario,
+  "config-reconfigure": configReconfigureScenario,
+  "post-compaction-switch": postCompactionSwitchScenario,
 });
 
 async function shutdownCore(client, exitState, exitPromise) {

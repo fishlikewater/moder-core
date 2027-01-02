@@ -260,6 +260,7 @@ async test "golden fixtures include job recovery and calibrated context budgets"
     counter_profile: "generic-v1",
     counter_source: "generic-fallback",
     measurement_model: "",
+    snapshot_model: "",
     estimated_prompt_tokens: local_estimate_tokens.to_int(),
     measured_prompt_tokens: 0,
     incremental_tokens: 0,

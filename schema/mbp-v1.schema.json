@@ -820,7 +820,7 @@
       "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] },
       "windowSource": { "enum": ["configured", "unknown"] }, "measurementSource": { "enum": ["provider-usage", "none", "stale"] },
       "counterProfile": { "enum": ["generic-v1", "compact-v1", "dense-v1"] }, "counterSource": { "enum": ["model-profile", "generic-fallback"] },
-      "measurementModel": { "type": "string" }, "estimatedPromptTokens": { "$ref": "#/$defs/count" },
+      "measurementModel": { "type": "string" }, "snapshotModel": { "type": "string" }, "estimatedPromptTokens": { "$ref": "#/$defs/count" },
       "measuredPromptTokens": { "$ref": "#/$defs/count" }, "incrementalTokens": { "$ref": "#/$defs/count" },
       "calibrationDeltaTokens": { "type": "integer" }, "nextRequestBudgetTokens": { "$ref": "#/$defs/count" },
       "imageAccountingSource": { "enum": ["resolution-detail", "bytes-fallback", "mixed", "none"] }, "accountingComplete": { "type": "boolean" }

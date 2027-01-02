@@ -57,6 +57,7 @@ fn post_compaction_budget(
 }
 
 fn cs_snapshot(
+  owner : String,
   identity : String,
   source : String,
   measurement_source : String,
@@ -79,6 +80,7 @@ fn cs_snapshot(
     ("source", Json::string(source)),
     ("measurementSource", Json::string(measurement_source)),
     ("measurementModel", Json::string(identity)),
+    ("snapshotModel", Json::string(owner)),
     ("counterProfile", Json::string(profile)),
     ("counterSource", Json::string("model-profile")),
     ("accountingComplete", Json::boolean(accounting_complete)),
@@ -92,6 +94,7 @@ test "current session budget keeps current measurement and pure estimates distin
   let compact = cs_model("m1", 8192, 1024, "compact-v1", true)
   let dense = cs_model("m1", 8192, 1024, "dense-v1", true)
   let measured = cs_snapshot(
+    "p1/m1",
     "p1/m1",
     "provider-usage",
     "provider-usage",
@@ -170,6 +173,7 @@ test "current session budget keeps current measurement and pure estimates distin
   @test.assert_eq(json_string_field(stale, "source"), "unknown")
 
   let pure = cs_snapshot(
+    "p1/m1",
     "",
     "core-estimate",
     "none",
@@ -210,6 +214,7 @@ test "current session budget keeps current measurement and pure estimates distin
   @test.assert_eq(json_string_field(switched, "measurementModel"), "")
 
   let incomplete = cs_snapshot(
+    "p1/m1",
     "",
     "unknown",
     "none",
@@ -236,6 +241,202 @@ test "current session budget keeps current measurement and pure estimates distin
   )
   @test.assert_eq(cs_json_int(incomplete_same, "usedTokens"), 0)
   @test.assert_eq(json_string_field(incomplete_same, "source"), "unknown")
+}
+
+test "current session budget reprojects current window and invalidates a changed counter profile" {
+  let measured = cs_snapshot(
+    "p1/m1",
+    "p1/m1",
+    "provider-usage",
+    "provider-usage",
+    "generic-v1",
+    true,
+    1000,
+    1000,
+    35,
+  )
+  let unknown_model = cs_model("m1", 0, 512, "generic-v1", true)
+  let unknown_window = current_session_budget(
+    "p1",
+    "m1",
+    Some(unknown_model),
+    measured,
+  )
+  @test.assert_eq(cs_json_int(unknown_window, "windowTokens"), 0)
+  @test.assert_eq(cs_json_int(unknown_window, "effectiveWindowTokens"), 0)
+  @test.assert_eq(cs_json_int(unknown_window, "reservedOutputTokens"), 512)
+  @test.assert_eq(cs_json_int(unknown_window, "usedTokens"), 1000)
+  @test.assert_eq(cs_json_int(unknown_window, "remainingTokens"), 0)
+  @test.assert_eq(cs_json_int(unknown_window, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(
+    json_string_field(unknown_window, "windowSource"),
+    "unknown",
+  )
+  @test.assert_eq(json_string_field(unknown_window, "source"), "unknown")
+  @test.assert_eq(
+    json_string_field(unknown_window, "measurementSource"),
+    "provider-usage",
+  )
+  @test.assert_eq(
+    json_string_field(unknown_window, "snapshotModel"),
+    "p1/m1",
+  )
+  @test.assert_eq(
+    json_field(unknown_window, "accountingComplete"),
+    Json::boolean(true),
+  )
+
+  let expanded_model = cs_model("m1", 16384, 1024, "generic-v1", true)
+  let expanded = current_session_budget(
+    "p1",
+    "m1",
+    Some(expanded_model),
+    measured,
+  )
+  @test.assert_eq(cs_json_int(expanded, "windowTokens"), 16384)
+  @test.assert_eq(cs_json_int(expanded, "effectiveWindowTokens"), 15360)
+  @test.assert_eq(cs_json_int(expanded, "reservedOutputTokens"), 1024)
+  @test.assert_eq(cs_json_int(expanded, "usedTokens"), 1000)
+  @test.assert_eq(cs_json_int(expanded, "remainingTokens"), 14360)
+  @test.assert_eq(cs_json_int(expanded, "nextRequestBudgetTokens"), 14360)
+  @test.assert_eq(json_string_field(expanded, "source"), "provider-usage")
+  @test.assert_eq(
+    json_string_field(expanded, "measurementSource"),
+    "provider-usage",
+  )
+
+  let dense_model = cs_model("m1", 0, 512, "dense-v1", true)
+  let dense = current_session_budget("p1", "m1", Some(dense_model), measured)
+  @test.assert_eq(cs_json_int(dense, "windowTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "effectiveWindowTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "remainingTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "incrementalTokens"), 0)
+  @test.assert_eq(cs_json_int(dense, "measuredPromptTokens"), 1000)
+  @test.assert_eq(cs_json_int(dense, "calibrationDeltaTokens"), 35)
+  @test.assert_eq(json_string_field(dense, "counterProfile"), "dense-v1")
+  @test.assert_eq(json_string_field(dense, "counterSource"), "model-profile")
+  @test.assert_eq(json_string_field(dense, "snapshotModel"), "p1/m1")
+  @test.assert_eq(json_string_field(dense, "measurementModel"), "p1/m1")
+  @test.assert_eq(json_string_field(dense, "measurementSource"), "stale")
+  @test.assert_eq(json_string_field(dense, "source"), "unknown")
+  @test.assert_eq(
+    json_field(dense, "accountingComplete"),
+    Json::boolean(false),
+  )
+}
+
+test "snapshot ownership survives compaction and rejects same profile model switches" {
+  let model_a = cs_model("m1", 8192, 512, "generic-v1", true)
+  let measured = cs_snapshot(
+    "p1/m1",
+    "p1/m1",
+    "provider-usage",
+    "provider-usage",
+    "generic-v1",
+    true,
+    1000,
+    1000,
+    35,
+  )
+  let pure = cs_snapshot(
+    "p1/m1",
+    "",
+    "core-estimate",
+    "none",
+    "generic-v1",
+    true,
+    700,
+    0,
+    0,
+  )
+  let same = current_session_budget("p1", "m1", Some(model_a), pure)
+  @test.assert_eq(json_string_field(same, "snapshotModel"), "p1/m1")
+  @test.assert_eq(json_string_field(same, "measurementModel"), "")
+  @test.assert_eq(json_string_field(same, "measurementSource"), "none")
+  @test.assert_eq(cs_json_int(same, "usedTokens"), 700)
+  @test.assert_eq(cs_json_int(same, "remainingTokens"), 6980)
+  @test.assert_eq(cs_json_int(same, "nextRequestBudgetTokens"), 6980)
+  @test.assert_eq(json_string_field(same, "source"), "core-estimate")
+  @test.assert_eq(json_field(same, "accountingComplete"), Json::boolean(true))
+
+  let resized_a = cs_model("m1", 4096, 256, "generic-v1", true)
+  let resized = current_session_budget("p1", "m1", Some(resized_a), pure)
+  @test.assert_eq(cs_json_int(resized, "windowTokens"), 4096)
+  @test.assert_eq(cs_json_int(resized, "effectiveWindowTokens"), 3840)
+  @test.assert_eq(cs_json_int(resized, "usedTokens"), 700)
+  @test.assert_eq(cs_json_int(resized, "remainingTokens"), 3140)
+  @test.assert_eq(cs_json_int(resized, "nextRequestBudgetTokens"), 3140)
+  @test.assert_eq(json_string_field(resized, "measurementSource"), "none")
+  @test.assert_eq(json_string_field(resized, "source"), "core-estimate")
+  @test.assert_eq(json_field(resized, "accountingComplete"), Json::boolean(true))
+
+  let model_b = cs_model("m2", 4096, 256, "generic-v1", true)
+  let switched = current_session_budget("p1", "m2", Some(model_b), pure)
+  @test.assert_eq(cs_json_int(switched, "windowTokens"), 4096)
+  @test.assert_eq(cs_json_int(switched, "effectiveWindowTokens"), 3840)
+  @test.assert_eq(cs_json_int(switched, "reservedOutputTokens"), 256)
+  @test.assert_eq(cs_json_int(switched, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(switched, "remainingTokens"), 0)
+  @test.assert_eq(cs_json_int(switched, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(json_string_field(switched, "counterProfile"), "generic-v1")
+  @test.assert_eq(
+    json_string_field(switched, "counterSource"),
+    "model-profile",
+  )
+  @test.assert_eq(json_string_field(switched, "snapshotModel"), "p1/m1")
+  @test.assert_eq(json_string_field(switched, "measurementModel"), "")
+  @test.assert_eq(json_string_field(switched, "measurementSource"), "stale")
+  @test.assert_eq(json_string_field(switched, "source"), "unknown")
+  @test.assert_eq(
+    json_field(switched, "accountingComplete"),
+    Json::boolean(false),
+  )
+
+  let unowned = match pure {
+    Object(map) => {
+      let copy = map.copy()
+      copy.remove("snapshotModel")
+      Json::object(copy)
+    }
+    _ => pure
+  }
+  let unowned_switched = current_session_budget("p1", "m1", Some(model_a), unowned)
+  @test.assert_eq(
+    json_string_field(unowned_switched, "measurementSource"),
+    "stale",
+  )
+  @test.assert_eq(cs_json_int(unowned_switched, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(unowned_switched, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(
+    json_field(unowned_switched, "accountingComplete"),
+    Json::boolean(false),
+  )
+
+  let unowned_measured = match measured {
+    Object(map) => {
+      let copy = map.copy()
+      copy.remove("snapshotModel")
+      Json::object(copy)
+    }
+    _ => measured
+  }
+  let measured_fallback = current_session_budget(
+    "p1",
+    "m1",
+    Some(cs_model("m1", 8192, 512, "generic-v1", true)),
+    unowned_measured,
+  )
+  @test.assert_eq(
+    json_string_field(measured_fallback, "measurementSource"),
+    "provider-usage",
+  )
+  @test.assert_eq(
+    json_string_field(measured_fallback, "snapshotModel"),
+    "p1/m1",
+  )
+  @test.assert_eq(cs_json_int(measured_fallback, "usedTokens"), 1000)
 }
 
 test "post compaction budget does not invent a measurement identity" {
@@ -306,6 +507,7 @@ test "post compaction budget does not invent a measurement identity" {
   )
   @test.assert_eq(json_string_field(compacted, "measurementModel"), "")
   @test.assert_eq(json_string_field(compacted, "measurementSource"), "none")
+  @test.assert_eq(json_string_field(compacted, "snapshotModel"), "p1/m1")
   @test.assert_eq(json_string_field(compacted, "source"), "core-estimate")
   @test.assert_eq(
     json_field(compacted, "accountingComplete"),
@@ -345,6 +547,7 @@ test "post compaction budget does not invent a measurement identity" {
   )
   @test.assert_eq(json_string_field(preserved, "measurementModel"), "")
   @test.assert_eq(json_string_field(preserved, "measurementSource"), "none")
+  @test.assert_eq(json_string_field(preserved, "snapshotModel"), "p1/m1")
   @test.assert_eq(
     json_field(preserved, "accountingComplete"),
     Json::boolean(true),
@@ -371,6 +574,25 @@ test "post compaction budget does not invent a measurement identity" {
   @test.assert_eq(cs_json_int(second, "toolTokens"), 300)
   @test.assert_eq(cs_json_int(second, "compressionBeforeTokens"), before)
   @test.assert_eq(cs_json_int(second, "compressionAfterTokens"), after)
+
+  let model_b = cs_model("m2", 4096, 256, "generic-v1", true)
+  let switched_baseline = post_compaction_budget(
+    "openai-compatible",
+    "p1",
+    model_b,
+    Some(compacted),
+    events,
+    "short summary",
+    4,
+  )
+  @test.assert_eq(json_string_field(switched_baseline, "snapshotModel"), "p1/m2")
+  @test.assert_eq(
+    json_field(switched_baseline, "accountingComplete"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(cs_json_int(switched_baseline, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(switched_baseline, "remainingTokens"), 0)
+  @test.assert_eq(cs_json_int(switched_baseline, "nextRequestBudgetTokens"), 0)
 
   let missing = post_compaction_budget(
     "openai-compatible",

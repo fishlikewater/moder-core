@@ -828,6 +828,7 @@ test("context engine schema keeps legacy frames valid and constrains layered met
     counterProfile: "dense-v1",
     counterSource: "model-profile",
     measurementModel: "m1",
+    snapshotModel: "p1/m1",
     estimatedPromptTokens: 1180,
     measuredPromptTokens: 1250,
     incrementalTokens: 20,
@@ -839,6 +840,9 @@ test("context engine schema keeps legacy frames valid and constrains layered met
   const budgetSchema = schema.$defs.contextBudget;
   assert.deepEqual(errorsFor(legacyBudget, budgetSchema), []);
   assert.deepEqual(errorsFor(layeredBudget, budgetSchema), []);
+  const layeredWithoutOwner = { ...layeredBudget };
+  delete layeredWithoutOwner.snapshotModel;
+  assert.deepEqual(errorsFor(layeredWithoutOwner, budgetSchema), []);
   assert.deepEqual(
     errorsFor({ ...legacyBudget, calibrationDeltaTokens: -70 }, budgetSchema),
     [],
@@ -866,6 +870,7 @@ test("context engine schema keeps legacy frames valid and constrains layered met
     ["counterSource", "provider-supplied"],
     ["imageAccountingSource", "bytes-estimate"],
     ["measurementModel", 42],
+    ["snapshotModel", 42],
     ["estimatedPromptTokens", -1],
     ["measuredPromptTokens", 1.5],
     ["incrementalTokens", "20"],

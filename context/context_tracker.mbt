@@ -383,6 +383,10 @@ pub fn ContextTracker::budget(
     counter_profile: self.profile_name,
     counter_source: self.counter_source,
     measurement_model,
+    snapshot_model: tracker_measurement_identity(
+      self.bound_provider_id,
+      model.id,
+    ),
     estimated_prompt_tokens: local_value,
     measured_prompt_tokens: measured_prompt,
     incremental_tokens: incremental,

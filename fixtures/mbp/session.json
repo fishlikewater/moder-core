@@ -604,6 +604,7 @@
             "counterProfile": "compact-v1",
             "counterSource": "model-profile",
             "measurementModel": "",
+            "snapshotModel": "p_layers/m_compact",
             "estimatedPromptTokens": 1100,
             "measuredPromptTokens": 0,
             "incrementalTokens": 0,

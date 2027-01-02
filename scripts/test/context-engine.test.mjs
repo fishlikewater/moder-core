@@ -80,6 +80,15 @@ for (const scenario of CONTEXT_SCENARIO_IDS) {
       assert.equal(result.details.requestCount, 3);
       assert.equal(result.details.unknownWindowRemainsUnknown, true);
       assert.deepEqual(result.details.models, ["ctx-generic", "ctx-unknown", "ctx-model-c"]);
+    } else if (scenario === "config-reconfigure") {
+      assert.equal(result.details.requestCount, 1);
+      assert.equal(result.details.windowTokens, 0);
+      assert.equal(result.details.windowSource, "unknown");
+      assert.equal(result.details.counterProfile, "dense-v1");
+      assert.equal(result.details.measurementSource, "stale");
+      assert.equal(result.details.accountingComplete, false);
+      assert.equal(result.details.nextRequestBudgetTokens, 0);
+      assert.equal(result.details.snapshotModel, "e02-loopback/ctx-generic");
     } else if (scenario === "cache-hit") {
       assert.equal(result.details.requestCount, 3);
       assert.equal(result.details.cachedReadTokens, 250);
@@ -95,6 +104,13 @@ for (const scenario of CONTEXT_SCENARIO_IDS) {
       assert.equal(result.details.compressionSavingsTokens > 0, true);
       assert.equal(result.details.summaryContextAccountingComplete, true);
       assert.equal(result.details.nextTurnReanchored, true);
+    } else if (scenario === "post-compaction-switch") {
+      assert.equal(result.details.requestCount, 2);
+      assert.equal(result.details.windowTokens, 4096);
+      assert.equal(result.details.measurementSource, "stale");
+      assert.equal(result.details.accountingComplete, false);
+      assert.equal(result.details.nextRequestBudgetTokens, 0);
+      assert.equal(result.details.snapshotModel, "e02-loopback/ctx-generic");
     }
   });
 }

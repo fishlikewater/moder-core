@@ -3,7 +3,7 @@
   "protocolVersion": "mbp/1",
   "schema": {
     "path": "schema/mbp-v1.schema.json",
-    "sha256": "83cdaae2baa60a1eae63d0077fbb5f1b53cd582da2e15abac7356831e3f24f65"
+    "sha256": "4edce066075f324db2ab0efeb5c7a4845ea2ddaab03b126d6e7eaaa938298892"
   },
   "fixtures": [
     {
@@ -20,7 +20,7 @@
     },
     {
       "path": "fixtures/mbp/events.json",
-      "sha256": "4136fba14f19756802f6d0edc99ac5a1a81b78117437b45f4a6882f83c0a870c"
+      "sha256": "6c1be75d88ca3c074effaaf3454a9078ac244b9111620cadca72c6c1371c1132"
     },
     {
       "path": "fixtures/mbp/goal.json",
@@ -44,7 +44,7 @@
     },
     {
       "path": "fixtures/mbp/session.json",
-      "sha256": "284f8a16433807fef8342edf0ecee4769bab422293a4c625403d537d205cdc80"
+      "sha256": "5f1ac64bae78abdbaa4cb594f1a510f9d4b5e15b86a08c475d165b853b16a9f6"
     },
     {
       "path": "fixtures/mbp/turn.json",
@@ -2535,6 +2535,7 @@
                 "counterProfile": "compact-v1",
                 "counterSource": "model-profile",
                 "measurementModel": "",
+                "snapshotModel": "p_layers/m_compact",
                 "estimatedPromptTokens": 1100,
                 "measuredPromptTokens": 0,
                 "incrementalTokens": 0,
@@ -4870,6 +4871,7 @@
                 "counterProfile": "compact-v1",
                 "counterSource": "model-profile",
                 "measurementModel": "",
+                "snapshotModel": "p_layers/m_compact",
                 "estimatedPromptTokens": 1100,
                 "measuredPromptTokens": 0,
                 "incrementalTokens": 0,
@@ -5206,6 +5208,7 @@
                 "counterProfile": "dense-v1",
                 "counterSource": "model-profile",
                 "measurementModel": "p_layers/m_dense",
+                "snapshotModel": "p_layers/m_dense",
                 "estimatedPromptTokens": 1726,
                 "measuredPromptTokens": 1200,
                 "incrementalTokens": 50,
