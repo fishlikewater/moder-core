@@ -5,7 +5,7 @@
   "source": {
     "catalogPath": "schema/mbp-catalog.json",
     "schemaPath": "schema/mbp-v1.schema.json",
-    "schemaSha256": "4edce066075f324db2ab0efeb5c7a4845ea2ddaab03b126d6e7eaaa938298892",
+    "schemaSha256": "c7d0cb3df806a49f7467c23f7f8e56ad6c0b617354072727338b6cdab2a64e5c",
     "fixtures": [
       {
         "path": "fixtures/mbp/config.json",
@@ -21,7 +21,7 @@
       },
       {
         "path": "fixtures/mbp/events.json",
-        "sha256": "6c1be75d88ca3c074effaaf3454a9078ac244b9111620cadca72c6c1371c1132"
+        "sha256": "6a2a617121dac07df60d5ea220e1b39a094951acaa961290fc2111c14861396d"
       },
       {
         "path": "fixtures/mbp/goal.json",
@@ -45,7 +45,7 @@
       },
       {
         "path": "fixtures/mbp/session.json",
-        "sha256": "5f1ac64bae78abdbaa4cb594f1a510f9d4b5e15b86a08c475d165b853b16a9f6"
+        "sha256": "f27db55365458344a4b4ce0fd04aad0afad5ce62cfa7483faa9e0e4026029d1d"
       },
       {
         "path": "fixtures/mbp/turn.json",
@@ -8152,6 +8152,10 @@
                 "counterSource": "model-profile",
                 "measurementModel": "",
                 "snapshotModel": "p_layers/m_compact",
+                "measurementProviderId": "",
+                "measurementModelId": "",
+                "snapshotProviderId": "p_layers",
+                "snapshotModelId": "m_compact",
                 "estimatedPromptTokens": 1100,
                 "measuredPromptTokens": 0,
                 "incrementalTokens": 0,
@@ -8314,6 +8318,18 @@
                 "type": "string"
               },
               "snapshotModel": {
+                "type": "string"
+              },
+              "measurementProviderId": {
+                "type": "string"
+              },
+              "measurementModelId": {
+                "type": "string"
+              },
+              "snapshotProviderId": {
+                "type": "string"
+              },
+              "snapshotModelId": {
                 "type": "string"
               },
               "estimatedPromptTokens": {
@@ -10571,6 +10587,18 @@
                                 "type": "string"
                               },
                               "snapshotModel": {
+                                "type": "string"
+                              },
+                              "measurementProviderId": {
+                                "type": "string"
+                              },
+                              "measurementModelId": {
+                                "type": "string"
+                              },
+                              "snapshotProviderId": {
+                                "type": "string"
+                              },
+                              "snapshotModelId": {
                                 "type": "string"
                               },
                               "estimatedPromptTokens": {
@@ -12875,6 +12903,18 @@
                               "snapshotModel": {
                                 "type": "string"
                               },
+                              "measurementProviderId": {
+                                "type": "string"
+                              },
+                              "measurementModelId": {
+                                "type": "string"
+                              },
+                              "snapshotProviderId": {
+                                "type": "string"
+                              },
+                              "snapshotModelId": {
+                                "type": "string"
+                              },
                               "estimatedPromptTokens": {
                                 "type": "integer",
                                 "minimum": 0
@@ -14359,6 +14399,18 @@
                 "type": "string"
               },
               "snapshotModel": {
+                "type": "string"
+              },
+              "measurementProviderId": {
+                "type": "string"
+              },
+              "measurementModelId": {
+                "type": "string"
+              },
+              "snapshotProviderId": {
+                "type": "string"
+              },
+              "snapshotModelId": {
                 "type": "string"
               },
               "estimatedPromptTokens": {
@@ -20885,6 +20937,10 @@
                 "counterSource": "model-profile",
                 "measurementModel": "",
                 "snapshotModel": "p_layers/m_compact",
+                "measurementProviderId": "",
+                "measurementModelId": "",
+                "snapshotProviderId": "p_layers",
+                "snapshotModelId": "m_compact",
                 "estimatedPromptTokens": 1100,
                 "measuredPromptTokens": 0,
                 "incrementalTokens": 0,
@@ -21054,6 +21110,18 @@
                     "type": "string"
                   },
                   "snapshotModel": {
+                    "type": "string"
+                  },
+                  "measurementProviderId": {
+                    "type": "string"
+                  },
+                  "measurementModelId": {
+                    "type": "string"
+                  },
+                  "snapshotProviderId": {
+                    "type": "string"
+                  },
+                  "snapshotModelId": {
                     "type": "string"
                   },
                   "estimatedPromptTokens": {
@@ -22073,6 +22141,10 @@
                 "counterSource": "model-profile",
                 "measurementModel": "p_layers/m_dense",
                 "snapshotModel": "p_layers/m_dense",
+                "measurementProviderId": "p_layers",
+                "measurementModelId": "m_dense",
+                "snapshotProviderId": "p_layers",
+                "snapshotModelId": "m_dense",
                 "estimatedPromptTokens": 1726,
                 "measuredPromptTokens": 1200,
                 "incrementalTokens": 50,
@@ -22310,6 +22382,18 @@
                     "type": "string"
                   },
                   "snapshotModel": {
+                    "type": "string"
+                  },
+                  "measurementProviderId": {
+                    "type": "string"
+                  },
+                  "measurementModelId": {
+                    "type": "string"
+                  },
+                  "snapshotProviderId": {
+                    "type": "string"
+                  },
+                  "snapshotModelId": {
                     "type": "string"
                   },
                   "estimatedPromptTokens": {

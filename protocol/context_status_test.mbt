@@ -439,6 +439,111 @@ test "snapshot ownership survives compaction and rejects same profile model swit
   @test.assert_eq(cs_json_int(measured_fallback, "usedTokens"), 1000)
 }
 
+test "provider and model ids containing slashes cannot share serialized ownership" {
+  let model = cs_model("a/m", 8192, 1024, "generic-v1", true)
+  let other_model = cs_model("m", 8192, 1024, "generic-v1", true)
+  let measured = cs_snapshot(
+    "p/a/m",
+    "p/a/m",
+    "provider-usage",
+    "provider-usage",
+    "generic-v1",
+    true,
+    2476,
+    2476,
+    0,
+  )
+  let structured = match measured {
+    Object(map) => {
+      let copy = map.copy()
+      copy.set("measurementProviderId", Json::string("p/a"))
+      copy.set("measurementModelId", Json::string("m"))
+      copy.set("snapshotProviderId", Json::string("p/a"))
+      copy.set("snapshotModelId", Json::string("m"))
+      Json::object(copy)
+    }
+    _ => measured
+  }
+  let same = current_session_budget("p/a", "m", Some(other_model), structured)
+  @test.assert_eq(json_string_field(same, "measurementSource"), "provider-usage")
+  @test.assert_eq(json_string_field(same, "snapshotProviderId"), "p/a")
+  @test.assert_eq(json_string_field(same, "snapshotModelId"), "m")
+  @test.assert_eq(json_string_field(same, "measurementProviderId"), "p/a")
+  @test.assert_eq(json_string_field(same, "measurementModelId"), "m")
+  @test.assert_eq(cs_json_int(same, "usedTokens"), 2476)
+
+  let structured_collision = current_session_budget(
+    "p",
+    "a/m",
+    Some(model),
+    structured,
+  )
+  @test.assert_eq(
+    json_string_field(structured_collision, "measurementSource"),
+    "stale",
+  )
+  @test.assert_eq(
+    json_field(structured_collision, "accountingComplete"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(cs_json_int(structured_collision, "usedTokens"), 0)
+  @test.assert_eq(
+    cs_json_int(structured_collision, "nextRequestBudgetTokens"),
+    0,
+  )
+  @test.assert_eq(
+    json_string_field(structured_collision, "snapshotProviderId"),
+    "p/a",
+  )
+  @test.assert_eq(json_string_field(structured_collision, "snapshotModelId"), "m")
+  @test.assert_eq(
+    json_string_field(structured_collision, "measurementProviderId"),
+    "p/a",
+  )
+  @test.assert_eq(
+    json_string_field(structured_collision, "measurementModelId"),
+    "m",
+  )
+
+  let stale_measured = current_session_budget("p", "a/m", Some(model), measured)
+  @test.assert_eq(
+    json_string_field(stale_measured, "measurementSource"),
+    "stale",
+  )
+  @test.assert_eq(
+    json_field(stale_measured, "accountingComplete"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(cs_json_int(stale_measured, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(stale_measured, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(json_string_field(stale_measured, "measurementModel"), "p/a/m")
+  @test.assert_eq(json_string_field(stale_measured, "snapshotModel"), "p/a/m")
+
+  let pure = cs_snapshot(
+    "p/a/m",
+    "",
+    "core-estimate",
+    "none",
+    "generic-v1",
+    true,
+    1248,
+    0,
+    0,
+  )
+  let stale_pure = current_session_budget("p", "a/m", Some(model), pure)
+  @test.assert_eq(
+    json_string_field(stale_pure, "measurementSource"),
+    "stale",
+  )
+  @test.assert_eq(
+    json_field(stale_pure, "accountingComplete"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(cs_json_int(stale_pure, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(stale_pure, "nextRequestBudgetTokens"), 0)
+  @test.assert_eq(json_string_field(stale_pure, "snapshotModel"), "p/a/m")
+}
+
 test "post compaction budget does not invent a measurement identity" {
   let model = cs_model("m1", 8192, 1024, "generic-v1", true)
   let events : Array[@session.SessionEvent] = [
@@ -593,6 +698,36 @@ test "post compaction budget does not invent a measurement identity" {
   @test.assert_eq(cs_json_int(switched_baseline, "usedTokens"), 0)
   @test.assert_eq(cs_json_int(switched_baseline, "remainingTokens"), 0)
   @test.assert_eq(cs_json_int(switched_baseline, "nextRequestBudgetTokens"), 0)
+
+  let ambiguous = cs_obj([
+    ("accountingComplete", Json::boolean(true)),
+    ("measurementModel", Json::string("p/a/m")),
+    ("snapshotModel", Json::string("p/a/m")),
+    ("measurementSource", Json::string("provider-usage")),
+    ("counterProfile", Json::string("generic-v1")),
+    ("systemTokens", @model.json_int(500)),
+    ("toolTokens", @model.json_int(300)),
+  ])
+  let ambiguous_model = cs_model("a/m", 8192, 1024, "generic-v1", true)
+  let ambiguous_compacted = post_compaction_budget(
+    "openai-compatible",
+    "p",
+    ambiguous_model,
+    Some(ambiguous),
+    events,
+    "short summary",
+    4,
+  )
+  @test.assert_eq(
+    json_field(ambiguous_compacted, "accountingComplete"),
+    Json::boolean(false),
+  )
+  @test.assert_eq(cs_json_int(ambiguous_compacted, "usedTokens"), 0)
+  @test.assert_eq(cs_json_int(ambiguous_compacted, "remainingTokens"), 0)
+  @test.assert_eq(
+    cs_json_int(ambiguous_compacted, "nextRequestBudgetTokens"),
+    0,
+  )
 
   let missing = post_compaction_budget(
     "openai-compatible",

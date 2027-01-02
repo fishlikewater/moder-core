@@ -82,6 +82,10 @@ pub(all) struct ContextBudget {
   counter_source : String
   measurement_model : String
   snapshot_model : String
+  measurement_provider_id : String
+  measurement_model_id : String
+  snapshot_provider_id : String
+  snapshot_model_id : String
   estimated_prompt_tokens : Int32
   measured_prompt_tokens : Int32
   incremental_tokens : Int32

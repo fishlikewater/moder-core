@@ -16,6 +16,7 @@ export const CONTEXT_SCENARIO_IDS = Object.freeze([
   "manual-compaction",
   "config-reconfigure",
   "post-compaction-switch",
+  "identity-collision",
 ]);
 
 const PROVIDER_ID = "e02-loopback";
@@ -233,6 +234,25 @@ export function assertContextContract(context, label = "context") {
     `${label}.snapshotModel`,
   );
   ensure(
+    typeof value.measurementProviderId === "string" &&
+      typeof value.measurementModelId === "string" &&
+      typeof value.snapshotProviderId === "string" &&
+      typeof value.snapshotModelId === "string" &&
+      value.snapshotProviderId.length > 0 &&
+      value.snapshotModelId.length > 0 &&
+      value.snapshotModel === `${value.snapshotProviderId}/${value.snapshotModelId}`,
+    "invalid_context_contract",
+    `${label} structured snapshot owner`,
+  );
+  ensure(
+    value.measurementModel === ""
+      ? value.measurementProviderId === "" && value.measurementModelId === ""
+      : value.measurementModelId.length > 0 &&
+        value.measurementModel === `${value.measurementProviderId}/${value.measurementModelId}`,
+    "invalid_context_contract",
+    `${label} structured measurement owner`,
+  );
+  ensure(
     value.estimatedPromptTokens ===
       value.systemTokens + value.toolTokens + value.historyTokens + value.imageTokens,
     "invalid_context_contract",
@@ -298,7 +318,11 @@ export function assertContextContract(context, label = "context") {
     const localAtAnchor = value.estimatedPromptTokens - value.incrementalTokens;
     ensure(
       value.measurementModel.length > 0 &&
+        value.measurementProviderId.length > 0 &&
+        value.measurementModelId.length > 0 &&
         value.snapshotModel === value.measurementModel &&
+        value.snapshotProviderId === value.measurementProviderId &&
+        value.snapshotModelId === value.measurementModelId &&
         value.measuredPromptTokens > 0 &&
         value.usedTokens === value.measuredPromptTokens + value.incrementalTokens &&
         value.estimated === (value.incrementalTokens > 0) &&
@@ -1787,6 +1811,244 @@ function postCompactionSwitchScenario() {
   };
 }
 
+function identityCollisionScenario() {
+  const script = [
+    {
+      text: "E02 碰撞实测前回复。",
+      finishReason: "stop",
+      usage: { inputTokens: 1000, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+    {
+      text: "E02 碰撞压缩前回复。",
+      finishReason: "stop",
+      usage: { inputTokens: 1000, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+    {
+      text: COMPACT_SUMMARY,
+      finishReason: "stop",
+      usage: { inputTokens: 850, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    },
+  ];
+  const providerA = "e02/collision";
+  const providerB = "e02";
+  const modelA = "m";
+  const modelB = "collision/m";
+  const displayIdentity = "e02/collision/m";
+  return {
+    script,
+    async drive({ client, events, provider, timeoutMs }) {
+      const configured = await client.request("config/providers/set", {
+        providers: [
+          {
+            id: providerA,
+            kind: "openai-compatible",
+            baseUrl: provider.baseUrl,
+            apiKey: "sk-e02-synthetic-loopback",
+            models: [{
+              id: modelA,
+              contextWindow: 8192,
+              maxOutput: 512,
+              capabilities: ["text", "tools"],
+              tokenCounter: "generic-v1",
+            }],
+          },
+          {
+            id: providerB,
+            kind: "openai-compatible",
+            baseUrl: provider.baseUrl,
+            apiKey: "sk-e02-synthetic-loopback",
+            models: [{
+              id: modelB,
+              contextWindow: 4096,
+              maxOutput: 256,
+              capabilities: ["text", "tools"],
+              tokenCounter: "generic-v1",
+            }],
+          },
+        ],
+      });
+      ensure(
+        configured?.applied === true &&
+          configured.providers?.includes(providerA) &&
+          configured.providers?.includes(providerB),
+        "identity_collision_config_failed",
+      );
+
+      const createCollisionSession = async (sessionId) => {
+        const created = await client.request("session/create", {
+          workspaceId: WORKSPACE_ID,
+          sessionId,
+          title: sessionId,
+          titleGenerationEnabled: false,
+          model: { providerId: providerA, modelId: modelA },
+          mode: "yolo",
+          kind: "root",
+        });
+        ensure(created?.session?.sessionId === sessionId, "identity_collision_session_create_failed");
+        ensure(
+          created.session.model?.providerId === providerA &&
+            created.session.model?.modelId === modelA,
+          "identity_collision_session_model_mismatch",
+        );
+      };
+
+      const measuredSession = "sess_e02_identity_collision_measured";
+      await createCollisionSession(measuredSession);
+      const measuredTurn = await runTurn(
+        client,
+        events,
+        measuredSession,
+        { text: "E02 碰撞实测会话保持原模型。" },
+        timeoutMs,
+      );
+      const measured = assertUsageContext(
+        usageContextFor(events, measuredSession, measuredTurn),
+        {
+          measurementSource: "provider-usage",
+          measurementModel: displayIdentity,
+          snapshotModel: displayIdentity,
+          snapshotProviderId: providerA,
+          snapshotModelId: modelA,
+          measurementProviderId: providerA,
+          measurementModelId: modelA,
+          accountingComplete: true,
+          windowTokens: 8192,
+          counterProfile: "generic-v1",
+        },
+        "identity_collision.measured.before",
+      );
+      ensure(measured.usedTokens > 0, "identity_collision_measured_budget_missing");
+      deepEqualContext(
+        await getContext(client, measuredSession),
+        measured,
+        "identity_collision_measured_get_mismatch",
+      );
+      const switchedMeasured = await client.request("session/setModel", {
+        sessionId: measuredSession,
+        providerId: providerB,
+        modelId: modelB,
+      });
+      ensure(
+        switchedMeasured?.model?.providerId === providerB &&
+          switchedMeasured.model.modelId === modelB,
+        "identity_collision_measured_set_model_failed",
+      );
+      const staleMeasured = assertContextContract(
+        await getContext(client, measuredSession),
+        "identity_collision.measured.stale",
+      );
+      ensure(
+        staleMeasured.windowTokens === 4096 &&
+          staleMeasured.effectiveWindowTokens === 3840 &&
+          staleMeasured.reservedOutputTokens === 256 &&
+          staleMeasured.measurementSource === "stale" &&
+          staleMeasured.accountingComplete === false &&
+          staleMeasured.usedTokens === 0 &&
+          staleMeasured.remainingTokens === 0 &&
+          staleMeasured.nextRequestBudgetTokens === 0 &&
+          staleMeasured.source === "unknown" &&
+          staleMeasured.counterProfile === "generic-v1" &&
+          staleMeasured.measurementModel === displayIdentity &&
+          staleMeasured.snapshotModel === displayIdentity &&
+          staleMeasured.snapshotProviderId === providerA &&
+          staleMeasured.snapshotModelId === modelA &&
+          staleMeasured.measurementProviderId === providerA &&
+          staleMeasured.measurementModelId === modelA,
+        "identity_collision_measured_owner_not_stale",
+        JSON.stringify(staleMeasured),
+      );
+
+      const compactSession = "sess_e02_identity_collision_compacted";
+      await createCollisionSession(compactSession);
+      await runTurn(
+        client,
+        events,
+        compactSession,
+        { text: COMPACT_INPUT },
+        timeoutMs,
+      );
+      const compacted = await client.request("session/compact", { sessionId: compactSession });
+      ensure(compacted?.compacted === true, "identity_collision_compact_failed");
+      const compactContext = assertUsageContext(
+        compacted.context,
+        {
+          measurementSource: "none",
+          measurementModel: "",
+          snapshotModel: displayIdentity,
+          snapshotProviderId: providerA,
+          snapshotModelId: modelA,
+          measurementProviderId: "",
+          measurementModelId: "",
+          accountingComplete: true,
+          source: "core-estimate",
+          windowTokens: 8192,
+          counterProfile: "generic-v1",
+        },
+        "identity_collision.compacted.before",
+      );
+      ensure(
+        compactContext.usedTokens === compactContext.estimatedPromptTokens &&
+          compactContext.usedTokens > 0,
+        "identity_collision_compacted_estimate_missing",
+      );
+      deepEqualContext(
+        await getContext(client, compactSession),
+        compactContext,
+        "identity_collision_compacted_get_mismatch",
+      );
+      const switchedCompacted = await client.request("session/setModel", {
+        sessionId: compactSession,
+        providerId: providerB,
+        modelId: modelB,
+      });
+      ensure(
+        switchedCompacted?.model?.providerId === providerB &&
+          switchedCompacted.model.modelId === modelB,
+        "identity_collision_compacted_set_model_failed",
+      );
+      const staleCompacted = assertContextContract(
+        await getContext(client, compactSession),
+        "identity_collision.compacted.stale",
+      );
+      ensure(
+        staleCompacted.windowTokens === 4096 &&
+          staleCompacted.effectiveWindowTokens === 3840 &&
+          staleCompacted.reservedOutputTokens === 256 &&
+          staleCompacted.measurementSource === "stale" &&
+          staleCompacted.accountingComplete === false &&
+          staleCompacted.usedTokens === 0 &&
+          staleCompacted.remainingTokens === 0 &&
+          staleCompacted.nextRequestBudgetTokens === 0 &&
+          staleCompacted.source === "unknown" &&
+          staleCompacted.estimated === true &&
+          staleCompacted.counterProfile === "generic-v1" &&
+          staleCompacted.measurementModel === "" &&
+          staleCompacted.snapshotModel === displayIdentity &&
+          staleCompacted.snapshotProviderId === providerA &&
+          staleCompacted.snapshotModelId === modelA &&
+          staleCompacted.measurementProviderId === "" &&
+          staleCompacted.measurementModelId === "",
+        "identity_collision_compacted_owner_not_stale",
+        JSON.stringify(staleCompacted),
+      );
+      ensure(provider.received === 3, "identity_collision_request_count_mismatch");
+      return {
+        requestCount: provider.received,
+        measuredSwitchSource: staleMeasured.measurementSource,
+        measuredSwitchComplete: staleMeasured.accountingComplete,
+        measuredSwitchBudget: staleMeasured.nextRequestBudgetTokens,
+        measuredSnapshotProviderId: staleMeasured.snapshotProviderId,
+        measuredSnapshotModelId: staleMeasured.snapshotModelId,
+        compactedSwitchSource: staleCompacted.measurementSource,
+        compactedSwitchComplete: staleCompacted.accountingComplete,
+        compactedSwitchBudget: staleCompacted.nextRequestBudgetTokens,
+        compactedSnapshotProviderId: staleCompacted.snapshotProviderId,
+        compactedSnapshotModelId: staleCompacted.snapshotModelId,
+      };
+    },
+  };
+}
+
 const SCENARIOS = Object.freeze({
   "text-profiles": textScenario,
   "image-detail": imageScenario,
@@ -1796,6 +2058,7 @@ const SCENARIOS = Object.freeze({
   "manual-compaction": compactionScenario,
   "config-reconfigure": configReconfigureScenario,
   "post-compaction-switch": postCompactionSwitchScenario,
+  "identity-collision": identityCollisionScenario,
 });
 
 async function shutdownCore(client, exitState, exitPromise) {

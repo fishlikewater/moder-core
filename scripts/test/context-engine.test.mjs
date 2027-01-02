@@ -111,6 +111,18 @@ for (const scenario of CONTEXT_SCENARIO_IDS) {
       assert.equal(result.details.accountingComplete, false);
       assert.equal(result.details.nextRequestBudgetTokens, 0);
       assert.equal(result.details.snapshotModel, "e02-loopback/ctx-generic");
+    } else if (scenario === "identity-collision") {
+      assert.equal(result.details.requestCount, 3);
+      assert.equal(result.details.measuredSwitchSource, "stale");
+      assert.equal(result.details.measuredSwitchComplete, false);
+      assert.equal(result.details.measuredSwitchBudget, 0);
+      assert.equal(result.details.measuredSnapshotProviderId, "e02/collision");
+      assert.equal(result.details.measuredSnapshotModelId, "m");
+      assert.equal(result.details.compactedSwitchSource, "stale");
+      assert.equal(result.details.compactedSwitchComplete, false);
+      assert.equal(result.details.compactedSwitchBudget, 0);
+      assert.equal(result.details.compactedSnapshotProviderId, "e02/collision");
+      assert.equal(result.details.compactedSnapshotModelId, "m");
     }
   });
 }

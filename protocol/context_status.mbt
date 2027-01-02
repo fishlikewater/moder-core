@@ -59,6 +59,68 @@ fn snapshot_owner(fields : Map[String, Json]) -> String? {
   }
 }
 
+fn structured_owner_fields(
+  fields : Map[String, Json],
+  provider_key : String,
+  model_key : String,
+) -> (Bool, Bool, String, String) {
+  match (fields.get(provider_key), fields.get(model_key)) {
+    (None, None) => (false, false, "", "")
+    (Some(String(provider)), Some(String(model))) =>
+      (true, true, provider, model)
+    _ => (true, false, "", "")
+  }
+}
+
+fn identity_pair_matches(
+  fields : Map[String, Json],
+  provider_key : String,
+  model_key : String,
+  legacy_identity : String,
+  provider_id : String,
+  model_id : String,
+) -> Bool {
+  if model_id.is_empty() {
+    return false
+  }
+  let expected = context_identity(provider_id, model_id)
+  let (has_structured, structured_valid, owner_provider, owner_model) = structured_owner_fields(
+    fields,
+    provider_key,
+    model_key,
+  )
+  if has_structured {
+    return structured_valid &&
+      owner_provider == provider_id &&
+      owner_model == model_id &&
+      (legacy_identity.is_empty() || legacy_identity == expected)
+  }
+  !provider_id.contains("/") &&
+    !model_id.contains("/") &&
+    !legacy_identity.is_empty() &&
+    legacy_identity == expected
+}
+
+fn identity_pair_absent(
+  fields : Map[String, Json],
+  provider_key : String,
+  model_key : String,
+  legacy_identity : String,
+) -> Bool {
+  let (has_structured, structured_valid, owner_provider, owner_model) = structured_owner_fields(
+    fields,
+    provider_key,
+    model_key,
+  )
+  if has_structured {
+    return structured_valid &&
+      owner_provider.is_empty() &&
+      owner_model.is_empty() &&
+      legacy_identity.is_empty()
+  }
+  legacy_identity.is_empty()
+}
+
 fn status_remaining(window : Int, effective : Int, used : Int) -> Int {
   if window <= 0 {
     0
@@ -116,6 +178,8 @@ fn project_current_model(
 
 fn complete_snapshot_projection(
   projected : Map[String, Json],
+  provider_id : String,
+  model_id : String,
   expected : String,
   window : Int,
   effective : Int,
@@ -127,7 +191,15 @@ fn complete_snapshot_projection(
   let incremental = status_int_field(projected, "incrementalTokens")
   let calibration = status_int_field(projected, "calibrationDeltaTokens")
   if measurement_source == "provider-usage" {
-    if measurement_model != expected || measurement_model.is_empty() ||
+    if measurement_model.is_empty() ||
+      !identity_pair_matches(
+        projected,
+        "measurementProviderId",
+        "measurementModelId",
+        measurement_model,
+        provider_id,
+        model_id,
+      ) ||
       measured <= 0 || incremental < 0 {
       return None
     }
@@ -141,6 +213,8 @@ fn complete_snapshot_projection(
     projected.set("calibrationDeltaTokens", @model.json_int(calibration))
     projected.set("measurementSource", Json::string("provider-usage"))
     projected.set("measurementModel", Json::string(expected))
+    projected.set("measurementProviderId", Json::string(provider_id))
+    projected.set("measurementModelId", Json::string(model_id))
     projected.set(
       "source",
       Json::string(if window > 0 { "provider-usage" } else { "unknown" }),
@@ -151,8 +225,14 @@ fn complete_snapshot_projection(
     return Some(Json::object(projected))
   }
   if measurement_source == "none" {
-    if !measurement_model.is_empty() || measured != 0 || incremental != 0 ||
-      calibration != 0 || estimated_prompt < 0 {
+    if !identity_pair_absent(
+      projected,
+      "measurementProviderId",
+      "measurementModelId",
+      measurement_model,
+    ) ||
+      measured != 0 || incremental != 0 || calibration != 0 ||
+      estimated_prompt < 0 {
       return None
     }
     let used = estimated_prompt
@@ -165,6 +245,8 @@ fn complete_snapshot_projection(
     projected.set("calibrationDeltaTokens", @model.json_int(0))
     projected.set("measurementSource", Json::string("none"))
     projected.set("measurementModel", Json::string(""))
+    projected.set("measurementProviderId", Json::string(""))
+    projected.set("measurementModelId", Json::string(""))
     projected.set(
       "source",
       Json::string(if window > 0 { "core-estimate" } else { "unknown" }),
@@ -200,6 +282,8 @@ fn incomplete_session_projection(
   projected.set("calibrationDeltaTokens", @model.json_int(0))
   projected.set("measurementSource", Json::string("none"))
   projected.set("measurementModel", Json::string(""))
+  projected.set("measurementProviderId", Json::string(""))
+  projected.set("measurementModelId", Json::string(""))
   projected.set("source", Json::string("unknown"))
   projected.set("accountingComplete", Json::boolean(false))
   projected.set("estimated", Json::boolean(true))
@@ -259,10 +343,8 @@ pub fn current_session_budget(
     Some(_) => true
     None => false
   }
-  let owner_matches = match owner {
-    Some(value) => model_available && value == expected
-    None => false
-  }
+  let owner_matches = model_available &&
+    snapshot_identity_matches(original, provider_id, model_id)
   let profile_matches = !old_profile.is_empty() &&
     old_profile == current_profile
   if !owner_matches || !profile_matches {
@@ -286,7 +368,14 @@ pub fn current_session_budget(
       old_calibration_delta,
     )
   }
-  match complete_snapshot_projection(projected, expected, window, effective) {
+  match complete_snapshot_projection(
+    projected,
+    provider_id,
+    model_id,
+    expected,
+    window,
+    effective,
+  ) {
     Some(value) => value
     None =>
       stale_session_projection(
@@ -333,13 +422,12 @@ pub fn post_compaction_budget(
 ) -> Json {
   let tracker = @context.ContextTracker::new(provider_kind, model)
   tracker.bind_provider(provider_id)
-  let expected = context_identity(provider_id, model.id)
   let profile_name = @context.TokenCounterProfile::from_name(model.token_counter).name()
   let has_baseline = match latest {
     Some(Object(fields)) =>
       fields.get("accountingComplete") is Some(True) &&
       status_string_field(fields, "counterProfile") == profile_name &&
-      snapshot_identity_matches(fields, expected)
+      snapshot_identity_matches(fields, provider_id, model.id)
     _ => false
   }
   if has_baseline {
@@ -389,10 +477,19 @@ pub fn post_compaction_budget(
 
 fn snapshot_identity_matches(
   fields : Map[String, Json],
-  expected : String,
+  provider_id : String,
+  model_id : String,
 ) -> Bool {
-  match snapshot_owner(fields) {
-    Some(identity) => identity == expected
-    None => false
+  let legacy_identity = match snapshot_owner(fields) {
+    Some(identity) => identity
+    None => ""
   }
+  identity_pair_matches(
+    fields,
+    "snapshotProviderId",
+    "snapshotModelId",
+    legacy_identity,
+    provider_id,
+    model_id,
+  )
 }

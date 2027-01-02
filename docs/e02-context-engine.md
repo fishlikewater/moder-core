@@ -18,16 +18,25 @@ fixtures 与已发布 v0.1.10 Core 仍可解析和互通。
 | 层 | 字段 | 口径 |
 | --- | --- | --- |
 | 已知窗口 | `windowTokens`、`effectiveWindowTokens`、`reservedOutputTokens`、`windowSource` | 窗口来自模型配置 `contextWindow`；有效窗口为窗口减去配置的 `maxOutput`，不小于 0。`contextWindow` 未配置或为 0 时 `windowSource=unknown`，不伪造窗口。 |
-| 上次实测 | `measurementSource`、`measurementModel`、`measuredPromptTokens`、`calibrationDeltaTokens` | 只有完整 Provider usage 才建立锚点，并绑定 `providerId/modelId`。`measurementSource` 为 `provider-usage`、`none` 或 `stale`。 |
+| 上次实测 | `measurementSource`、`measurementProviderId`、`measurementModelId`、`measurementModel`、`measuredPromptTokens`、`calibrationDeltaTokens` | 只有完整 Provider usage 才建立锚点，并绑定 `providerId/modelId`。`measurementSource` 为 `provider-usage`、`none` 或 `stale`。 |
 | 增量估算 | `estimatedPromptTokens`、`incrementalTokens`、`counterProfile`、`counterSource` | `estimatedPromptTokens` 是当前 system、tool、history、image 的本地估算总和；`incrementalTokens = max(0, estimatedPromptTokens - 锚点时的本地估算)`。 |
 | 下次可用预算 | `nextRequestBudgetTokens`、`accountingComplete` | 仅在窗口已知且账本完整时等于 `remainingTokens = max(0, effectiveWindowTokens - usedTokens)`；否则为 0，不能把缺测当成预算充足。 |
 
-`snapshotModel` 记录这份预算快照归属的 `providerId/modelId`，新生成的快照总会写出。
-它独立于只表示完整 Provider 实测锚点的 `measurementModel`：压缩提交后实测锚点被清空
-（`measurementModel=""`、`measurementSource=none`），但压缩后的本地估算仍保留
-`snapshotModel`，所以切换到其他模型时不能把这份纯估算当成新模型的完整账本。
-旧帧缺少 `snapshotModel` 仍可解析；读取旧快照时只有非空 `measurementModel` 可作为
-归属兼容回退，没有可证明归属的纯估算快照按 `stale` 处理，不猜测模型身份。
+`snapshotProviderId` 与 `snapshotModelId` 记录这份预算快照归属的结构化
+`providerId/modelId` 对，新生成的快照总会写出；`snapshotModel` 只是供旧 Host
+展示的兼容字段，不能反向解析出归属。它独立于只表示完整 Provider 实测锚点的
+`measurementProviderId` / `measurementModelId` / `measurementModel`：压缩提交后
+实测锚点被清空（`measurementProviderId=""`、`measurementModelId=""`、
+`measurementModel=""`、`measurementSource=none`），但压缩后的本地估算仍保留
+`snapshotProviderId` / `snapshotModelId`，所以切换到其他模型时不能把这份纯估算
+当成新模型的完整账本。
+所有模型切换、窗口重投影和压缩基线判断都按完整 `(providerId, modelId)` 对比较，
+不依赖 `/` 拼接出的展示字符串；因此 `provider="p/a", model="m"` 与
+`provider="p", model="a/m"` 即使展示值同为 `p/a/m`，也不会共享实测或压缩快照。
+旧帧缺少四个结构化字段仍可解析：只有当前 Provider/模型 ID 都不含 `/` 且旧展示值
+唯一对应时，才可用非空 `snapshotModel`（缺失时回退非空 `measurementModel`）作为
+归属兼容；含 `/` 的旧展示值无法证明归属，或没有可证明归属的纯估算快照，均按
+`stale` 处理，不猜测模型身份。
 
 有完整 Provider 锚点时，`usedTokens = measuredPromptTokens + incrementalTokens`，
 `calibrationDeltaTokens = measuredPromptTokens - 锚点时的本地估算`；增量大于 0
@@ -38,9 +47,11 @@ fixtures 与已发布 v0.1.10 Core 仍可解析和互通。
 `accountingComplete=false` 表示账本缺测或已被模型切换/失败置为 stale。此时
 `usedTokens`、`remainingTokens`、`incrementalTokens` 与
 `nextRequestBudgetTokens` 归零，`source=unknown`、`estimated=true`；
-`measurementSource=stale` 时保留旧锚点的 `measurementModel`、
-`measuredPromptTokens` 和 `calibrationDeltaTokens` 供核对，但旧实测不参与当前
-预算。`measurementSource=none` 表示从未完成实测。
+`measurementSource=stale` 时保留旧快照的结构化归属对；有旧实测锚点时同时保留
+`measurementProviderId`、`measurementModelId`、`measurementModel`、
+`measuredPromptTokens` 和 `calibrationDeltaTokens` 供核对；压缩后的纯估算转为
+`stale` 时测量对为空，但原快照归属对仍保留。旧实测不参与当前预算。
+`measurementSource=none` 表示从未完成实测，测量对为空。
 
 旧 `source` 仍只使用 `unknown`、`core-estimate`、`provider-usage`：
 窗口未知时为 `unknown`；纯本地估算为 `core-estimate`；有完整 Provider 锚点且
@@ -170,7 +181,7 @@ node --test scripts/test/context-engine.test.mjs scripts/test/generate-mbp.test.
 执行真实 CLI 和本地环回 Provider 场景，缺少二进制会显式失败而不是跳过。固定
 场景覆盖 `text-profiles`、`image-detail`、`model-switch-unknown`、`cache-hit`、
 `tool-turn-incremental`、`manual-compaction`、`config-reconfigure`、
-`post-compaction-switch`，并核对实际发出的请求帧、Providers
+`post-compaction-switch`、`identity-collision`，并核对实际发出的请求帧、Providers
 usage、`usage/updated`、`session/get`、`session/compact` 与 `summary` 的字段关系。
 测试还验证非法 `tokenCounter`、非法 `detail`、损坏图片字节回退和旧字段兼容。
 

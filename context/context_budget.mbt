@@ -68,6 +68,10 @@ pub(all) struct ContextBudget {
   counter_source : String
   measurement_model : String
   snapshot_model : String
+  measurement_provider_id : String
+  measurement_model_id : String
+  snapshot_provider_id : String
+  snapshot_model_id : String
   estimated_prompt_tokens : Int
   measured_prompt_tokens : Int
   incremental_tokens : Int
@@ -178,6 +182,10 @@ pub fn ContextBudget::to_json(self : ContextBudget) -> Json {
   map.set("counterSource", Json::string(self.counter_source))
   map.set("measurementModel", Json::string(self.measurement_model))
   map.set("snapshotModel", Json::string(self.snapshot_model))
+  map.set("measurementProviderId", Json::string(self.measurement_provider_id))
+  map.set("measurementModelId", Json::string(self.measurement_model_id))
+  map.set("snapshotProviderId", Json::string(self.snapshot_provider_id))
+  map.set("snapshotModelId", Json::string(self.snapshot_model_id))
   map.set("estimatedPromptTokens", @model.json_int(self.estimated_prompt_tokens))
   map.set("measuredPromptTokens", @model.json_int(self.measured_prompt_tokens))
   map.set("incrementalTokens", @model.json_int(self.incremental_tokens))
@@ -303,6 +311,10 @@ pub fn ContextMeter::budget(
     counter_source: "generic-fallback",
     measurement_model: "",
     snapshot_model: model.id,
+    measurement_provider_id: "",
+    measurement_model_id: "",
+    snapshot_provider_id: "",
+    snapshot_model_id: model.id,
     estimated_prompt_tokens: estimated_used,
     measured_prompt_tokens: 0,
     incremental_tokens: 0,

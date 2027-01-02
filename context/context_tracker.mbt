@@ -316,6 +316,8 @@ pub fn ContextTracker::budget(
   let complete = !self.incomplete
   let mut measurement_source = "none"
   let mut measurement_model = ""
+  let mut measurement_provider_id = ""
+  let mut measurement_model_id = ""
   let mut measured_prompt = 0
   let mut incremental = 0
   let mut calibration_delta = 0
@@ -329,6 +331,8 @@ pub fn ContextTracker::budget(
         anchor.provider_id,
         anchor.model_id,
       )
+      measurement_provider_id = anchor.provider_id
+      measurement_model_id = anchor.model_id
       measured_prompt = anchor.measured_tokens
       incremental = non_negative(local_value - anchor.local_at_anchor)
       calibration_delta = anchor.measured_tokens - anchor.local_at_anchor
@@ -343,6 +347,8 @@ pub fn ContextTracker::budget(
           self.stale_provider,
           self.stale_model,
         )
+        measurement_provider_id = self.stale_provider
+        measurement_model_id = self.stale_model
         measured_prompt = self.stale_measured
         calibration_delta = self.stale_delta
       }
@@ -387,6 +393,10 @@ pub fn ContextTracker::budget(
       self.bound_provider_id,
       model.id,
     ),
+    measurement_provider_id,
+    measurement_model_id,
+    snapshot_provider_id: self.bound_provider_id,
+    snapshot_model_id: model.id,
     estimated_prompt_tokens: local_value,
     measured_prompt_tokens: measured_prompt,
     incremental_tokens: incremental,
