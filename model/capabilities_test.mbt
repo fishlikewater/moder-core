@@ -1,7 +1,7 @@
 test "explicit capability restrictions apply even without a tool catalog" {
   let config : @model.ProviderConfig = {
     id: "p1", kind: "openai-responses", base_url: "", api_key: "",
-    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: ["text"] }],
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: ["text"], token_counter: "generic-v1", token_counter_explicit: false }],
     headers: Map([]),
   }
   let cases : Array[(Json, String)] = [
@@ -25,7 +25,7 @@ async test "provider capability validation rejects unsupported vision before net
     kind: "openai-compatible",
     base_url: "http://127.0.0.1:1/v1",
     api_key: "secret",
-    models: [{ id: "text-only", context_window: 8192, max_output: 1024, capabilities: ["text"] }],
+    models: [{ id: "text-only", context_window: 8192, max_output: 1024, capabilities: ["text"], token_counter: "generic-v1", token_counter_explicit: false }],
     headers: Map([]),
   }
   let attachment = @model.make_json_object([

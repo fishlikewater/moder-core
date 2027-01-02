@@ -36,6 +36,9 @@ pub(all) struct Attachment {
   mime : String
   name : String
   size_bytes : Int32
+  width : Int32
+  height : Int32
+  detail : String
 }
 pub fn Attachment::from_json(@json.Json) -> Self?
 pub fn Attachment::to_json(Self) -> @json.Json

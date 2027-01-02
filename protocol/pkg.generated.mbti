@@ -30,6 +30,8 @@ pub let catalog_schema_sha256 : String
 
 pub let catalog_version : Int32
 
+pub fn current_session_budget(String, String, @model.ProviderModel?, @json.Json) -> @json.Json
+
 pub let err_busy : Int32
 
 pub let err_cancelled : Int32
@@ -77,6 +79,8 @@ pub let frame_limit_bytes : Int32
 pub fn json_int(Int32) -> @json.Json
 
 pub fn json_uint(UInt64) -> @json.Json
+
+pub fn post_compaction_budget(String, String, @model.ProviderModel, @json.Json?, Array[@session.SessionEvent], String, Int32) -> @json.Json
 
 pub let protocol_version : String
 

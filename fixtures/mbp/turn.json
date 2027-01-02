@@ -169,6 +169,44 @@
           "accepted": true
         }
       }
+    },
+    {
+      "name": "turn_start_image_metadata",
+      "direction": "bridge->core",
+      "method": "turn/start",
+      "notes": "图片附件可选 detail；width/height 由 Core 从文件头读取后持久化",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "turn/start",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "input": {
+            "text": "看这张图",
+            "attachments": [
+              {
+                "kind": "file",
+                "path": "E:/work/project/photo.png",
+                "mime": "image/png",
+                "name": "photo.png",
+                "sizeBytes": 4096,
+                "width": 2048,
+                "height": 2048,
+                "detail": "high"
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "turnId": "turn_01HZY0000000006",
+          "sessionId": "sess_01HZY0000000001",
+          "accepted": true
+        }
+      }
     }
   ]
 }

@@ -193,6 +193,15 @@ async fn Server::validate_attachment_entry(
   } else {
     mime
   }
+  let detail = match requested_attachment_detail(obj) {
+    Ok(value) => value
+    Err(reason) => return (None, Some(attachment_reason_error(id, field, reason)), 0L)
+  }
+  let (width, height) = attachment_image_dimensions(
+    real_candidate,
+    final_mime,
+    size,
+  )
   (
     Some({
       kind: kind,
@@ -200,6 +209,9 @@ async fn Server::validate_attachment_entry(
       mime: final_mime,
       name: name,
       size_bytes: size.to_int(),
+      width,
+      height,
+      detail,
     }),
     None,
     size,

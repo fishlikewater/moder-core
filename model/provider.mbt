@@ -509,21 +509,30 @@ fn provider_image_block(
   kind : String,
   mime : String,
   encoded : String,
+  detail : String,
 ) -> Json {
   let data_url = "data:" + mime + ";base64," + encoded
+  let effective_detail = effective_image_detail(kind, detail)
   if kind == "openai-compatible" {
+    let image_url_entries : Array[(String, Json)] = [
+      ("url", Json::string(data_url)),
+    ]
+    if effective_detail != "auto" {
+      image_url_entries.push(("detail", Json::string(effective_detail)))
+    }
     json_obj_entries([
       ("type", Json::string("image_url")),
-      (
-        "image_url",
-        json_obj_entries([("url", Json::string(data_url))]),
-      ),
+      ("image_url", json_obj_entries(image_url_entries)),
     ])
   } else if kind == "openai-responses" {
-    json_obj_entries([
+    let entries : Array[(String, Json)] = [
       ("type", Json::string("input_image")),
       ("image_url", Json::string(data_url)),
-    ])
+    ]
+    if effective_detail != "auto" {
+      entries.push(("detail", Json::string(effective_detail)))
+    }
+    json_obj_entries(entries)
   } else {
     json_obj_entries([
       ("type", Json::string("image")),
@@ -570,10 +579,19 @@ async fn materialize_messages(
                   }
                   if mime.has_prefix("image/") {
                     found_image = true
+                    let requested_detail = match attachment.get("detail") {
+                      Some(String(value)) => normalize_image_detail(value)
+                      _ => "auto"
+                    }
                     match read_image_data(attachment) {
                       Some((resolved_mime, encoded)) =>
                         blocks.push(
-                          provider_image_block(kind, resolved_mime, encoded),
+                          provider_image_block(
+                            kind,
+                            resolved_mime,
+                            encoded,
+                            effective_image_detail(kind, requested_detail),
+                          ),
                         )
                       None => return ([], Some(media_input_failure()))
                     }

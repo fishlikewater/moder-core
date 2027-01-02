@@ -724,3 +724,80 @@ async test "session store persists title metadata and defaults legacy metadata" 
   )
   @test.assert_eq(malformed_policy is None, true)
 }
+
+async test "latest context scans usage and summary snapshots in reverse order" {
+  let root = test_root("moder-session-context-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  let store = @session.SessionStore::new(root)
+  @test.assert_eq(store.create(new_meta("sess_context_store", "ws_1", 1000)), true)
+  let usage_a_context = @session.make_json_object([
+    ("marker", Json::string("usage-a")),
+  ])
+  let usage_a = @session.make_json_object([("context", usage_a_context)])
+  let summary_b_context = @session.make_json_object([
+    ("marker", Json::string("summary-b")),
+  ])
+  let summary_b = @session.make_json_object([
+    ("summary", Json::string("short")),
+    ("context", summary_b_context),
+  ])
+  let usage_c_context = @session.make_json_object([
+    ("marker", Json::string("usage-c")),
+  ])
+  let usage_c = @session.make_json_object([("context", usage_c_context)])
+  let summary_d_context = @session.make_json_object([
+    ("marker", Json::string("summary-d")),
+  ])
+  let summary_d = @session.make_json_object([
+    ("summary", Json::string("short again")),
+    ("context", summary_d_context),
+  ])
+  @test.assert_eq(store.latest_context("sess_context_store") is None, true)
+  let _ = store.append_event(
+    "sess_context_store",
+    "usage/updated",
+    @session.make_json_object([("usage", Json::object(Map([])))]),
+  )
+  @test.assert_eq(store.latest_context("sess_context_store") is None, true)
+  let _ = store.append_event("sess_context_store", "usage/updated", usage_a)
+  let _ = store.append_event(
+    "sess_context_store",
+    "summary",
+    @session.make_json_object([("summary", Json::string("no context"))]),
+  )
+  match store.latest_context("sess_context_store") {
+    Some(value) =>
+      @test.assert_eq(value.stringify(), usage_a_context.stringify())
+    None => @test.fail("usage context should survive summary without context")
+  }
+  let _ = store.append_event("sess_context_store", "summary", summary_b)
+  match store.latest_context("sess_context_store") {
+    Some(value) =>
+      @test.assert_eq(value.stringify(), summary_b_context.stringify())
+    None => @test.fail("summary context should become latest")
+  }
+  let _ = store.append_event("sess_context_store", "usage/updated", usage_c)
+  match store.latest_context("sess_context_store") {
+    Some(value) =>
+      @test.assert_eq(value.stringify(), usage_c_context.stringify())
+    None => @test.fail("later usage context should supersede summary")
+  }
+  let _ = store.append_event("sess_context_store", "summary", summary_d)
+  match store.latest_context("sess_context_store") {
+    Some(value) =>
+      @test.assert_eq(value.stringify(), summary_d_context.stringify())
+    None => @test.fail("latest summary context should be returned")
+  }
+  let reloaded = @session.SessionStore::new(root)
+  reloaded.ensure_loaded()
+  let _ = reloaded.load("sess_context_store")
+  match reloaded.latest_context("sess_context_store") {
+    Some(value) =>
+      @test.assert_eq(value.stringify(), summary_d_context.stringify())
+    None => @test.fail("latest context should survive store reload")
+  }
+}

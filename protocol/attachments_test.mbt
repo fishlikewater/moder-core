@@ -601,3 +601,259 @@ async test "turn attachments enforce real paths sizes boundaries and additional 
   )
   @test.assert_eq(symlink_ready, true)
 }
+
+fn attach_image_bytes(values : Array[Int]) -> Bytes {
+  let bytes : Array[Byte] = []
+  for value in values {
+    bytes.push((value & 0xff).to_byte())
+  }
+  Bytes::from_array(bytes[:])
+}
+
+fn attach_png_bytes(width : Int, height : Int) -> Bytes {
+  attach_image_bytes([
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x00, 0x00, 0x00, 0x0D,
+    0x49, 0x48, 0x44, 0x52,
+    (width >> 24) & 0xff, (width >> 16) & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    (height >> 24) & 0xff, (height >> 16) & 0xff,
+    (height >> 8) & 0xff, height & 0xff,
+  ])
+}
+
+fn attach_jpeg_bytes(width : Int, height : Int) -> Bytes {
+  let values = [
+    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x12,
+    0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
+    0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
+    0xFF, 0xC0, 0x00, 0x11, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
+  ]
+  attach_image_bytes(values)
+}
+
+fn attach_gif_bytes(width : Int, height : Int) -> Bytes {
+  attach_image_bytes([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+    width & 0xff, (width >> 8) & 0xff,
+    height & 0xff, (height >> 8) & 0xff,
+  ])
+}
+
+fn attach_webp_bytes(width : Int, height : Int) -> Bytes {
+  let w = width - 1
+  let h = height - 1
+  attach_image_bytes([
+    0x52, 0x49, 0x46, 0x46,
+    0x2A, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x58,
+    0x0A, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff,
+    h & 0xff, (h >> 8) & 0xff, (h >> 16) & 0xff,
+  ])
+}
+
+fn attach_image_like(
+  path : String,
+  mime : String,
+  name : String,
+  detail : String,
+  forged_width : Int,
+  forged_height : Int,
+) -> Json {
+  attach_test_obj([
+    ("kind", Json::string("file")),
+    ("path", Json::string(path)),
+    ("mime", Json::string(mime)),
+    ("name", Json::string(name)),
+    ("detail", Json::string(detail)),
+    ("width", Json::number(forged_width.to_double(), repr=forged_width.to_string())),
+    ("height", Json::number(forged_height.to_double(), repr=forged_height.to_string())),
+  ])
+}
+
+async test "turn attachments parse real image headers persist dimensions and validate detail" {
+  let root = @fs.tmpdir(prefix="moder-attach-img-root-")
+  let workspace = @fs.tmpdir(prefix="moder-attach-img-ws-")
+  let workspace_norm = @platform.normalize_path(workspace)
+  defer {
+    @async.protect_from_cancel(async fn() {
+      for path in [root, workspace] {
+        let _ = try @fs.remove(path, recursive=true, allow_missing=true) catch {
+          _ => ()
+        }
+      }
+    })
+  }
+  @fs.write_binary(
+    @platform.to_os_path(@platform.path_join(workspace_norm, "pixel.png")),
+    attach_png_bytes(64, 48),
+  )
+  @fs.write_binary(
+    @platform.to_os_path(@platform.path_join(workspace_norm, "photo.jpg")),
+    attach_jpeg_bytes(160, 120),
+  )
+  @fs.write_binary(
+    @platform.to_os_path(@platform.path_join(workspace_norm, "anim.gif")),
+    attach_gif_bytes(320, 200),
+  )
+  @fs.write_binary(
+    @platform.to_os_path(@platform.path_join(workspace_norm, "pic.webp")),
+    attach_webp_bytes(4096, 2048),
+  )
+  @fs.write_binary(
+    @platform.to_os_path(@platform.path_join(workspace_norm, "broken.png")),
+    attach_png_bytes(64, 48)[:12],
+  )
+  let server = @protocol.Server::new("0.1.0", "win32", "x64", root, true)
+  let _ = run_line(server, ws_init_request(1, workspace_norm))
+  let _ = run_line(server, ws_provider_line(2))
+  let _ = run_line(
+    server,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/create\",\"params\":{\"workspaceId\":\"ws_cfg\",\"sessionId\":\"sess_attach_images\",\"model\":{\"providerId\":\"p1\",\"modelId\":\"m1\"},\"mode\":\"yolo\"}}",
+  )
+  let attachments = Json::array([
+    attach_image_like("pixel.png", "image/png", "pixel.png", "high", 9999, 9999),
+    attach_image_like("photo.jpg", "image/jpeg", "photo.jpg", "low", 1, 1),
+    attach_image_like("anim.gif", "image/gif", "anim.gif", "auto", 0, 0),
+    attach_image_like("pic.webp", "image/webp", "pic.webp", "high", 0, 0),
+  ])
+  let start = run_line(
+    server,
+    attach_test_turn_frame(4, "sess_attach_images", "检查图片", attachments),
+  )
+  let turn_id = json_string_field(json_field(start, "result"), "turnId")
+  let job = match server.take_pending_turn() {
+    Some(value) => value
+    None => fail("expected image attachment job")
+  }
+  @test.assert_eq(job.attachments.length(), 4)
+  @test.assert_eq(job.attachments[0].width, 64)
+  @test.assert_eq(job.attachments[0].height, 48)
+  @test.assert_eq(job.attachments[0].detail, "high")
+  @test.assert_eq(job.attachments[1].width, 160)
+  @test.assert_eq(job.attachments[1].height, 120)
+  @test.assert_eq(job.attachments[1].detail, "low")
+  @test.assert_eq(job.attachments[2].width, 320)
+  @test.assert_eq(job.attachments[2].height, 200)
+  @test.assert_eq(job.attachments[2].detail, "auto")
+  @test.assert_eq(job.attachments[3].width, 4096)
+  @test.assert_eq(job.attachments[3].height, 2048)
+  @test.assert_eq(job.attachments[3].detail, "high")
+  attach_test_emit_started(server, "sess_attach_images", job)
+  let started_events = server
+    .events("sess_attach_images")
+    .filter(event => event.method_name == "turn/started")
+  @test.assert_eq(started_events.length(), 1)
+  let started_data = started_events[0].data
+  let started_items = match json_field(started_data, "attachments") {
+    Array(items) => items
+    _ => []
+  }
+  @test.assert_eq(started_items.length(), 4)
+  @test.assert_eq(json_string_field(started_items[0], "detail"), "high")
+  @test.assert_eq(json_number_field(started_items[0], "width"), 64.0)
+  @test.assert_eq(json_number_field(started_items[0], "height"), 48.0)
+  match started_items[2] {
+    Object(map) => {
+      @test.assert_eq(map.get("detail") is None, true)
+      @test.assert_eq(json_number_field(started_items[2], "width"), 320.0)
+      @test.assert_eq(json_number_field(started_items[2], "height"), 200.0)
+    }
+    _ => fail("started attachment must be an object")
+  }
+  server.complete_turn_for("sess_attach_images", turn_id, job.session_generation)
+
+  let broken_start = run_line(
+    server,
+    attach_test_turn_frame(
+      5,
+      "sess_attach_images",
+      "损坏图片",
+      Json::array([
+        attach_image_like("broken.png", "image/png", "broken.png", "high", 0, 0),
+      ]),
+    ),
+  )
+  @test.assert_eq(
+    json_field(json_field(broken_start, "result"), "accepted"),
+    Json::boolean(true),
+  )
+  let broken_turn = json_string_field(json_field(broken_start, "result"), "turnId")
+  let broken_job = match server.take_pending_turn() {
+    Some(value) => value
+    None => fail("expected broken image job")
+  }
+  @test.assert_eq(broken_job.attachments.length(), 1)
+  @test.assert_eq(broken_job.attachments[0].width, 0)
+  @test.assert_eq(broken_job.attachments[0].height, 0)
+  @test.assert_eq(broken_job.attachments[0].detail, "high")
+  attach_test_emit_started(server, "sess_attach_images", broken_job)
+  let broken_events = server
+    .events("sess_attach_images")
+    .filter(event => event.method_name == "turn/started")
+  let broken_data = broken_events[broken_events.length() - 1].data
+  let broken_items = match json_field(broken_data, "attachments") {
+    Array(items) => items
+    _ => []
+  }
+  @test.assert_eq(broken_items.length(), 1)
+  @test.assert_eq(json_string_field(broken_items[0], "detail"), "high")
+  match broken_items[0] {
+    Object(map) => {
+      @test.assert_eq(map.get("width") is None, true)
+      @test.assert_eq(map.get("height") is None, true)
+    }
+    _ => fail("broken attachment must be an object")
+  }
+  server.complete_turn_for(
+    "sess_attach_images",
+    broken_turn,
+    broken_job.session_generation,
+  )
+
+  let invalid_detail = run_line(
+    server,
+    attach_test_turn_frame(
+      6,
+      "sess_attach_images",
+      "非法 detail",
+      Json::array([
+        attach_image_like("pixel.png", "image/png", "pixel.png", "ultra", 0, 0),
+      ]),
+    ),
+  )
+  @test.assert_eq(json_error_code(invalid_detail), -32602)
+  @test.assert_eq(
+    attach_test_reason(invalid_detail),
+    "attachment detail must be auto|low|high",
+  )
+  let invalid_detail_type = run_line(
+    server,
+    attach_test_turn_frame(
+      7,
+      "sess_attach_images",
+      "错误 detail 类型",
+      Json::array([
+        attach_test_obj([
+          ("kind", Json::string("file")),
+          ("path", Json::string("pixel.png")),
+          ("mime", Json::string("image/png")),
+          ("name", Json::string("pixel.png")),
+          ("detail", Json::number(1.0, repr="1")),
+        ]),
+      ]),
+    ),
+  )
+  @test.assert_eq(json_error_code(invalid_detail_type), -32602)
+  @test.assert_eq(
+    attach_test_reason(invalid_detail_type),
+    "attachment detail must be auto|low|high",
+  )
+  @test.assert_eq(server.take_pending_turn() is None, true)
+}

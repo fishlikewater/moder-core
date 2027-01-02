@@ -166,11 +166,11 @@ node scripts/generate-mbp.mjs --check
 
 `session/compact` 会在独立后台任务中调用模型，期间 Core 仍可持续处理其他请求并输出事件；该会话在压缩完成前会拒绝新的 `turn/start` 或并发 `session/compact`（`-32002`）。请求结果（成功或结构化错误）仍按原请求 `id` 返回。Host 可用 `request/cancel` 发送相同的请求 `id` 取消进行中的压缩。
 
-`session/get` 在已有 `usage/updated` 时附带最近一次 `context` 预算快照。会话缓存避免重复全量解析，索引只在结构性变化或修复时刷新；图片物化按路径、mtime 与大小做有界内存缓存，不写入会话事件。
+`session/get` 从最新的 `usage/updated` 或 `summary` 读取 `context` 预算快照，并按当前会话模型投影；模型切换后不沿用旧模型窗口或实测。会话缓存避免重复全量解析，索引只在结构性变化或修复时刷新；图片物化按路径、mtime 与大小做有界内存缓存，不写入会话事件。
 
 ### 通用 Harness Runtime
 
-- **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。`usage/updated.context` 区分 `core-estimate`、Provider `usage` 校准和未知窗口，并记录 `imageCount`、`imageBytes`、估算图片 token、`cacheReadTokens`、`cacheWriteTokens` 与压缩前后 token。图片附件元数据不重复计入文本历史 token。
+- **上下文治理**：`context/pressure` 表示 Core 已接近模型窗口。已配置窗口时 Core 会先估算，再自动压缩一次；压缩后仍超限返回 `context_overflow`。没有 `contextWindow` 时只报告 `source=unknown`，不伪造精确剩余量。`contextBudget` 在保留旧字段的同时，用 `windowSource`、`measurementSource`、`estimatedPromptTokens`、`incrementalTokens`、`calibrationDeltaTokens`、`nextRequestBudgetTokens` 与 `accountingComplete` 区分已知窗口、上次完整 Provider 实测、锚点后的增量估算和下次可用预算；缺失/不完整 usage 或模型切换会把旧实测标为 `stale`，缓存命中不扣减逻辑上下文。模型可配置 `tokenCounter`（`generic-v1`/`compact-v1`/`dense-v1`，缺省通用回退），计数为确定性近似而非厂商 tokenizer；`session/compact` 成功结果和 `summary` 事件携带压缩后同一 `context`，节省量按本地同口径计算。图片附件可声明 `detail`，Core 从 PNG/JPEG/GIF/WebP 文件头读取并持久化宽高，按分辨率/detail 估算，无法解析时回退有界字节估算并注明来源；图片附件元数据不重复计入文本历史 token。完整口径与限制见 [E02 Context Engine](docs/e02-context-engine.md)。
 - **统一任务查询**：`job/list`、`job/status`、`job/cancel` 覆盖回合、压缩、后台和媒体任务。终态快照持久化到会话目录，Core 重启后仍可查询，`job/status` 不依赖实时通知是否已到达。`job/cancel`、`turn/interrupt` 和 `request/cancel` 接受的取消会保留 `cancelled` 与取消原因；首次终态（含错误与取消原因）不可被后续终态或 `queued`／`running` 更新覆盖。取消只有在终态持久化成功后才确认成功；写入失败会返回 `internal_error`，不会假称已取消。
 - 如果 Core 退出时普通任务处于 `queued` 或 `running`，下次启动会将它恢复为 `failed`，并附带 `error=job_recovery_failed` 与 `recovery.code=core_restart`；活动媒体任务则恢复为 `expired`，附带 `code=media_error`、`category=expired`，保留 `providerHandle` 与 `recovery` 信息且不重新提交 Provider。Core 不会把无法恢复的外部进程或供应商请求伪装成仍在运行；同一个 `jobId` 只保留首次接受的终态，后续完成、失败或活动状态都不会覆盖它。
 - **工具授权**：有效工具集合按会话 `toolPolicy`、当前 Skill 的 `allowed-tools` 和 denylist 计算，再经过 `ExecutionPolicy`。`yolo` 不绕过进程、网络、输出和时长限制。`parallelReadOnlyTools=true` 只对 yolo 模式下标记为只读的内置工具启用；写工具、MCP、Host 工具保持串行。
@@ -246,11 +246,11 @@ Core 在首段正文到达时写临时检查点，之后每累计 4096 个 UTF-1
 
 ### 图片输入与上下文窗口
 
-`turn/start.input.attachments` 继续传入工作区内的本地文件。`image/*` 文件会在请求发出前按 Provider 协议转换成图片输入：OpenAI Chat Completions 使用 `image_url`，OpenAI Responses 使用 `input_image`，Anthropic 使用 Base64 `image` block。session event 只保存路径、名称、MIME 和可选 `sizeBytes`，不会保存图片 Base64。
+`turn/start.input.attachments` 继续传入工作区内的本地文件。`image/*` 文件会在请求发出前按 Provider 协议转换成图片输入：OpenAI Chat Completions 使用 `image_url`，OpenAI Responses 使用 `input_image`，Anthropic 使用 Base64 `image` block。附件可选声明 `detail`（`auto`/`low`/`high`）；OpenAI 两协议仅在显式 `low`/`high` 时发送实际 `detail`，`auto` 省略以保持旧请求形态，Anthropic 不发送该字段并按 `auto` 记账。Core 从已校验图片头读取 PNG/JPEG/GIF/WebP 宽高并写入附件元数据，解析失败回退字节估算且不生成假尺寸。session event 只保存路径、名称、MIME、可选 `sizeBytes`、由 Core 读取的 `width`/`height` 和显式 `detail`，不会保存图片 Base64。
 
 Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安全校验；这是传输层保护，不代表所有 Provider 的图片限制或计费规则。下游可以根据具体模型配置更严格地预检。
 
-`usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。`context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示用本次 Provider 返回的 `input_tokens` 校准；`unknown` 表示模型没有配置 `contextWindow`。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责视频生成。
+`usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。旧 `context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示存在与当前 Provider/模型绑定的完整实测锚点；`unknown` 表示模型没有配置 `contextWindow` 或账本不完整/已 stale。完整 Provider usage 是唯一实测，后续新增消息只做增量估算并等待下一次实测重锚定；`calibrationDeltaTokens` 记录实测与锚点本地估算的差值。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责视频生成。
 
 ### 图片生成与媒体任务
 

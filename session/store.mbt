@@ -1217,7 +1217,8 @@ pub fn SessionStore::latest_context(
       let mut index = events.length() - 1
       while index >= 0 {
         let event = events[index]
-        if event.method_name == "usage/updated" {
+        if event.method_name == "usage/updated" ||
+          event.method_name == "summary" {
           match event.data {
             Object(map) =>
               match map.get("context") {

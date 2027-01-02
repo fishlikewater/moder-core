@@ -367,6 +367,102 @@
           "reason": "turn_interrupted"
         }
       }
+    },
+    {
+      "name": "usage_updated_layered_context",
+      "direction": "core->bridge",
+      "method": "usage/updated",
+      "notes": "分层账本：窗口来源、Provider 实测锚点、实测后的增量估算与下次请求预算均独立可解释",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "usage/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 12,
+          "ts": 1765760002000,
+          "turnId": "turn_01HZY0000000002",
+          "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 200, "cacheWriteTokens": 50, "totalTokens": 1540 },
+          "turnUsage": { "inputTokens": 1200, "outputTokens": 120, "cacheReadTokens": 200, "cacheWriteTokens": 50, "totalTokens": 1320 },
+          "usageComplete": true,
+          "context": {
+            "windowTokens": 128000,
+            "effectiveWindowTokens": 123904,
+            "usedTokens": 1250,
+            "remainingTokens": 122654,
+            "systemTokens": 300,
+            "toolTokens": 120,
+            "historyTokens": 420,
+            "imageTokens": 936,
+            "imageCount": 1,
+            "imageBytes": 4096,
+            "imageTokensEstimated": true,
+            "reservedOutputTokens": 4096,
+            "estimated": true,
+            "source": "provider-usage",
+            "windowSource": "configured",
+            "measurementSource": "provider-usage",
+            "counterProfile": "dense-v1",
+            "counterSource": "model-profile",
+            "measurementModel": "p_layers/m_dense",
+            "estimatedPromptTokens": 1726,
+            "measuredPromptTokens": 1200,
+            "incrementalTokens": 50,
+            "calibrationDeltaTokens": -476,
+            "nextRequestBudgetTokens": 122654,
+            "imageAccountingSource": "resolution-detail",
+            "accountingComplete": true
+          }
+        }
+      }
+    },
+    {
+      "name": "summary_with_context",
+      "direction": "core->bridge",
+      "method": "summary",
+      "notes": "压缩提交后的摘要事件附同一压缩后 context",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "summary",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 13,
+          "ts": 1765760002100,
+          "summary": "之前讨论了登录页错误提示修复，并确认了重试按钮的方案。",
+          "droppedBeforeSeq": 11,
+          "automatic": false,
+          "context": {
+            "windowTokens": 128000,
+            "effectiveWindowTokens": 123904,
+            "usedTokens": 1100,
+            "remainingTokens": 122804,
+            "systemTokens": 320,
+            "toolTokens": 180,
+            "historyTokens": 344,
+            "imageTokens": 256,
+            "imageCount": 1,
+            "imageBytes": 20480,
+            "imageTokensEstimated": true,
+            "compressionBeforeTokens": 2600,
+            "compressionAfterTokens": 1100,
+            "compressionSavingsTokens": 1500,
+            "reservedOutputTokens": 4096,
+            "estimated": true,
+            "source": "core-estimate",
+            "windowSource": "configured",
+            "measurementSource": "none",
+            "counterProfile": "compact-v1",
+            "counterSource": "model-profile",
+            "measurementModel": "",
+            "estimatedPromptTokens": 1100,
+            "measuredPromptTokens": 0,
+            "incrementalTokens": 0,
+            "calibrationDeltaTokens": 0,
+            "nextRequestBudgetTokens": 122804,
+            "imageAccountingSource": "bytes-fallback",
+            "accountingComplete": true
+          }
+        }
+      }
     }
   ]
 }

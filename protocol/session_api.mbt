@@ -857,102 +857,14 @@ fn Server::handle_provider_set(
           "invalid_params: provider apiKey must be a string",
         )
     }
-    let models : Array[@model.ProviderModel] = []
-    match obj.get("models") {
-      Some(Array(model_items)) => {
-        for model_item in model_items {
-          let model_obj = match model_item {
-            Object(map) => map
-            _ =>
-              return invalid_params_response(
-                id,
-                "providers",
-                "models must be objects",
-                "invalid_params: provider model must be an object",
-              )
-          }
-          let model_id = match model_obj.get("id") {
-            Some(String(value)) =>
-              if value.is_empty() {
-                return invalid_params_response(
-                  id,
-                  "providers",
-                  "model id is required",
-                  "invalid_params: model id is required",
-                )
-              } else {
-                value
-              }
-            _ =>
-              return invalid_params_response(
-                id,
-                "providers",
-                "model id is required",
-                "invalid_params: model id is required",
-              )
-          }
-          let context_window = match model_obj.get("contextWindow") {
-            Some(value) =>
-              match parse_integer(value) {
-                Some(number) => number
-                None =>
-                  return invalid_params_response(
-                    id,
-                    "providers",
-                    "contextWindow must be an integer",
-                    "invalid_params: model contextWindow must be an integer",
-                  )
-              }
-            None => 0
-          }
-          let max_output = match model_obj.get("maxOutput") {
-            Some(value) =>
-              match parse_integer(value) {
-                Some(number) => number
-                None =>
-                  return invalid_params_response(
-                    id,
-                    "providers",
-                    "maxOutput must be an integer",
-                    "invalid_params: model maxOutput must be an integer",
-                  )
-              }
-            None => 0
-          }
-          let capabilities : Array[String] = match model_obj.get("capabilities") {
-            Some(Array(items)) => {
-              let values : Array[String] = []
-              for item in items {
-                match item {
-                  String(value) if !value.trim().is_empty() => values.push(value.trim().to_owned())
-                  _ => ()
-                }
-              }
-              values
-            }
-            _ => []
-          }
-          models.push({
-            id: model_id,
-            context_window: context_window,
-            max_output: max_output,
-            capabilities: capabilities,
-          })
-        }
-      }
-      None =>
+    let models = match parse_provider_models(obj.get("models")) {
+      Ok(values) => values
+      Err(reason) =>
         return invalid_params_response(
           id,
           "providers",
-          "models must be an array",
-          "invalid_params: provider models must be an array",
-        )
-      _ =>
-        return invalid_params_response(
-          id,
-          "providers",
-          "models must be an array",
-          "invalid_params: provider models must be an array",
+          reason,
+          "invalid_params: " + reason,
         )
     }
     let headers : Map[String, String] = Map([])
@@ -1507,7 +1419,19 @@ async fn Server::handle_session_get(
         result_map.set("rewrittenFromSeq", json_int(seq))
       }
       match self.store.latest_context(session_id) {
-        Some(context) => result_map.set("context", context)
+        Some(context) =>
+          result_map.set(
+            "context",
+            current_session_budget(
+              replay.meta.provider_id,
+              replay.meta.model_id,
+              match self.providers.get(replay.meta.provider_id) {
+                Some(provider) => provider.find_model(replay.meta.model_id)
+                None => None
+              },
+              context,
+            ),
+          )
         None => ()
       }
       match replay.meta.goal {

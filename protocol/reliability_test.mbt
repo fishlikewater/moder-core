@@ -10,6 +10,8 @@ fn reliability_provider(port : UInt16) -> @model.ProviderConfig {
         context_window: 8192,
         max_output: 1024,
         capabilities: [],
+        token_counter: "generic-v1",
+        token_counter_explicit: false,
       },
     ],
     headers: Map([]),

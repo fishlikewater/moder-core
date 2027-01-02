@@ -43,6 +43,32 @@ fn compact_output_options(provider : @model.ProviderConfig, model_id : String) -
   make_object([("maxOutputTokens", json_int(limit))])
 }
 
+fn compact_messages_tokens(
+  provider : @model.ProviderConfig,
+  model_id : String,
+  messages : Array[Json],
+) -> Int {
+  let fallback_model : @model.ProviderModel = {
+    id: model_id,
+    context_window: 0,
+    max_output: 0,
+    capabilities: [],
+    token_counter: "generic-v1",
+    token_counter_explicit: false,
+  }
+  let model = match provider.find_model(model_id) {
+    Some(value) => value
+    None => fallback_model
+  }
+  @context.estimate_context_for_provider(
+    provider.kind,
+    "",
+    messages,
+    [],
+    model,
+  ).estimated_prompt_tokens
+}
+
 async fn Server::append_compaction_summary(
   self : Server,
   session_id : String,
@@ -61,14 +87,38 @@ async fn Server::append_compaction_summary(
   if @context.latest_summary(replay.events) is Some((_, previous)) && cutoff <= previous {
     return None
   }
+  let context = match self.providers.get(replay.meta.provider_id) {
+    Some(provider) =>
+      match provider.find_model(replay.meta.model_id) {
+        Some(model) =>
+          Some(
+            post_compaction_budget(
+              provider.kind,
+              provider.id,
+              model,
+              self.store.latest_context(session_id),
+              replay.events,
+              summary,
+              cutoff,
+            ),
+          )
+        None => None
+      }
+    None => None
+  }
+  let entries : Array[(String, Json)] = [
+    ("summary", Json::string(summary)),
+    ("droppedBeforeSeq", json_int(cutoff)),
+    ("automatic", Json::boolean(automatic)),
+  ]
+  match context {
+    Some(value) => entries.push(("context", value))
+    None => ()
+  }
   self.store.append_event(
     session_id,
     "summary",
-    make_object([
-      ("summary", Json::string(summary)),
-      ("droppedBeforeSeq", json_int(cutoff)),
-      ("automatic", Json::boolean(automatic)),
-    ]),
+    make_object(entries),
   )
 }
 
@@ -242,8 +292,16 @@ pub async fn Server::compact_for_turn(
         method_name: "summary",
         data: make_object([("summary", Json::string(summary)), ("droppedBeforeSeq", json_int(dropped_before))]),
       })
-      let before = @context.estimate_tokens(Json::array(@context.build_messages(replay.events, "")).stringify())
-      let after = @context.estimate_tokens(Json::array(@context.build_messages(proposed, "")).stringify())
+      let before = compact_messages_tokens(
+        provider,
+        model_id,
+        @context.build_messages(replay.events, ""),
+      )
+      let after = compact_messages_tokens(
+        provider,
+        model_id,
+        @context.build_messages(proposed, ""),
+      )
       if summary.is_empty() || is_cancelled() || after >= before {
         let _ = self.run_lifecycle_hook(
           session_id,
@@ -455,14 +513,21 @@ pub async fn Server::complete_compact_job(
               Some(updated) => notifications.push(event_notification_json(updated))
               None => ()
             }
-            success_response(
-              job.request_id,
-              make_object([
-                ("compacted", Json::boolean(true)),
-                ("summarySeq", json_int(event.seq)),
-                ("droppedBeforeSeq", json_int(job.dropped_before)),
-              ]),
-            )
+            let result_entries : Array[(String, Json)] = [
+              ("compacted", Json::boolean(true)),
+              ("summarySeq", json_int(event.seq)),
+              ("droppedBeforeSeq", json_int(job.dropped_before)),
+            ]
+            match event.data {
+              Object(fields) =>
+                match fields.get("context") {
+                  Some(Object(_) as context) =>
+                    result_entries.push(("context", context))
+                  _ => ()
+                }
+              _ => ()
+            }
+            success_response(job.request_id, make_object(result_entries))
           }
           None => error_response(
             job.request_id,

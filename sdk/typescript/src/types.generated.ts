@@ -24,6 +24,9 @@ export type Schema_attachments = Array<{
   "mime"?: string;
   "name"?: Schema_nonBlank;
   "sizeBytes"?: Schema_count;
+  "width"?: Schema_count;
+  "height"?: Schema_count;
+  "detail"?: "auto" | "low" | "high";
 }>;
 
 export type Schema_audit = {
@@ -90,6 +93,7 @@ export type Schema_compacted = {
   "compacted": true;
   "summarySeq": Schema_count;
   "droppedBeforeSeq": Schema_count;
+  "context"?: Schema_contextBudget;
 };
 
 export type Schema_completed = Schema_turnId & {
@@ -132,6 +136,18 @@ export type Schema_contextBudget = {
   "reservedOutputTokens"?: Schema_count;
   "estimated": boolean;
   "source": "unknown" | "core-estimate" | "provider-usage";
+  "windowSource"?: "configured" | "unknown";
+  "measurementSource"?: "provider-usage" | "none" | "stale";
+  "counterProfile"?: "generic-v1" | "compact-v1" | "dense-v1";
+  "counterSource"?: "model-profile" | "generic-fallback";
+  "measurementModel"?: string;
+  "estimatedPromptTokens"?: Schema_count;
+  "measuredPromptTokens"?: Schema_count;
+  "incrementalTokens"?: Schema_count;
+  "calibrationDeltaTokens"?: number;
+  "nextRequestBudgetTokens"?: Schema_count;
+  "imageAccountingSource"?: "resolution-detail" | "bytes-fallback" | "mixed" | "none";
+  "accountingComplete"?: boolean;
 };
 
 export type Schema_count = number;
@@ -1081,6 +1097,7 @@ export type Schema_provider = {
   "contextWindow"?: number;
   "maxOutput"?: number;
   "capabilities"?: Array<"text" | "vision" | "tools" | "reasoning" | "structuredOutput" | "promptCache" | "parallelToolCalls">;
+  "tokenCounter"?: "generic-v1" | "compact-v1" | "dense-v1";
 }>;
 };
 
@@ -1318,6 +1335,7 @@ export type Schema_strings = Array<string>;
 export type Schema_summary = {
   "summary": string;
   "droppedBeforeSeq": Schema_count;
+  "context"?: Schema_contextBudget;
 };
 
 export type Schema_text = string;

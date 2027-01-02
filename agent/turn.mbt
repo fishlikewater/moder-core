@@ -252,19 +252,32 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
   let mut soft_compaction_unavailable = false
   let mut recover_overflow = false
   let mut overflow_retried = false
-  let mut compression_before_tokens = 0
-  let mut compression_after_tokens = 0
   let provider_telemetry : Array[Json] = []
   let mut messages = @context.build_messages(
     server.events(session_id),
     turn_system_text,
   )
-  let system_tokens = @context.estimate_tokens(system_prompt)
-  let tool_tokens = @context.estimate_tokens(Json::array(tool_specs).stringify())
-  let context_meter = @context.ContextMeter::new()
-  context_meter.add_messages(messages)
   let prepared = job.provider.compile_agent_request(
     job.model_id, tool_specs, job.request_options,
+  )
+  let initial_model = match prepared {
+    Ok(value) => value.context_model
+    Err(_) => {
+      id: job.model_id,
+      context_window: 0,
+      max_output: 0,
+      capabilities: [],
+      token_counter: "generic-v1",
+      token_counter_explicit: false,
+    }
+  }
+  let context_state = TurnContextState::new(
+    system_prompt,
+    tool_specs,
+    messages,
+    job.provider.kind,
+    job.provider.id,
+    initial_model,
   )
   while step < max_steps && !done {
     if is_cancelled() {
@@ -278,11 +291,8 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         break
       }
     }
-    let estimated_context = context_meter.budget(
-      system_tokens,
-      tool_tokens,
-      request.context_model,
-    )
+    let estimated_context = context_state.budget(request.context_model)
+    current_context = Some(estimated_context)
     let action = if recover_overflow {
       @context.ContextAction::Compact
     } else if soft_compaction_unavailable && estimated_context.used_tokens < estimated_context.effective_window_tokens {
@@ -292,7 +302,7 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     }
     match action {
       @context.ContextAction::Compact => {
-        compression_before_tokens = estimated_context.used_tokens
+        let _ = context_state.begin_compaction(request.context_model)
         server.emit_event(
           session_id,
           generation,
@@ -308,7 +318,8 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           job.provider,
           job.model_id,
           if estimated_context.effective_window_tokens > 0 {
-            let target = estimated_context.effective_window_tokens * 60 / 100 - system_tokens - tool_tokens
+            let target = estimated_context.effective_window_tokens * 60 / 100 -
+              estimated_context.system_tokens - estimated_context.tool_tokens
             if target > 0 { target } else { 0 }
           } else { 0 },
           recover_overflow,
@@ -327,12 +338,10 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             server.events(session_id),
             turn_system_text,
           )
-          context_meter.reset(messages)
-          compression_after_tokens = context_meter.budget(
-            system_tokens,
-            tool_tokens,
+          let _ = context_state.reset_after_compaction(
+            messages,
             request.context_model,
-          ).used_tokens
+          )
           continue
         } else if !recover_overflow && estimated_context.used_tokens < estimated_context.effective_window_tokens {
           soft_compaction_unavailable = true
@@ -383,18 +392,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         }
         telemetry_entries.push(("retries", @protocol.json_int(result.telemetry.retries)))
         provider_telemetry.push(make_obj(telemetry_entries))
-        if result.usage_complete {
-          current_context = Some(
-            estimated_context
-              .reconcile_provider_usage(
-                result.input_tokens,
-                result.cache_read_tokens,
-                result.cache_write_tokens,
-                job.provider.kind == "anthropic",
-              )
-              .with_compression(compression_before_tokens, compression_after_tokens),
-          )
-        }
+        context_state.reconcile(
+          job.provider.id,
+          job.model_id,
+          result.input_tokens,
+          result.cache_read_tokens,
+          result.cache_write_tokens,
+          job.provider.kind == "anthropic",
+          result.usage_complete,
+        )
+        current_context = Some(context_state.budget(request.context_model))
         let step_usage : @session.Usage = {
           input_tokens: result.input_tokens,
           output_tokens: result.output_tokens,
@@ -430,7 +437,10 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           match @context.message_from_completed(assistant_message) {
             Some(message) => {
               messages.push(message)
-              context_meter.add_messages([message])
+              context_state.add_messages([message])
+              current_context = Some(
+                context_state.budget(request.context_model),
+              )
             }
             None => ()
           }
@@ -532,35 +542,41 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
               for message in new_messages {
                 messages.push(message)
               }
-              context_meter.add_messages(new_messages)
+              context_state.add_messages(new_messages)
+              current_context = Some(
+                context_state.budget(request.context_model),
+              )
             }
           }
           step = step + 1
         } else {
+          let final_message = make_obj([
+            ("messageId", Json::string(job.message_id)),
+            ("role", Json::string("assistant")),
+            (
+              "parts",
+              parts_json(
+                result.text,
+                result.reasoning,
+                result.reasoning_items,
+                [],
+              ),
+            ),
+          ])
           server.emit_event(
             session_id,
             generation,
             "message/completed",
             make_obj([
               ("turnId", Json::string(turn_id)),
-              (
-                "message",
-                make_obj([
-                  ("messageId", Json::string(job.message_id)),
-                  ("role", Json::string("assistant")),
-                  (
-                    "parts",
-                    parts_json(
-                      result.text,
-                      result.reasoning,
-                      result.reasoning_items,
-                      [],
-                    ),
-                  ),
-                ]),
-              ),
+              ("message", final_message),
             ]),
           )
+          match @context.message_from_completed(final_message) {
+            Some(message) => context_state.add_messages([message])
+            None => ()
+          }
+          current_context = Some(context_state.budget(request.context_model))
           let usage = turn_usage_payload(
             server,
             session_id,
@@ -603,22 +619,30 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       }
       @model.ModelOutcome::Cancelled => {
         usage_complete = false
+        context_state.reconcile(
+          job.provider.id,
+          job.model_id,
+          0,
+          0,
+          0,
+          job.provider.kind == "anthropic",
+          false,
+        )
+        current_context = Some(context_state.budget(request.context_model))
         cancelled = true
         break
       }
       @model.ModelOutcome::CancelledWithUsage(usage) => {
-        if usage.complete {
-          current_context = Some(
-            estimated_context
-              .reconcile_provider_usage(
-                usage.input_tokens,
-                usage.cache_read_tokens,
-                usage.cache_write_tokens,
-                job.provider.kind == "anthropic",
-              )
-              .with_compression(compression_before_tokens, compression_after_tokens),
-          )
-        }
+        context_state.reconcile(
+          job.provider.id,
+          job.model_id,
+          usage.input_tokens,
+          usage.cache_read_tokens,
+          usage.cache_write_tokens,
+          job.provider.kind == "anthropic",
+          usage.complete,
+        )
+        current_context = Some(context_state.budget(request.context_model))
         turn_usage = turn_usage.add(provider_usage_to_session_usage(usage))
         usage_complete = usage_complete && usage.complete
         cancelled = true
@@ -626,6 +650,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
       }
       @model.ModelOutcome::Failed(provider_failure) => {
         if provider_failure.category != "budget" { usage_complete = false }
+        context_state.reconcile(
+          job.provider.id,
+          job.model_id,
+          0,
+          0,
+          0,
+          job.provider.kind == "anthropic",
+          false,
+        )
+        current_context = Some(context_state.budget(request.context_model))
         if !streamed_content && !overflow_retried && compactions < 2 &&
           provider_failure.provider_code is Some(code) && @model.completion_reason(code) == Some("context_overflow") {
           overflow_retried = true
@@ -636,18 +670,16 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         break
       }
       @model.ModelOutcome::FailedWithUsage(provider_failure, usage) => {
-        if usage.complete {
-          current_context = Some(
-            estimated_context
-              .reconcile_provider_usage(
-                usage.input_tokens,
-                usage.cache_read_tokens,
-                usage.cache_write_tokens,
-                job.provider.kind == "anthropic",
-              )
-              .with_compression(compression_before_tokens, compression_after_tokens),
-          )
-        }
+        context_state.reconcile(
+          job.provider.id,
+          job.model_id,
+          usage.input_tokens,
+          usage.cache_read_tokens,
+          usage.cache_write_tokens,
+          job.provider.kind == "anthropic",
+          usage.complete,
+        )
+        current_context = Some(context_state.budget(request.context_model))
         turn_usage = turn_usage.add(provider_usage_to_session_usage(usage))
         usage_complete = usage_complete && usage.complete
         if !streamed_content && !overflow_retried && compactions < 2 &&

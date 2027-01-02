@@ -33,6 +33,18 @@ pub fn turn_usage_payload(@protocol.Server, String, String, @session.Usage, Bool
 // Errors
 
 // Types and methods
+pub(all) struct TurnContextState {
+  tracker : @context.ContextTracker
+  mut pending_compression_before_tokens : Int32
+  mut compression_before_tokens : Int32
+  mut compression_after_tokens : Int32
+}
+pub fn TurnContextState::add_messages(Self, Array[@json.Json]) -> Unit
+pub fn TurnContextState::begin_compaction(Self, @model.ProviderModel) -> Int32
+pub fn TurnContextState::budget(Self, @model.ProviderModel) -> @context.ContextBudget
+pub fn TurnContextState::new(String, Array[@json.Json], Array[@json.Json], String, String, @model.ProviderModel) -> Self
+pub fn TurnContextState::reconcile(Self, String, String, Int32, Int32, Int32, Bool, Bool) -> Unit
+pub fn TurnContextState::reset_after_compaction(Self, Array[@json.Json], @model.ProviderModel) -> Int32
 
 // Type aliases
 

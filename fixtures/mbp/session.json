@@ -562,6 +562,58 @@
           }
         }
       }
+    },
+    {
+      "name": "session_compact_with_context",
+      "direction": "bridge->core",
+      "method": "session/compact",
+      "notes": "压缩成功后附带重建的压缩后 context；旧响应省略该字段仍兼容",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "method": "session/compact",
+        "params": { "sessionId": "sess_01HZY0000000001" }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 16,
+        "result": {
+          "compacted": true,
+          "summarySeq": 89,
+          "droppedBeforeSeq": 61,
+          "context": {
+            "windowTokens": 128000,
+            "effectiveWindowTokens": 123904,
+            "usedTokens": 1100,
+            "remainingTokens": 122804,
+            "systemTokens": 320,
+            "toolTokens": 180,
+            "historyTokens": 344,
+            "imageTokens": 256,
+            "imageCount": 1,
+            "imageBytes": 20480,
+            "imageTokensEstimated": true,
+            "compressionBeforeTokens": 2600,
+            "compressionAfterTokens": 1100,
+            "compressionSavingsTokens": 1500,
+            "reservedOutputTokens": 4096,
+            "estimated": true,
+            "source": "core-estimate",
+            "windowSource": "configured",
+            "measurementSource": "none",
+            "counterProfile": "compact-v1",
+            "counterSource": "model-profile",
+            "measurementModel": "",
+            "estimatedPromptTokens": 1100,
+            "measuredPromptTokens": 0,
+            "incrementalTokens": 0,
+            "calibrationDeltaTokens": 0,
+            "nextRequestBudgetTokens": 122804,
+            "imageAccountingSource": "bytes-fallback",
+            "accountingComplete": true
+          }
+        }
+      }
     }
   ]
 }

@@ -172,12 +172,26 @@ async test "max steps usage keeps provider calibrated context" {
     assert_eq(agent_bg_json_field(turn_usage, "cacheReadTokens"), @protocol.json_int(200))
     assert_eq(agent_bg_json_field(turn_usage, "cacheWriteTokens"), @protocol.json_int(50))
     let context = agent_bg_json_field(usage_data, "context")
-    assert_eq(agent_bg_json_field(context, "usedTokens"), @protocol.json_int(900))
-    assert_eq(agent_bg_json_field(context, "remainingTokens"), @protocol.json_int(6268))
+    let incremental = agent_bg_json_field(context, "incrementalTokens")
+    let measured = agent_bg_json_field(context, "measuredPromptTokens")
+    let used = agent_bg_json_field(context, "usedTokens")
+    assert_eq(measured, @protocol.json_int(900))
+    assert_true(agent_bg_json_field(context, "nextRequestBudgetTokens") != Json::null())
+    let incremental_value = match incremental {
+      Number(value, ..) => value.to_int()
+      _ => -1
+    }
+    assert_true(incremental_value > 0)
+    assert_eq(used, @protocol.json_int(900 + incremental_value))
+    assert_eq(
+      agent_bg_json_field(context, "remainingTokens"),
+      @protocol.json_int(7168 - 900 - incremental_value),
+    )
     assert_eq(agent_bg_json_field(context, "cacheReadTokens"), @protocol.json_int(200))
     assert_eq(agent_bg_json_field(context, "cacheWriteTokens"), @protocol.json_int(50))
-    assert_eq(agent_bg_json_field(context, "estimated"), Json::boolean(false))
+    assert_eq(agent_bg_json_field(context, "estimated"), Json::boolean(true))
     assert_eq(responses_test_string(context, "source"), "provider-usage")
+    assert_eq(responses_test_string(context, "measurementSource"), "provider-usage")
   })
 }
 

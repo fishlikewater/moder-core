@@ -15,6 +15,8 @@ pub(all) struct ProviderModel {
   context_window : Int
   max_output : Int
   capabilities : Array[String]
+  token_counter : String
+  token_counter_explicit : Bool
 }
 
 pub(all) struct ProviderRequestOptions {

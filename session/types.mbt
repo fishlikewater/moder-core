@@ -185,6 +185,9 @@ pub(all) struct Attachment {
   mime : String
   name : String
   size_bytes : Int
+  width : Int
+  height : Int
+  detail : String
 }
 
 pub fn Attachment::to_json(self : Attachment) -> Json {
@@ -196,6 +199,13 @@ pub fn Attachment::to_json(self : Attachment) -> Json {
   ]
   if self.size_bytes > 0 {
     entries.push(("sizeBytes", json_int(self.size_bytes)))
+  }
+  if self.width > 0 && self.height > 0 {
+    entries.push(("width", json_int(self.width)))
+    entries.push(("height", json_int(self.height)))
+  }
+  if self.detail != "auto" && (self.detail == "low" || self.detail == "high") {
+    entries.push(("detail", Json::string(self.detail)))
   }
   make_json_object(entries)
 }
@@ -211,6 +221,18 @@ pub fn Attachment::from_json(value : Json) -> Attachment? {
         Some(value) if value > 0 => value
         _ => 0
       }
+      let width = match int_field(obj, "width") {
+        Some(value) if value > 0 => value
+        _ => 0
+      }
+      let height = match int_field(obj, "height") {
+        Some(value) if value > 0 => value
+        _ => 0
+      }
+      let detail = match string_field(obj, "detail") {
+        Some(value) if value == "low" || value == "high" => value
+        _ => "auto"
+      }
       match (kind, path, mime, name) {
         (Some(kind), Some(path), Some(mime), Some(name)) =>
           if kind.is_empty() ||
@@ -225,6 +247,9 @@ pub fn Attachment::from_json(value : Json) -> Attachment? {
               mime: mime,
               name: name,
               size_bytes: size_bytes,
+              width,
+              height,
+              detail,
             })
           }
         _ => None

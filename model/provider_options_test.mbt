@@ -17,7 +17,7 @@ async test "normalized request options reach the OpenAI compatible adapter" {
       kind: "openai-compatible",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [], token_counter: "generic-v1", token_counter_explicit: false }],
       headers: Map([]),
     }
     let outcome = @model.stream_agent_with_options(
@@ -55,7 +55,7 @@ async test "unknown request options fail before opening a provider connection" {
     kind: "openai-compatible",
     base_url: "http://127.0.0.1:1/v1",
     api_key: "sk-test",
-    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [], token_counter: "generic-v1", token_counter_explicit: false }],
     headers: Map([]),
   }
   let outcome = @model.stream_agent_with_options(
@@ -95,7 +95,7 @@ async test "chat reasoning and responses format reach the wire without exceeding
       kind: "openai-compatible",
       base_url: "http://127.0.0.1:" + port.to_string() + "/v1",
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [], token_counter: "generic-v1", token_counter_explicit: false }],
       headers: Map([]),
     }
     let options = @json.parse(
@@ -148,7 +148,7 @@ async fn send_options(
     kind,
     base_url,
     api_key: "sk-test",
-    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [], token_counter: "generic-v1", token_counter_explicit: false }],
     headers: Map([]),
   }
   @model.stream_agent_with_options(
@@ -291,7 +291,7 @@ async test "Anthropic maps tool choice and rejects options it cannot preserve" {
       kind: "anthropic",
       base_url: "http://127.0.0.1:" + port.to_string(),
       api_key: "sk-test",
-      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [] }],
+      models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: [], token_counter: "generic-v1", token_counter_explicit: false }],
       headers: Map([]),
     }
     let outcome = @model.stream_agent_with_options(

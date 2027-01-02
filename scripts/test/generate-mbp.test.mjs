@@ -800,3 +800,191 @@ test("capability query schema matches runtime cursor and nonblank constraints", 
     );
   }
 });
+
+test("context engine schema keeps legacy frames valid and constrains layered metadata", () => {
+  const schema = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "schema", "mbp-v1.schema.json"), {
+      encoding: "utf8",
+    }),
+  );
+  const errorsFor = (value, node = schema) => {
+    const errors = [];
+    validateSchemaValue(value, node, schema, "value", errors);
+    return errors;
+  };
+  const legacyBudget = {
+    windowTokens: 8192,
+    effectiveWindowTokens: 7168,
+    usedTokens: 1250,
+    remainingTokens: 5918,
+    imageTokens: 0,
+    estimated: true,
+    source: "provider-usage",
+  };
+  const layeredBudget = {
+    ...legacyBudget,
+    windowSource: "configured",
+    measurementSource: "provider-usage",
+    counterProfile: "dense-v1",
+    counterSource: "model-profile",
+    measurementModel: "m1",
+    estimatedPromptTokens: 1180,
+    measuredPromptTokens: 1250,
+    incrementalTokens: 20,
+    calibrationDeltaTokens: 70,
+    nextRequestBudgetTokens: 5918,
+    imageAccountingSource: "none",
+    accountingComplete: true,
+  };
+  const budgetSchema = schema.$defs.contextBudget;
+  assert.deepEqual(errorsFor(legacyBudget, budgetSchema), []);
+  assert.deepEqual(errorsFor(layeredBudget, budgetSchema), []);
+  assert.deepEqual(
+    errorsFor({ ...legacyBudget, calibrationDeltaTokens: -70 }, budgetSchema),
+    [],
+  );
+  assert.deepEqual(
+    errorsFor({
+      windowTokens: 0,
+      effectiveWindowTokens: 0,
+      usedTokens: 1250,
+      remainingTokens: 0,
+      imageTokens: 0,
+      estimated: true,
+      source: "unknown",
+      windowSource: "unknown",
+      measurementSource: "none",
+      accountingComplete: true,
+    }, budgetSchema),
+    [],
+  );
+  for (const [field, invalid] of [
+    ["source", "estimated"],
+    ["windowSource", "guessed"],
+    ["measurementSource", "provider-estimate"],
+    ["counterProfile", "accurate-v1"],
+    ["counterSource", "provider-supplied"],
+    ["imageAccountingSource", "bytes-estimate"],
+    ["measurementModel", 42],
+    ["estimatedPromptTokens", -1],
+    ["measuredPromptTokens", 1.5],
+    ["incrementalTokens", "20"],
+    ["calibrationDeltaTokens", 1.5],
+    ["nextRequestBudgetTokens", -1],
+    ["accountingComplete", "yes"],
+  ]) {
+    assert.notDeepEqual(
+      errorsFor({ ...layeredBudget, [field]: invalid }, budgetSchema),
+      [],
+      `${field}=${JSON.stringify(invalid)}`,
+    );
+  }
+
+  const legacyCompacted = {
+    compacted: true,
+    summarySeq: 30,
+    droppedBeforeSeq: 10,
+  };
+  assert.deepEqual(errorsFor(legacyCompacted, schema.$defs.compacted), []);
+  assert.deepEqual(
+    errorsFor({ ...legacyCompacted, context: layeredBudget }, schema.$defs.compacted),
+    [],
+  );
+  const legacySummary = { summary: "压缩摘要", droppedBeforeSeq: 10 };
+  assert.deepEqual(errorsFor(legacySummary, schema.$defs.summary), []);
+  assert.deepEqual(
+    errorsFor({ ...legacySummary, context: layeredBudget }, schema.$defs.summary),
+    [],
+  );
+  assert.notDeepEqual(
+    errorsFor(
+      { ...legacyCompacted, context: { ...layeredBudget, accountingComplete: "yes" } },
+      schema.$defs.compacted,
+    ),
+    [],
+  );
+  assert.notDeepEqual(
+    errorsFor(
+      { ...legacySummary, context: { ...layeredBudget, windowSource: "guessed" } },
+      schema.$defs.summary,
+    ),
+    [],
+  );
+
+  const attachments = schema.$defs.attachments;
+  assert.deepEqual(
+    errorsFor(
+      [
+        { kind: "file", path: "notes.txt" },
+        { kind: "image", path: "photo.png", mime: "image/png", sizeBytes: 12 },
+      ],
+      attachments,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    errorsFor(
+      [
+        {
+          kind: "image",
+          path: "large.png",
+          mime: "image/png",
+          sizeBytes: 1024,
+          width: 2048,
+          height: 2048,
+          detail: "high",
+        },
+        { kind: "image", path: "small.png", width: 64, height: 64, detail: "auto" },
+      ],
+      attachments,
+    ),
+    [],
+  );
+  for (const [field, invalid] of [
+    ["detail", "medium"],
+    ["width", -1],
+    ["width", 1.5],
+    ["height", "64"],
+  ]) {
+    assert.notDeepEqual(
+      errorsFor(
+        [{ kind: "image", path: "photo.png", [field]: invalid }],
+        attachments,
+      ),
+      [],
+      `attachment ${field}=${JSON.stringify(invalid)}`,
+    );
+  }
+
+  const providerFrame = (models) => ({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "config/providers/set",
+    params: {
+      providers: [
+        {
+          id: "p1",
+          kind: "openai-compatible",
+          baseUrl: "http://127.0.0.1:8080/v1",
+          models,
+        },
+      ],
+    },
+  });
+  const legacyModels = [{ id: "m1", contextWindow: 8192, maxOutput: 1024 }];
+  assert.deepEqual(errorsFor(providerFrame(legacyModels)), []);
+  for (const profile of ["generic-v1", "compact-v1", "dense-v1"]) {
+    assert.deepEqual(
+      errorsFor(providerFrame([{ ...legacyModels[0], tokenCounter: profile }])),
+      [],
+      `tokenCounter=${profile}`,
+    );
+  }
+  for (const invalid of ["unknown-v1", 7, null]) {
+    assert.notDeepEqual(
+      errorsFor(providerFrame([{ ...legacyModels[0], tokenCounter: invalid }])),
+      [],
+      `tokenCounter=${JSON.stringify(invalid)}`,
+    );
+  }
+});

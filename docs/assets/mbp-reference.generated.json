@@ -5,11 +5,11 @@
   "source": {
     "catalogPath": "schema/mbp-catalog.json",
     "schemaPath": "schema/mbp-v1.schema.json",
-    "schemaSha256": "2611a011cb47103b12ec455505f0b214a73ba173c80340f8bc53888e9f4686a7",
+    "schemaSha256": "83cdaae2baa60a1eae63d0077fbb5f1b53cd582da2e15abac7356831e3f24f65",
     "fixtures": [
       {
         "path": "fixtures/mbp/config.json",
-        "sha256": "a5b6b693af4c5fc11e06662adf4cfea42c4d28c3110ba8c3f5b40d80e1cd014c"
+        "sha256": "35007d1cefc5d3b83524111b669c8ec84d9f2f5e0d7f6ff90aab09779245de2e"
       },
       {
         "path": "fixtures/mbp/envelopes.json",
@@ -21,7 +21,7 @@
       },
       {
         "path": "fixtures/mbp/events.json",
-        "sha256": "3985092a710df0c1e07f0c6e2544adf366f1a06da1200b8a3572e495cc0ca87d"
+        "sha256": "4136fba14f19756802f6d0edc99ac5a1a81b78117437b45f4a6882f83c0a870c"
       },
       {
         "path": "fixtures/mbp/goal.json",
@@ -45,11 +45,11 @@
       },
       {
         "path": "fixtures/mbp/session.json",
-        "sha256": "e47747f74d42dba709af80c7a4f20b22c5838166772a876092ade1dace17a3d7"
+        "sha256": "284f8a16433807fef8342edf0ecee4769bab422293a4c625403d537d205cdc80"
       },
       {
         "path": "fixtures/mbp/turn.json",
-        "sha256": "fc53d3e999db4d3998cc5dbf4e1f58a08a7707a3ab75487d9870e1a10f06696b"
+        "sha256": "fb42e0377759920c8d17b4006c465f9e89a8151bc0b4b7de386f7cd3cad69fc1"
       },
       {
         "path": "fixtures/mbp/workflow.json",
@@ -1516,6 +1516,56 @@
           }
         },
         {
+          "fixture": "config.json",
+          "case": "config_providers_token_counter",
+          "direction": "bridge->core",
+          "hasResponse": true,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "id": 26,
+            "method": "config/providers/set",
+            "params": {
+              "providers": [
+                {
+                  "id": "p_layers",
+                  "kind": "openai-compatible",
+                  "models": [
+                    {
+                      "id": "m_generic",
+                      "contextWindow": 8192,
+                      "maxOutput": 1024,
+                      "tokenCounter": "generic-v1"
+                    },
+                    {
+                      "id": "m_compact",
+                      "contextWindow": 8192,
+                      "maxOutput": 1024,
+                      "tokenCounter": "compact-v1"
+                    },
+                    {
+                      "id": "m_dense",
+                      "contextWindow": 8192,
+                      "maxOutput": 1024,
+                      "tokenCounter": "dense-v1"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "response": {
+            "jsonrpc": "2.0",
+            "id": 26,
+            "result": {
+              "applied": true,
+              "providers": [
+                "p_layers"
+              ]
+            }
+          }
+        },
+        {
           "fixture": "media.json",
           "case": "config_providers_set_image_models",
           "direction": "bridge->core",
@@ -1840,6 +1890,13 @@
                             "parallelToolCalls"
                           ]
                         }
+                      },
+                      "tokenCounter": {
+                        "enum": [
+                          "generic-v1",
+                          "compact-v1",
+                          "dense-v1"
+                        ]
                       }
                     }
                   }
@@ -8049,6 +8106,61 @@
               "droppedBeforeSeq": 60
             }
           }
+        },
+        {
+          "fixture": "session.json",
+          "case": "session_compact_with_context",
+          "direction": "bridge->core",
+          "hasResponse": true,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "session/compact",
+            "params": {
+              "sessionId": "sess_01HZY0000000001"
+            }
+          },
+          "response": {
+            "jsonrpc": "2.0",
+            "id": 16,
+            "result": {
+              "compacted": true,
+              "summarySeq": 89,
+              "droppedBeforeSeq": 61,
+              "context": {
+                "windowTokens": 128000,
+                "effectiveWindowTokens": 123904,
+                "usedTokens": 1100,
+                "remainingTokens": 122804,
+                "systemTokens": 320,
+                "toolTokens": 180,
+                "historyTokens": 344,
+                "imageTokens": 256,
+                "imageCount": 1,
+                "imageBytes": 20480,
+                "imageTokensEstimated": true,
+                "compressionBeforeTokens": 2600,
+                "compressionAfterTokens": 1100,
+                "compressionSavingsTokens": 1500,
+                "reservedOutputTokens": 4096,
+                "estimated": true,
+                "source": "core-estimate",
+                "windowSource": "configured",
+                "measurementSource": "none",
+                "counterProfile": "compact-v1",
+                "counterSource": "model-profile",
+                "measurementModel": "",
+                "estimatedPromptTokens": 1100,
+                "measuredPromptTokens": 0,
+                "incrementalTokens": 0,
+                "calibrationDeltaTokens": 0,
+                "nextRequestBudgetTokens": 122804,
+                "imageAccountingSource": "bytes-fallback",
+                "accountingComplete": true
+              }
+            }
+          }
         }
       ],
       "paramsSchema": {
@@ -8081,6 +8193,156 @@
           "droppedBeforeSeq": {
             "type": "integer",
             "minimum": 0
+          },
+          "context": {
+            "type": "object",
+            "required": [
+              "windowTokens",
+              "effectiveWindowTokens",
+              "usedTokens",
+              "remainingTokens",
+              "imageTokens",
+              "estimated",
+              "source"
+            ],
+            "properties": {
+              "windowTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "effectiveWindowTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "usedTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "remainingTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "systemTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "toolTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "historyTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageBytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageTokensEstimated": {
+                "type": "boolean"
+              },
+              "cacheReadTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cacheWriteTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "compressionBeforeTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "compressionAfterTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "compressionSavingsTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reservedOutputTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "estimated": {
+                "type": "boolean"
+              },
+              "source": {
+                "enum": [
+                  "unknown",
+                  "core-estimate",
+                  "provider-usage"
+                ]
+              },
+              "windowSource": {
+                "enum": [
+                  "configured",
+                  "unknown"
+                ]
+              },
+              "measurementSource": {
+                "enum": [
+                  "provider-usage",
+                  "none",
+                  "stale"
+                ]
+              },
+              "counterProfile": {
+                "enum": [
+                  "generic-v1",
+                  "compact-v1",
+                  "dense-v1"
+                ]
+              },
+              "counterSource": {
+                "enum": [
+                  "model-profile",
+                  "generic-fallback"
+                ]
+              },
+              "measurementModel": {
+                "type": "string"
+              },
+              "estimatedPromptTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "measuredPromptTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "incrementalTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "calibrationDeltaTokens": {
+                "type": "integer"
+              },
+              "nextRequestBudgetTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageAccountingSource": {
+                "enum": [
+                  "resolution-detail",
+                  "bytes-fallback",
+                  "mixed",
+                  "none"
+                ]
+              },
+              "accountingComplete": {
+                "type": "boolean"
+              }
+            }
           }
         }
       },
@@ -9699,6 +9961,21 @@
                                 "sizeBytes": {
                                   "type": "integer",
                                   "minimum": 0
+                                },
+                                "width": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "height": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "detail": {
+                                  "enum": [
+                                    "auto",
+                                    "low",
+                                    "high"
+                                  ]
                                 }
                               }
                             }
@@ -10259,6 +10536,65 @@
                                   "core-estimate",
                                   "provider-usage"
                                 ]
+                              },
+                              "windowSource": {
+                                "enum": [
+                                  "configured",
+                                  "unknown"
+                                ]
+                              },
+                              "measurementSource": {
+                                "enum": [
+                                  "provider-usage",
+                                  "none",
+                                  "stale"
+                                ]
+                              },
+                              "counterProfile": {
+                                "enum": [
+                                  "generic-v1",
+                                  "compact-v1",
+                                  "dense-v1"
+                                ]
+                              },
+                              "counterSource": {
+                                "enum": [
+                                  "model-profile",
+                                  "generic-fallback"
+                                ]
+                              },
+                              "measurementModel": {
+                                "type": "string"
+                              },
+                              "estimatedPromptTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "measuredPromptTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "incrementalTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "calibrationDeltaTokens": {
+                                "type": "integer"
+                              },
+                              "nextRequestBudgetTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageAccountingSource": {
+                                "enum": [
+                                  "resolution-detail",
+                                  "bytes-fallback",
+                                  "mixed",
+                                  "none"
+                                ]
+                              },
+                              "accountingComplete": {
+                                "type": "boolean"
                               }
                             }
                           },
@@ -12410,6 +12746,156 @@
                           "droppedBeforeSeq": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "context": {
+                            "type": "object",
+                            "required": [
+                              "windowTokens",
+                              "effectiveWindowTokens",
+                              "usedTokens",
+                              "remainingTokens",
+                              "imageTokens",
+                              "estimated",
+                              "source"
+                            ],
+                            "properties": {
+                              "windowTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "effectiveWindowTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "usedTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "remainingTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "systemTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "toolTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "historyTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageCount": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageBytes": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageTokensEstimated": {
+                                "type": "boolean"
+                              },
+                              "cacheReadTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "cacheWriteTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "compressionBeforeTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "compressionAfterTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "compressionSavingsTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "reservedOutputTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "estimated": {
+                                "type": "boolean"
+                              },
+                              "source": {
+                                "enum": [
+                                  "unknown",
+                                  "core-estimate",
+                                  "provider-usage"
+                                ]
+                              },
+                              "windowSource": {
+                                "enum": [
+                                  "configured",
+                                  "unknown"
+                                ]
+                              },
+                              "measurementSource": {
+                                "enum": [
+                                  "provider-usage",
+                                  "none",
+                                  "stale"
+                                ]
+                              },
+                              "counterProfile": {
+                                "enum": [
+                                  "generic-v1",
+                                  "compact-v1",
+                                  "dense-v1"
+                                ]
+                              },
+                              "counterSource": {
+                                "enum": [
+                                  "model-profile",
+                                  "generic-fallback"
+                                ]
+                              },
+                              "measurementModel": {
+                                "type": "string"
+                              },
+                              "estimatedPromptTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "measuredPromptTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "incrementalTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "calibrationDeltaTokens": {
+                                "type": "integer"
+                              },
+                              "nextRequestBudgetTokens": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "imageAccountingSource": {
+                                "enum": [
+                                  "resolution-detail",
+                                  "bytes-fallback",
+                                  "mixed",
+                                  "none"
+                                ]
+                              },
+                              "accountingComplete": {
+                                "type": "boolean"
+                              }
+                            }
                           }
                         }
                       }
@@ -13832,6 +14318,65 @@
                   "core-estimate",
                   "provider-usage"
                 ]
+              },
+              "windowSource": {
+                "enum": [
+                  "configured",
+                  "unknown"
+                ]
+              },
+              "measurementSource": {
+                "enum": [
+                  "provider-usage",
+                  "none",
+                  "stale"
+                ]
+              },
+              "counterProfile": {
+                "enum": [
+                  "generic-v1",
+                  "compact-v1",
+                  "dense-v1"
+                ]
+              },
+              "counterSource": {
+                "enum": [
+                  "model-profile",
+                  "generic-fallback"
+                ]
+              },
+              "measurementModel": {
+                "type": "string"
+              },
+              "estimatedPromptTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "measuredPromptTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "incrementalTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "calibrationDeltaTokens": {
+                "type": "integer"
+              },
+              "nextRequestBudgetTokens": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "imageAccountingSource": {
+                "enum": [
+                  "resolution-detail",
+                  "bytes-fallback",
+                  "mixed",
+                  "none"
+                ]
+              },
+              "accountingComplete": {
+                "type": "boolean"
               }
             }
           }
@@ -15594,6 +16139,21 @@
                 "sizeBytes": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "detail": {
+                  "enum": [
+                    "auto",
+                    "low",
+                    "high"
+                  ]
                 }
               }
             }
@@ -16247,6 +16807,30 @@
           }
         },
         {
+          "fixture": "turn.json",
+          "case": "turn_start_image_metadata",
+          "direction": "bridge->core",
+          "hasResponse": true,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "turn/start",
+            "params": {
+              "sessionId": "sess_01HZY0000000001"
+            }
+          },
+          "response": {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "result": {
+              "turnId": "turn_01HZY0000000006",
+              "sessionId": "sess_01HZY0000000001",
+              "accepted": true
+            }
+          }
+        },
+        {
           "fixture": "workflow.json",
           "case": "turn_start_actor",
           "direction": "bridge->core",
@@ -16519,6 +17103,21 @@
                     "sizeBytes": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "detail": {
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high"
+                      ]
                     }
                   }
                 }
@@ -20232,7 +20831,58 @@
         "eventHeader",
         "summary"
       ],
-      "examples": [],
+      "examples": [
+        {
+          "fixture": "events.json",
+          "case": "summary_with_context",
+          "direction": "core->bridge",
+          "hasResponse": false,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "method": "summary",
+            "params": {
+              "sessionId": "sess_01HZY0000000001",
+              "seq": 13,
+              "ts": 1765760002100,
+              "summary": "之前讨论了登录页错误提示修复，并确认了重试按钮的方案。",
+              "droppedBeforeSeq": 11,
+              "automatic": false,
+              "context": {
+                "windowTokens": 128000,
+                "effectiveWindowTokens": 123904,
+                "usedTokens": 1100,
+                "remainingTokens": 122804,
+                "systemTokens": 320,
+                "toolTokens": 180,
+                "historyTokens": 344,
+                "imageTokens": 256,
+                "imageCount": 1,
+                "imageBytes": 20480,
+                "imageTokensEstimated": true,
+                "compressionBeforeTokens": 2600,
+                "compressionAfterTokens": 1100,
+                "compressionSavingsTokens": 1500,
+                "reservedOutputTokens": 4096,
+                "estimated": true,
+                "source": "core-estimate",
+                "windowSource": "configured",
+                "measurementSource": "none",
+                "counterProfile": "compact-v1",
+                "counterSource": "model-profile",
+                "measurementModel": "",
+                "estimatedPromptTokens": 1100,
+                "measuredPromptTokens": 0,
+                "incrementalTokens": 0,
+                "calibrationDeltaTokens": 0,
+                "nextRequestBudgetTokens": 122804,
+                "imageAccountingSource": "bytes-fallback",
+                "accountingComplete": true
+              }
+            }
+          }
+        }
+      ],
       "paramsSchema": {
         "allOf": [
           {
@@ -20270,6 +20920,156 @@
               "droppedBeforeSeq": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "context": {
+                "type": "object",
+                "required": [
+                  "windowTokens",
+                  "effectiveWindowTokens",
+                  "usedTokens",
+                  "remainingTokens",
+                  "imageTokens",
+                  "estimated",
+                  "source"
+                ],
+                "properties": {
+                  "windowTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "effectiveWindowTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "usedTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "remainingTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "systemTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "historyTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageTokensEstimated": {
+                    "type": "boolean"
+                  },
+                  "cacheReadTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWriteTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionBeforeTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionAfterTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "compressionSavingsTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reservedOutputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "estimated": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "enum": [
+                      "unknown",
+                      "core-estimate",
+                      "provider-usage"
+                    ]
+                  },
+                  "windowSource": {
+                    "enum": [
+                      "configured",
+                      "unknown"
+                    ]
+                  },
+                  "measurementSource": {
+                    "enum": [
+                      "provider-usage",
+                      "none",
+                      "stale"
+                    ]
+                  },
+                  "counterProfile": {
+                    "enum": [
+                      "generic-v1",
+                      "compact-v1",
+                      "dense-v1"
+                    ]
+                  },
+                  "counterSource": {
+                    "enum": [
+                      "model-profile",
+                      "generic-fallback"
+                    ]
+                  },
+                  "measurementModel": {
+                    "type": "string"
+                  },
+                  "estimatedPromptTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "measuredPromptTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "incrementalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "calibrationDeltaTokens": {
+                    "type": "integer"
+                  },
+                  "nextRequestBudgetTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageAccountingSource": {
+                    "enum": [
+                      "resolution-detail",
+                      "bytes-fallback",
+                      "mixed",
+                      "none"
+                    ]
+                  },
+                  "accountingComplete": {
+                    "type": "boolean"
+                  }
+                }
               }
             }
           }
@@ -21107,6 +21907,21 @@
                     "sizeBytes": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "detail": {
+                      "enum": [
+                        "auto",
+                        "low",
+                        "high"
+                      ]
                     }
                   }
                 }
@@ -21187,6 +22002,66 @@
                 "reservedOutputTokens": 4096,
                 "estimated": false,
                 "source": "provider-usage"
+              }
+            }
+          }
+        },
+        {
+          "fixture": "events.json",
+          "case": "usage_updated_layered_context",
+          "direction": "core->bridge",
+          "hasResponse": false,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "method": "usage/updated",
+            "params": {
+              "sessionId": "sess_01HZY0000000001",
+              "seq": 12,
+              "ts": 1765760002000,
+              "turnId": "turn_01HZY0000000002",
+              "usage": {
+                "inputTokens": 1200,
+                "outputTokens": 340,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 50,
+                "totalTokens": 1540
+              },
+              "turnUsage": {
+                "inputTokens": 1200,
+                "outputTokens": 120,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 50,
+                "totalTokens": 1320
+              },
+              "usageComplete": true,
+              "context": {
+                "windowTokens": 128000,
+                "effectiveWindowTokens": 123904,
+                "usedTokens": 1250,
+                "remainingTokens": 122654,
+                "systemTokens": 300,
+                "toolTokens": 120,
+                "historyTokens": 420,
+                "imageTokens": 936,
+                "imageCount": 1,
+                "imageBytes": 4096,
+                "imageTokensEstimated": true,
+                "reservedOutputTokens": 4096,
+                "estimated": true,
+                "source": "provider-usage",
+                "windowSource": "configured",
+                "measurementSource": "provider-usage",
+                "counterProfile": "dense-v1",
+                "counterSource": "model-profile",
+                "measurementModel": "p_layers/m_dense",
+                "estimatedPromptTokens": 1726,
+                "measuredPromptTokens": 1200,
+                "incrementalTokens": 50,
+                "calibrationDeltaTokens": -476,
+                "nextRequestBudgetTokens": 122654,
+                "imageAccountingSource": "resolution-detail",
+                "accountingComplete": true
               }
             }
           }
@@ -21386,6 +22261,65 @@
                       "core-estimate",
                       "provider-usage"
                     ]
+                  },
+                  "windowSource": {
+                    "enum": [
+                      "configured",
+                      "unknown"
+                    ]
+                  },
+                  "measurementSource": {
+                    "enum": [
+                      "provider-usage",
+                      "none",
+                      "stale"
+                    ]
+                  },
+                  "counterProfile": {
+                    "enum": [
+                      "generic-v1",
+                      "compact-v1",
+                      "dense-v1"
+                    ]
+                  },
+                  "counterSource": {
+                    "enum": [
+                      "model-profile",
+                      "generic-fallback"
+                    ]
+                  },
+                  "measurementModel": {
+                    "type": "string"
+                  },
+                  "estimatedPromptTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "measuredPromptTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "incrementalTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "calibrationDeltaTokens": {
+                    "type": "integer"
+                  },
+                  "nextRequestBudgetTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "imageAccountingSource": {
+                    "enum": [
+                      "resolution-detail",
+                      "bytes-fallback",
+                      "mixed",
+                      "none"
+                    ]
+                  },
+                  "accountingComplete": {
+                    "type": "boolean"
                   }
                 }
               },

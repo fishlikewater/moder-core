@@ -195,7 +195,7 @@ async test "mbp fixtures corpus parses and envelopes are consistent" {
       }
     }
   }
-  @test.assert_eq(total_cases, 117)
+  @test.assert_eq(total_cases, 122)
 }
 
 async test "golden fixtures include job recovery and calibrated context budgets" {
@@ -255,6 +255,18 @@ async test "golden fixtures include job recovery and calibrated context budgets"
     reserved_output_tokens: reserved_output_tokens.to_int(),
     estimated: true,
     source: "core-estimate",
+    window_source: "configured",
+    measurement_source: "none",
+    counter_profile: "generic-v1",
+    counter_source: "generic-fallback",
+    measurement_model: "",
+    estimated_prompt_tokens: local_estimate_tokens.to_int(),
+    measured_prompt_tokens: 0,
+    incremental_tokens: 0,
+    calibration_delta_tokens: 0,
+    next_request_budget_tokens: (effective_window_tokens - local_estimate_tokens).to_int(),
+    image_accounting_source: "bytes-fallback",
+    accounting_complete: true,
   }
     .reconcile_provider_usage(
       turn_input.to_int(),

@@ -10,6 +10,8 @@ pub fn anthropic_parse_data(String) -> SseDelta
 
 pub fn completion_reason(String) -> String?
 
+pub fn effective_image_detail(String, String) -> String
+
 pub fn is_valid_media_cancel_mode(String) -> Bool
 
 pub fn json_int(Int32) -> @json.Json
@@ -18,7 +20,11 @@ pub fn make_json_object(Array[(String, @json.Json)]) -> @json.Json
 
 pub let media_protocol_family_openai_images : String
 
+pub fn normalize_image_detail(String) -> String
+
 pub fn openai_parse_data(String) -> SseDelta
+
+pub fn parse_image_dimensions(Bytes) -> ImageDimensions?
 
 pub fn parse_retry_after_ms(String) -> Int32
 
@@ -51,6 +57,11 @@ pub struct AgentRequest {
 }
 pub async fn AgentRequest::stream(Self, Array[@json.Json], String, async (String, String) -> Unit, () -> Bool) -> ModelOutcome
 pub async fn AgentRequest::stream_governed(Self, Array[@json.Json], String, async (String, String) -> Unit, () -> Bool, async () -> Bool, async (ModelOutcome) -> Unit) -> ModelOutcome
+
+pub(all) struct ImageDimensions {
+  width : Int32
+  height : Int32
+}
 
 pub(all) struct MediaModelCapability {
   model_id : String
@@ -117,6 +128,8 @@ pub(all) struct ProviderModel {
   context_window : Int32
   max_output : Int32
   capabilities : Array[String]
+  token_counter : String
+  token_counter_explicit : Bool
 }
 pub fn ProviderModel::supports(Self, String) -> Bool
 

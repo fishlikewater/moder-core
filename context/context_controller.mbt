@@ -46,6 +46,13 @@ pub fn ContextPolicy::decide(
   budget : ContextBudget,
   compacted : Bool,
 ) -> ContextDecision {
+  if !budget.accounting_complete {
+    return {
+      action: Continue,
+      used_percent: 0,
+      reason: "context_accounting_incomplete",
+    }
+  }
   if budget.effective_window_tokens <= 0 {
     return {
       action: Continue,

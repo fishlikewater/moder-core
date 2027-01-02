@@ -389,7 +389,14 @@ pub fn ProviderConfig::compile_agent_request(
   if error is Some(failure) { return Err(failure) }
   let model : ProviderModel = match self.find_model(model_id) {
     Some(value) => value
-    None => { id: model_id, context_window: 0, max_output: 1024, capabilities: [] }
+    None => {
+      id: model_id,
+      context_window: 0,
+      max_output: 1024,
+      capabilities: [],
+      token_counter: "generic-v1",
+      token_counter_explicit: false,
+    }
   }
   if !tools.is_empty() && !model.supports("tools") {
     return Err(unsupported_capability_failure("tools"))

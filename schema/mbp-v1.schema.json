@@ -88,7 +88,8 @@
         "mediaModels": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/mediaModel" }, "description": "统一媒体模型能力声明；id 与 imageModels 合并后在同一 Provider 内须唯一。" },
         "models": { "type": "array", "items": { "type": "object", "required": ["id"], "properties": {
           "id": { "$ref": "#/$defs/text" }, "contextWindow": { "type": "integer" }, "maxOutput": { "type": "integer" },
-          "capabilities": { "type": "array", "uniqueItems": true, "items": { "enum": ["text", "vision", "tools", "reasoning", "structuredOutput", "promptCache", "parallelToolCalls"] } }
+          "capabilities": { "type": "array", "uniqueItems": true, "items": { "enum": ["text", "vision", "tools", "reasoning", "structuredOutput", "promptCache", "parallelToolCalls"] } },
+          "tokenCounter": { "enum": ["generic-v1", "compact-v1", "dense-v1"], "description": "可选的确定性本地 token 估算档位；缺省 generic-v1，不表示厂商精确分词。" }
         } } }
       }
     },
@@ -508,12 +509,15 @@
       "resyncRequired": { "type": "boolean", "description": "fromSeq 超过 lastSeq + 1，请重新加载会话并核对本地历史。" }
     } },
     "compacted": { "type": "object", "required": ["compacted", "summarySeq", "droppedBeforeSeq"], "properties": {
-      "compacted": { "const": true }, "summarySeq": { "$ref": "#/$defs/count" }, "droppedBeforeSeq": { "$ref": "#/$defs/count" }
+      "compacted": { "const": true }, "summarySeq": { "$ref": "#/$defs/count" }, "droppedBeforeSeq": { "$ref": "#/$defs/count" }, "context": { "$ref": "#/$defs/contextBudget" }
     } },
     "attachments": { "type": "array", "items": {
       "type": "object", "required": ["kind", "path"], "properties": {
         "kind": { "$ref": "#/$defs/nonBlank" }, "path": { "$ref": "#/$defs/nonBlank" },
-        "mime": { "type": "string" }, "name": { "$ref": "#/$defs/nonBlank" }, "sizeBytes": { "$ref": "#/$defs/count" }
+        "mime": { "type": "string" }, "name": { "$ref": "#/$defs/nonBlank" }, "sizeBytes": { "$ref": "#/$defs/count" },
+        "width": { "$ref": "#/$defs/count", "description": "由 Core 从已校验图片文件头读取的像素宽度；旧帧或解析失败时省略。" },
+        "height": { "$ref": "#/$defs/count", "description": "由 Core 从已校验图片文件头读取的像素高度；旧帧或解析失败时省略。" },
+        "detail": { "enum": ["auto", "low", "high"], "description": "图片细节档位；auto 保持旧帧省略行为，Anthropic 请求始终按 auto 处理。" }
       }
     } },
     "turnId": { "type": "object", "required": ["turnId"], "properties": { "turnId": { "$ref": "#/$defs/text" } } },
@@ -813,7 +817,13 @@
       "imageTokensEstimated": { "type": "boolean" }, "cacheReadTokens": { "$ref": "#/$defs/count" }, "cacheWriteTokens": { "$ref": "#/$defs/count" },
       "compressionBeforeTokens": { "$ref": "#/$defs/count" }, "compressionAfterTokens": { "$ref": "#/$defs/count" },
       "compressionSavingsTokens": { "$ref": "#/$defs/count" }, "reservedOutputTokens": { "$ref": "#/$defs/count" },
-      "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] }
+      "estimated": { "type": "boolean" }, "source": { "enum": ["unknown", "core-estimate", "provider-usage"] },
+      "windowSource": { "enum": ["configured", "unknown"] }, "measurementSource": { "enum": ["provider-usage", "none", "stale"] },
+      "counterProfile": { "enum": ["generic-v1", "compact-v1", "dense-v1"] }, "counterSource": { "enum": ["model-profile", "generic-fallback"] },
+      "measurementModel": { "type": "string" }, "estimatedPromptTokens": { "$ref": "#/$defs/count" },
+      "measuredPromptTokens": { "$ref": "#/$defs/count" }, "incrementalTokens": { "$ref": "#/$defs/count" },
+      "calibrationDeltaTokens": { "type": "integer" }, "nextRequestBudgetTokens": { "$ref": "#/$defs/count" },
+      "imageAccountingSource": { "enum": ["resolution-detail", "bytes-fallback", "mixed", "none"] }, "accountingComplete": { "type": "boolean" }
     } },
     "usageUpdated": { "type": "object", "required": ["usage"], "dependentRequired": { "turnId": ["turnUsage"] }, "properties": {
       "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "usageComplete": { "type": "boolean", "description": "false 表示本次回合可能仍有未收到的服务商用量。" }, "context": { "$ref": "#/$defs/contextBudget" }, "providerTelemetry": { "$ref": "#/$defs/providerTelemetry" }
@@ -910,7 +920,7 @@
       ]
     },
     "summary": { "type": "object", "required": ["summary", "droppedBeforeSeq"], "properties": {
-      "summary": { "type": "string" }, "droppedBeforeSeq": { "$ref": "#/$defs/count" }
+      "summary": { "type": "string" }, "droppedBeforeSeq": { "$ref": "#/$defs/count" }, "context": { "$ref": "#/$defs/contextBudget" }
     } },
     "notification": {
       "$ref": "#/$defs/callEnvelope", "type": "object", "properties": { "id": false, "result": false },
