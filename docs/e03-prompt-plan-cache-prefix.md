@@ -28,7 +28,7 @@ override 都不移除不变式；动态 Host 内容只影响最后一个分区�
 | 字段 | 含义 |
 | --- | --- |
 | `version` | 当前为 `1`。 |
-| `partitions` | 固定六项：`core`、`invariants`、`workspace`、`skills`、`tools` 为 `stable`，`host_context` 为 `dynamic`；每项含对应内容的 SHA-256 hex `digest`。 |
+| `partitions` | 固定六项且位置由公开 Schema、TypeScript 类型与运行时共同约束：`core`、`invariants`、`workspace`、`skills`、`tools` 为 `stable`，`host_context` 为 `dynamic`；每项含对应内容的 SHA-256 hex `digest`。 |
 | `stablePrefixDigest` | 对前五个稳定分区的 `[{id,digest}]` 按既有 `turn_receipt.mbt::canonical_turn_json` 规范化后计算 SHA-256 hex。 |
 | `dynamicDigest` | 与 `host_context` 分区摘要相同。 |
 | `cache` | 本次请求的分协议缓存策略：`providerKind`、`optionSupported`、`requested`、`wire`、`key`。 |
@@ -37,7 +37,9 @@ override 都不移除不变式；动态 Host 内容只影响最后一个分区�
 `tools` 分区摘要使用规范化工具定义 JSON，不只按名称哈希；描述或 schema 变化会改变
 摘要。旧快照缺失、字段畸形、分区重复或顺序错误、根摘要与分区不一致时，不参与比较，
 新快照回退为 `["baseline"]`。`session/get` 倒序读取 `usage/updated.data.promptPlan`，
-不会被 `summary` 事件覆盖；从未产生快照的旧会话省略该字段。
+不会被 `summary` 事件覆盖；只有事件不含 `promptPlan` 键时才继续查找更早快照。最新键
+存在但值为 `null`、数组、标量或畸形对象时，视为最新快照无效，不回退到更早的有效值。
+从未产生快照的旧会话省略该字段。
 
 摘要只表示本次实际装配内容的指纹与相对变化，不是缓存命中保证。`canonical_turn_json`
 沿用项目既有实现的键排序语义，不引入第二套规范化规则。

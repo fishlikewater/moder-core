@@ -294,10 +294,18 @@ export function validateSchemaValue(value, node, root, pathName, errors) {
         errors.push(`${pathName}: items are not unique`);
       }
     }
-    if (node.items !== undefined) {
-      value.forEach((item, index) => {
-        validateSchemaValue(item, node.items, root, `${pathName}[${index}]`, errors);
-      });
+    const prefixItems = Array.isArray(node.prefixItems) ? node.prefixItems : [];
+    for (let index = 0; index < prefixItems.length && index < value.length; index += 1) {
+      validateSchemaValue(value[index], prefixItems[index], root, `${pathName}[${index}]`, errors);
+    }
+    if (Array.isArray(node.items)) {
+      for (let index = 0; index < node.items.length && index < value.length; index += 1) {
+        validateSchemaValue(value[index], node.items[index], root, `${pathName}[${index}]`, errors);
+      }
+    } else if (node.items !== undefined) {
+      for (let index = prefixItems.length; index < value.length; index += 1) {
+        validateSchemaValue(value[index], node.items, root, `${pathName}[${index}]`, errors);
+      }
     }
   }
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
@@ -1620,6 +1628,20 @@ function tsType(node) {
     return node.type.map((type) => tsType({ type })).join(" | ");
   }
   if (node.type === "array") {
+    if (Array.isArray(node.prefixItems)) {
+      const prefix = node.prefixItems.map((child) => tsType(child));
+      if (prefix.length === 0) {
+        return `Array<${tsType(node.items || true)}>`;
+      }
+      if (node.items === false) {
+        return `[${prefix.join(", ")}]`;
+      }
+      if (node.items === undefined || node.items === true) {
+        return `[${prefix.join(", ")}, ...JsonValue[]]`;
+      }
+      const rest = Array.isArray(node.items) ? "JsonValue" : tsType(node.items);
+      return `[${prefix.join(", ")}, ...Array<${rest}>]`;
+    }
     return `Array<${tsType(node.items || true)}>`;
   }
   const parts = [];

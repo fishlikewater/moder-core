@@ -5,7 +5,7 @@
   "source": {
     "catalogPath": "schema/mbp-catalog.json",
     "schemaPath": "schema/mbp-v1.schema.json",
-    "schemaSha256": "8fbef4cac14b5d780f713ec86b1010435dd1e025554f2286039567b2f794c68b",
+    "schemaSha256": "9a47b439bf7cc3d32272882d842c3b8fef8b0ac07bd3d4ae398e9089ad06f777",
     "fixtures": [
       {
         "path": "fixtures/mbp/config.json",
@@ -9285,99 +9285,135 @@
                 "minItems": 6,
                 "maxItems": 6,
                 "uniqueItems": true,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "scope",
-                    "digest"
-                  ],
-                  "properties": {
-                    "id": {
-                      "enum": [
-                        "core",
-                        "invariants",
-                        "workspace",
-                        "skills",
-                        "tools",
-                        "host_context"
-                      ]
+                "items": false,
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "core"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
                     },
-                    "scope": {
-                      "enum": [
-                        "stable",
-                        "dynamic"
-                      ]
-                    },
-                    "digest": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
+                    "additionalProperties": false
                   },
-                  "additionalProperties": false,
-                  "oneOf": [
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "core"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "invariants"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "invariants"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "workspace"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "workspace"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "skills"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "skills"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "tools"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "tools"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "host_context"
+                      },
+                      "scope": {
+                        "const": "dynamic"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "host_context"
-                        },
-                        "scope": {
-                          "const": "dynamic"
-                        }
-                      }
-                    }
-                  ]
-                }
+                    "additionalProperties": false
+                  }
+                ]
               },
               "cache": {
                 "type": "object",
@@ -10125,99 +10161,135 @@
                                 "minItems": 6,
                                 "maxItems": 6,
                                 "uniqueItems": true,
-                                "items": {
-                                  "type": "object",
-                                  "required": [
-                                    "id",
-                                    "scope",
-                                    "digest"
-                                  ],
-                                  "properties": {
-                                    "id": {
-                                      "enum": [
-                                        "core",
-                                        "invariants",
-                                        "workspace",
-                                        "skills",
-                                        "tools",
-                                        "host_context"
-                                      ]
+                                "items": false,
+                                "prefixItems": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "core"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
+                                      }
                                     },
-                                    "scope": {
-                                      "enum": [
-                                        "stable",
-                                        "dynamic"
-                                      ]
-                                    },
-                                    "digest": {
-                                      "type": "string",
-                                      "pattern": "^[0-9a-f]{64}$"
-                                    }
+                                    "additionalProperties": false
                                   },
-                                  "additionalProperties": false,
-                                  "oneOf": [
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "core"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "invariants"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "invariants"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "workspace"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "workspace"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "skills"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "skills"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "tools"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "tools"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "host_context"
+                                      },
+                                      "scope": {
+                                        "const": "dynamic"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "host_context"
-                                        },
-                                        "scope": {
-                                          "const": "dynamic"
-                                        }
-                                      }
-                                    }
-                                  ]
-                                }
+                                    "additionalProperties": false
+                                  }
+                                ]
                               },
                               "cache": {
                                 "type": "object",
@@ -11020,99 +11092,135 @@
                                 "minItems": 6,
                                 "maxItems": 6,
                                 "uniqueItems": true,
-                                "items": {
-                                  "type": "object",
-                                  "required": [
-                                    "id",
-                                    "scope",
-                                    "digest"
-                                  ],
-                                  "properties": {
-                                    "id": {
-                                      "enum": [
-                                        "core",
-                                        "invariants",
-                                        "workspace",
-                                        "skills",
-                                        "tools",
-                                        "host_context"
-                                      ]
+                                "items": false,
+                                "prefixItems": [
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "core"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
+                                      }
                                     },
-                                    "scope": {
-                                      "enum": [
-                                        "stable",
-                                        "dynamic"
-                                      ]
-                                    },
-                                    "digest": {
-                                      "type": "string",
-                                      "pattern": "^[0-9a-f]{64}$"
-                                    }
+                                    "additionalProperties": false
                                   },
-                                  "additionalProperties": false,
-                                  "oneOf": [
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "core"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "invariants"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "invariants"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "workspace"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "workspace"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "skills"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "skills"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "tools"
+                                      },
+                                      "scope": {
+                                        "const": "stable"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "tools"
-                                        },
-                                        "scope": {
-                                          "const": "stable"
-                                        }
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": [
+                                      "id",
+                                      "scope",
+                                      "digest"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "const": "host_context"
+                                      },
+                                      "scope": {
+                                        "const": "dynamic"
+                                      },
+                                      "digest": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{64}$"
                                       }
                                     },
-                                    {
-                                      "properties": {
-                                        "id": {
-                                          "const": "host_context"
-                                        },
-                                        "scope": {
-                                          "const": "dynamic"
-                                        }
-                                      }
-                                    }
-                                  ]
-                                }
+                                    "additionalProperties": false
+                                  }
+                                ]
                               },
                               "cache": {
                                 "type": "object",
@@ -14063,99 +14171,135 @@
                 "minItems": 6,
                 "maxItems": 6,
                 "uniqueItems": true,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "scope",
-                    "digest"
-                  ],
-                  "properties": {
-                    "id": {
-                      "enum": [
-                        "core",
-                        "invariants",
-                        "workspace",
-                        "skills",
-                        "tools",
-                        "host_context"
-                      ]
+                "items": false,
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "core"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
                     },
-                    "scope": {
-                      "enum": [
-                        "stable",
-                        "dynamic"
-                      ]
-                    },
-                    "digest": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
+                    "additionalProperties": false
                   },
-                  "additionalProperties": false,
-                  "oneOf": [
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "core"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "invariants"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "invariants"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "workspace"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "workspace"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "skills"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "skills"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "tools"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "tools"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "host_context"
+                      },
+                      "scope": {
+                        "const": "dynamic"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "host_context"
-                        },
-                        "scope": {
-                          "const": "dynamic"
-                        }
-                      }
-                    }
-                  ]
-                }
+                    "additionalProperties": false
+                  }
+                ]
               },
               "cache": {
                 "type": "object",
@@ -14887,99 +15031,135 @@
                 "minItems": 6,
                 "maxItems": 6,
                 "uniqueItems": true,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "scope",
-                    "digest"
-                  ],
-                  "properties": {
-                    "id": {
-                      "enum": [
-                        "core",
-                        "invariants",
-                        "workspace",
-                        "skills",
-                        "tools",
-                        "host_context"
-                      ]
+                "items": false,
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "core"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
                     },
-                    "scope": {
-                      "enum": [
-                        "stable",
-                        "dynamic"
-                      ]
-                    },
-                    "digest": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
+                    "additionalProperties": false
                   },
-                  "additionalProperties": false,
-                  "oneOf": [
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "core"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "invariants"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "invariants"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "workspace"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "workspace"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "skills"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "skills"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "tools"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "tools"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "host_context"
+                      },
+                      "scope": {
+                        "const": "dynamic"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "host_context"
-                        },
-                        "scope": {
-                          "const": "dynamic"
-                        }
-                      }
-                    }
-                  ]
-                }
+                    "additionalProperties": false
+                  }
+                ]
               },
               "cache": {
                 "type": "object",
@@ -16555,99 +16735,135 @@
                 "minItems": 6,
                 "maxItems": 6,
                 "uniqueItems": true,
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "id",
-                    "scope",
-                    "digest"
-                  ],
-                  "properties": {
-                    "id": {
-                      "enum": [
-                        "core",
-                        "invariants",
-                        "workspace",
-                        "skills",
-                        "tools",
-                        "host_context"
-                      ]
+                "items": false,
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "core"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      }
                     },
-                    "scope": {
-                      "enum": [
-                        "stable",
-                        "dynamic"
-                      ]
-                    },
-                    "digest": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{64}$"
-                    }
+                    "additionalProperties": false
                   },
-                  "additionalProperties": false,
-                  "oneOf": [
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "core"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "invariants"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "invariants"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "workspace"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "workspace"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "skills"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "skills"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "tools"
+                      },
+                      "scope": {
+                        "const": "stable"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "tools"
-                        },
-                        "scope": {
-                          "const": "stable"
-                        }
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "scope",
+                      "digest"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": "host_context"
+                      },
+                      "scope": {
+                        "const": "dynamic"
+                      },
+                      "digest": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
                       }
                     },
-                    {
-                      "properties": {
-                        "id": {
-                          "const": "host_context"
-                        },
-                        "scope": {
-                          "const": "dynamic"
-                        }
-                      }
-                    }
-                  ]
-                }
+                    "additionalProperties": false
+                  }
+                ]
               },
               "cache": {
                 "type": "object",
@@ -22065,99 +22281,135 @@
                     "minItems": 6,
                     "maxItems": 6,
                     "uniqueItems": true,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "scope",
-                        "digest"
-                      ],
-                      "properties": {
-                        "id": {
-                          "enum": [
-                            "core",
-                            "invariants",
-                            "workspace",
-                            "skills",
-                            "tools",
-                            "host_context"
-                          ]
+                    "items": false,
+                    "prefixItems": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "core"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
                         },
-                        "scope": {
-                          "enum": [
-                            "stable",
-                            "dynamic"
-                          ]
-                        },
-                        "digest": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{64}$"
-                        }
+                        "additionalProperties": false
                       },
-                      "additionalProperties": false,
-                      "oneOf": [
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "core"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "invariants"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "invariants"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "workspace"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "workspace"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "skills"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "skills"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "tools"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "tools"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "host_context"
+                          },
+                          "scope": {
+                            "const": "dynamic"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "host_context"
-                            },
-                            "scope": {
-                              "const": "dynamic"
-                            }
-                          }
-                        }
-                      ]
-                    }
+                        "additionalProperties": false
+                      }
+                    ]
                   },
                   "cache": {
                     "type": "object",
@@ -23883,99 +24135,135 @@
                     "minItems": 6,
                     "maxItems": 6,
                     "uniqueItems": true,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "id",
-                        "scope",
-                        "digest"
-                      ],
-                      "properties": {
-                        "id": {
-                          "enum": [
-                            "core",
-                            "invariants",
-                            "workspace",
-                            "skills",
-                            "tools",
-                            "host_context"
-                          ]
+                    "items": false,
+                    "prefixItems": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "core"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
+                          }
                         },
-                        "scope": {
-                          "enum": [
-                            "stable",
-                            "dynamic"
-                          ]
-                        },
-                        "digest": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{64}$"
-                        }
+                        "additionalProperties": false
                       },
-                      "additionalProperties": false,
-                      "oneOf": [
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "core"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "invariants"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "invariants"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "workspace"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "workspace"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "skills"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "skills"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "tools"
+                          },
+                          "scope": {
+                            "const": "stable"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "tools"
-                            },
-                            "scope": {
-                              "const": "stable"
-                            }
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "scope",
+                          "digest"
+                        ],
+                        "properties": {
+                          "id": {
+                            "const": "host_context"
+                          },
+                          "scope": {
+                            "const": "dynamic"
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}$"
                           }
                         },
-                        {
-                          "properties": {
-                            "id": {
-                              "const": "host_context"
-                            },
-                            "scope": {
-                              "const": "dynamic"
-                            }
-                          }
-                        }
-                      ]
-                    }
+                        "additionalProperties": false
+                      }
+                    ]
                   },
                   "cache": {
                     "type": "object",

@@ -878,4 +878,35 @@ async test "latest prompt plan ignores summary events" {
     Some(value) => @test.assert_eq(value.stringify(), plan_c.stringify())
     None => @test.fail("latest prompt plan should survive store reload")
   }
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", Json::object(Map([]))),
+      ("promptPlan", Json::null()),
+    ]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value, Json::null())
+    None => @test.fail("present null promptPlan must win over an earlier snapshot")
+  }
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", Json::object(Map([]))),
+      ("promptPlan", Json::array([])),
+    ]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value, Json::array([]))
+    None => @test.fail("present array promptPlan must win over an earlier snapshot")
+  }
+  let non_object_reloaded = @session.SessionStore::new(root)
+  non_object_reloaded.ensure_loaded()
+  let _ = non_object_reloaded.load("sess_prompt_store")
+  match non_object_reloaded.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value, Json::array([]))
+    None => @test.fail("present non-object promptPlan must survive reload")
+  }
 }

@@ -838,7 +838,18 @@
         "version": { "const": 1 },
         "stablePrefixDigest": { "$ref": "#/$defs/sha256Hex" },
         "dynamicDigest": { "$ref": "#/$defs/sha256Hex" },
-        "partitions": { "type": "array", "minItems": 6, "maxItems": 6, "uniqueItems": true, "items": { "$ref": "#/$defs/promptPartition" } },
+        "partitions": {
+          "type": "array", "minItems": 6, "maxItems": 6, "uniqueItems": true,
+          "prefixItems": [
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "core" }, "scope": { "const": "stable" }, "digest": { "$ref": "#/$defs/sha256Hex" } } },
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "invariants" }, "scope": { "const": "stable" }, "digest": { "$ref": "#/$defs/sha256Hex" } } },
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "workspace" }, "scope": { "const": "stable" }, "digest": { "$ref": "#/$defs/sha256Hex" } } },
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "skills" }, "scope": { "const": "stable" }, "digest": { "$ref": "#/$defs/sha256Hex" } } },
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "tools" }, "scope": { "const": "stable" }, "digest": { "$ref": "#/$defs/sha256Hex" } } },
+            { "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false, "properties": { "id": { "const": "host_context" }, "scope": { "const": "dynamic" }, "digest": { "$ref": "#/$defs/sha256Hex" } } }
+          ],
+          "items": false
+        },
         "cache": { "$ref": "#/$defs/promptCachePlan" },
         "changeReasons": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "enum": ["baseline", "core", "invariants", "workspace", "skills", "tools", "host_context", "cache"] } }
       }

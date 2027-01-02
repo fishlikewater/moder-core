@@ -433,6 +433,97 @@ void capability;
   }
 });
 
+test("generated TypeScript prompt plans require the fixed partition order", () => {
+  const sdkRoot = path.join(REPOSITORY_ROOT, "sdk", "typescript");
+  const compiler = path.join(
+    sdkRoot,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "tsc.cmd" : "tsc",
+  );
+  assert.equal(existsSync(compiler), true, "TypeScript compiler must be installed");
+  const root = mkdtempSync(path.join(sdkRoot, ".tmp-prompt-plan-types-"));
+  const config = path.join(root, "tsconfig.json");
+  const source = path.join(root, "input.ts");
+  const digest = (character) => character.repeat(64);
+  const partition = (id, scope, character) =>
+    `{ id: ${JSON.stringify(id)}, scope: ${JSON.stringify(scope)}, digest: "${digest(character)}" }`;
+  const fixedPartitions = [
+    partition("core", "stable", "1"),
+    partition("invariants", "stable", "2"),
+    partition("workspace", "stable", "3"),
+    partition("skills", "stable", "4"),
+    partition("tools", "stable", "5"),
+    partition("host_context", "dynamic", "6"),
+  ];
+  const sourceFor = (partitions) => `import type { Schema_promptPlan } from "../src/types.generated.js";
+const plan: Schema_promptPlan = {
+  version: 1,
+  stablePrefixDigest: "${digest("a")}",
+  dynamicDigest: "${digest("6")}",
+  partitions: [${partitions.join(", ")}],
+  cache: {
+    providerKind: "openai-compatible",
+    optionSupported: true,
+    requested: "auto",
+    wire: "prompt-cache-key",
+    key: "moder",
+  },
+  changeReasons: ["baseline"],
+};
+void plan;
+`;
+  try {
+    writeFileSync(
+      config,
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        files: ["input.ts"],
+      }),
+      { encoding: "utf8" },
+    );
+    const compile = (text) => {
+      writeFileSync(source, text, { encoding: "utf8" });
+      return spawnSync(compiler, ["-p", config], {
+        cwd: root,
+        encoding: "utf8",
+        shell: process.platform === "win32",
+      });
+    };
+    const valid = compile(sourceFor(fixedPartitions));
+    assert.equal(valid.status, 0, valid.stderr);
+    const reordered = compile(
+      sourceFor([
+        fixedPartitions[1],
+        fixedPartitions[0],
+        ...fixedPartitions.slice(2),
+      ]),
+    );
+    assert.notEqual(reordered.status, 0, "partition order must be fixed");
+    const duplicateId = compile(
+      sourceFor([
+        fixedPartitions[0],
+        partition("core", "stable", "b"),
+        ...fixedPartitions.slice(2),
+      ]),
+    );
+    assert.notEqual(
+      duplicateId.status,
+      0,
+      "the second position must reject the core partition even with a different digest",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("generated TypeScript RPC responses and errors are strict discriminated types", () => {
   const sdkRoot = path.join(REPOSITORY_ROOT, "sdk", "typescript");
   const compiler = path.join(
@@ -1018,6 +1109,28 @@ test("context engine schema keeps legacy frames valid and constrains layered met
           ...promptPlan.partitions.slice(0, 5),
           { ...promptPlan.partitions[0] },
         ],
+      },
+    ],
+    [
+      "same partition id with a different digest",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 1 ? { ...item, id: "core", scope: "stable" } : item,
+        ),
+      },
+    ],
+    [
+      "reordered partitions",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 0
+            ? promptPlan.partitions[1]
+            : index === 1
+              ? promptPlan.partitions[0]
+              : item,
+        ),
       },
     ],
     [

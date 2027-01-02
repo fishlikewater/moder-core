@@ -1249,8 +1249,8 @@ pub fn SessionStore::latest_prompt_plan(
           match event.data {
             Object(map) =>
               match map.get("promptPlan") {
-                Some(Object(_) as prompt_plan) => return Some(prompt_plan)
-                _ => ()
+                Some(prompt_plan) => return Some(prompt_plan)
+                None => ()
               }
             _ => ()
           }

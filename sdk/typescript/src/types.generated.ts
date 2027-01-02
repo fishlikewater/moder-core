@@ -1125,7 +1125,31 @@ export type Schema_promptPlan = {
   "version": 1;
   "stablePrefixDigest": Schema_sha256Hex;
   "dynamicDigest": Schema_sha256Hex;
-  "partitions": Array<Schema_promptPartition>;
+  "partitions": [{
+  "id": "core";
+  "scope": "stable";
+  "digest": Schema_sha256Hex;
+}, {
+  "id": "invariants";
+  "scope": "stable";
+  "digest": Schema_sha256Hex;
+}, {
+  "id": "workspace";
+  "scope": "stable";
+  "digest": Schema_sha256Hex;
+}, {
+  "id": "skills";
+  "scope": "stable";
+  "digest": Schema_sha256Hex;
+}, {
+  "id": "tools";
+  "scope": "stable";
+  "digest": Schema_sha256Hex;
+}, {
+  "id": "host_context";
+  "scope": "dynamic";
+  "digest": Schema_sha256Hex;
+}];
   "cache": Schema_promptCachePlan;
   "changeReasons": Array<"baseline" | "core" | "invariants" | "workspace" | "skills" | "tools" | "host_context" | "cache">;
 };
