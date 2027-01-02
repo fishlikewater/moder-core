@@ -643,6 +643,13 @@ pub fn Server::session_usage(self : Server, session_id : String) -> @session.Usa
   self.store.usage(session_id)
 }
 
+pub fn Server::latest_prompt_plan(
+  self : Server,
+  session_id : String,
+) -> Json? {
+  self.store.latest_prompt_plan(session_id)
+}
+
 pub fn Server::is_turn_cancelled(
   self : Server,
   session_id : String,

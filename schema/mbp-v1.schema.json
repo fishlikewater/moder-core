@@ -486,7 +486,7 @@
         "goal": { "$ref": "#/$defs/goal" }, "runBudget": { "$ref": "#/$defs/runBudget" }
       }
     },
-    "sessionResult": { "type": "object", "required": ["session"], "properties": { "session": { "$ref": "#/$defs/session" } } },
+    "sessionResult": { "type": "object", "required": ["session"], "properties": { "session": { "$ref": "#/$defs/session" }, "promptPlan": { "$ref": "#/$defs/promptPlan" } } },
     "list": { "type": "object", "properties": {
       "workspaceId": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200 }, "cursor": { "type": "string" }
     } },
@@ -809,6 +809,40 @@
       "ok": { "type": "boolean" }, "output": { "type": "string" }, "durationMs": { "$ref": "#/$defs/count" },
       "artifactPath": { "type": "string" }, "error": { "$ref": "#/$defs/failure", "type": "object", "required": ["code"] }
     } },
+    "sha256Hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "promptCachePlan": {
+      "type": "object", "required": ["providerKind", "optionSupported", "requested", "wire", "key"], "additionalProperties": false,
+      "properties": {
+        "providerKind": { "enum": ["openai-compatible", "openai-responses", "anthropic"] },
+        "optionSupported": { "type": "boolean" },
+        "requested": { "enum": ["auto", "disabled", "omitted"] },
+        "wire": { "enum": ["prompt-cache-key", "none"] },
+        "key": { "type": "string" }
+      }
+    },
+    "promptPartition": {
+      "type": "object", "required": ["id", "scope", "digest"], "additionalProperties": false,
+      "properties": { "id": { "enum": ["core", "invariants", "workspace", "skills", "tools", "host_context"] }, "scope": { "enum": ["stable", "dynamic"] }, "digest": { "$ref": "#/$defs/sha256Hex" } },
+      "oneOf": [
+        { "properties": { "id": { "const": "core" }, "scope": { "const": "stable" } } },
+        { "properties": { "id": { "const": "invariants" }, "scope": { "const": "stable" } } },
+        { "properties": { "id": { "const": "workspace" }, "scope": { "const": "stable" } } },
+        { "properties": { "id": { "const": "skills" }, "scope": { "const": "stable" } } },
+        { "properties": { "id": { "const": "tools" }, "scope": { "const": "stable" } } },
+        { "properties": { "id": { "const": "host_context" }, "scope": { "const": "dynamic" } } }
+      ]
+    },
+    "promptPlan": {
+      "type": "object", "required": ["version", "stablePrefixDigest", "dynamicDigest", "partitions", "cache", "changeReasons"], "additionalProperties": false,
+      "properties": {
+        "version": { "const": 1 },
+        "stablePrefixDigest": { "$ref": "#/$defs/sha256Hex" },
+        "dynamicDigest": { "$ref": "#/$defs/sha256Hex" },
+        "partitions": { "type": "array", "minItems": 6, "maxItems": 6, "uniqueItems": true, "items": { "$ref": "#/$defs/promptPartition" } },
+        "cache": { "$ref": "#/$defs/promptCachePlan" },
+        "changeReasons": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "enum": ["baseline", "core", "invariants", "workspace", "skills", "tools", "host_context", "cache"] } }
+      }
+    },
     "contextBudget": { "type": "object", "required": ["windowTokens", "effectiveWindowTokens", "usedTokens", "remainingTokens", "imageTokens", "estimated", "source"], "properties": {
       "windowTokens": { "$ref": "#/$defs/count" }, "effectiveWindowTokens": { "$ref": "#/$defs/count" },
       "usedTokens": { "$ref": "#/$defs/count" }, "remainingTokens": { "$ref": "#/$defs/count" },
@@ -829,7 +863,7 @@
       "imageAccountingSource": { "enum": ["resolution-detail", "bytes-fallback", "mixed", "none"] }, "accountingComplete": { "type": "boolean" }
     } },
     "usageUpdated": { "type": "object", "required": ["usage"], "dependentRequired": { "turnId": ["turnUsage"] }, "properties": {
-      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "usageComplete": { "type": "boolean", "description": "false 表示本次回合可能仍有未收到的服务商用量。" }, "context": { "$ref": "#/$defs/contextBudget" }, "providerTelemetry": { "$ref": "#/$defs/providerTelemetry" }
+      "turnId": { "$ref": "#/$defs/text" }, "usage": { "$ref": "#/$defs/usage" }, "turnUsage": { "$ref": "#/$defs/usage" }, "usageComplete": { "type": "boolean", "description": "false 表示本次回合可能仍有未收到的服务商用量。" }, "context": { "$ref": "#/$defs/contextBudget" }, "promptPlan": { "$ref": "#/$defs/promptPlan" }, "providerTelemetry": { "$ref": "#/$defs/providerTelemetry" }
     } },
     "background": { "type": "object", "required": ["kind", "id", "status"], "properties": {
       "kind": { "enum": ["bash", "subagent"] }, "id": { "$ref": "#/$defs/text" }, "status": { "enum": ["running", "completed", "failed", "cancelled"] },

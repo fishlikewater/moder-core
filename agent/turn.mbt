@@ -227,18 +227,14 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     Some(profile) => profile.system_prompt
     None => ""
   }
-  let prompt_plan = prompt_plan_for_turn(
+  let prompt_plan = build_turn_prompt_plan(
     is_custom_agent,
     profile_prompt,
     job.system_prompt,
+    turn_system_text,
+    workspace_instructions,
+    skills_catalog.prompt(),
   )
-  prompt_plan.push(@context.host_context_block(turn_system_text))
-  if !is_custom_agent {
-    prompt_plan.push(
-      @context.workspace_instructions_block(workspace_instructions),
-    )
-    prompt_plan.push(@context.skills_catalog_block(skills_catalog.prompt()))
-  }
   let system_prompt = prompt_plan.render()
   let mut turn_usage = @session.Usage::zero()
   let mut usage_complete = true
@@ -257,8 +253,17 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
     server.events(session_id),
     turn_system_text,
   )
+  let previous_prompt_plan = server.latest_prompt_plan(session_id)
   let prepared = job.provider.compile_agent_request(
     job.model_id, tool_specs, job.request_options,
+  )
+  let prompt_snapshot = build_prepared_prompt_snapshot(
+    prompt_plan,
+    tool_specs,
+    job.provider.kind,
+    job.request_options,
+    prepared,
+    previous_prompt_plan,
   )
   let initial_model = match prepared {
     Ok(value) => value.context_model
@@ -581,10 +586,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
             server,
             session_id,
             turn_id,
-            turn_usage,
-            usage_complete,
-            current_context,
-            provider_telemetry,
+            TurnUsageReport::{
+              turn_usage,
+              usage_complete,
+              current_context,
+              provider_telemetry,
+              prompt_plan: prompt_snapshot,
+            },
           )
           let _ = server.run_stop_hook(
             session_id,
@@ -742,10 +750,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
         server,
         session_id,
         turn_id,
-        turn_usage,
-        usage_complete,
-        current_context,
-        provider_telemetry,
+        TurnUsageReport::{
+          turn_usage,
+          usage_complete,
+          current_context,
+          provider_telemetry,
+          prompt_plan: prompt_snapshot,
+        },
       )
       let public_error = if failed.category == "budget" { server.run_budget_error(session_id) } else { Json::object(error) }
       server.finish_turn(job, "error", error=public_error, provider_reason?=failed.provider_code, usage?=usage)
@@ -766,10 +777,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           server,
           session_id,
           turn_id,
-          turn_usage,
-          usage_complete,
-          current_context,
-          provider_telemetry,
+          TurnUsageReport::{
+            turn_usage,
+            usage_complete,
+            current_context,
+            provider_telemetry,
+            prompt_plan: prompt_snapshot,
+          },
         )
         server.finish_turn(job, "cancelled", usage?=usage)
         server.finish_derived_turn_background(session_id, "cancelled")
@@ -787,10 +801,13 @@ pub async fn run_turn(server : @protocol.Server, job : @protocol.TurnJob) -> Uni
           server,
           session_id,
           turn_id,
-          turn_usage,
-          usage_complete,
-          current_context,
-          provider_telemetry,
+          TurnUsageReport::{
+            turn_usage,
+            usage_complete,
+            current_context,
+            provider_telemetry,
+            prompt_plan: prompt_snapshot,
+          },
         )
         server.finish_turn(job, "max_steps", usage?=usage)
         server.finish_derived_turn_background(session_id, "failed")

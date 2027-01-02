@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -29,6 +30,33 @@ const REPOSITORY_ROOT = path.resolve(
   "..",
   "..",
 );
+
+function canonicalTurnJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalTurnJson(item)).join(",")}]`;
+  }
+  if (value !== null && typeof value === "object") {
+    const keys = Object.keys(value).sort((left, right) => {
+      if (left.length !== right.length) {
+        return left.length - right.length;
+      }
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalTurnJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function promptStablePrefixDigest(plan) {
+  assert.equal(plan.partitions.length, 6);
+  const anchors = plan.partitions.slice(0, 5).map((partition) => ({
+    id: partition.id,
+    digest: partition.digest,
+  }));
+  return createHash("sha256")
+    .update(canonicalTurnJson(anchors), "utf8")
+    .digest("hex");
+}
 
 function temporaryRoot(prefix) {
   return mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -921,6 +949,180 @@ test("context engine schema keeps legacy frames valid and constrains layered met
       { ...legacySummary, context: { ...layeredBudget, windowSource: "guessed" } },
       schema.$defs.summary,
     ),
+    [],
+  );
+
+  const digest = (character) => character.repeat(64);
+  const promptPlan = {
+    version: 1,
+    stablePrefixDigest: digest("a"),
+    dynamicDigest: digest("f"),
+    partitions: [
+      { id: "core", scope: "stable", digest: digest("1") },
+      { id: "invariants", scope: "stable", digest: digest("2") },
+      { id: "workspace", scope: "stable", digest: digest("3") },
+      { id: "skills", scope: "stable", digest: digest("4") },
+      { id: "tools", scope: "stable", digest: digest("5") },
+      { id: "host_context", scope: "dynamic", digest: digest("6") },
+    ],
+    cache: {
+      providerKind: "openai-compatible",
+      optionSupported: true,
+      requested: "auto",
+      wire: "prompt-cache-key",
+      key: "moder",
+    },
+    changeReasons: ["baseline"],
+  };
+  const promptPlanSchema = schema.$defs.promptPlan;
+  assert.deepEqual(errorsFor(promptPlan, promptPlanSchema), []);
+  assert.deepEqual(
+    errorsFor({ ...promptPlan, changeReasons: [] }, promptPlanSchema),
+    [],
+  );
+  assert.deepEqual(
+    errorsFor(
+      {
+        ...promptPlan,
+        cache: {
+          providerKind: "anthropic",
+          optionSupported: false,
+          requested: "auto",
+          wire: "none",
+          key: "",
+        },
+      },
+      promptPlanSchema,
+    ),
+    [],
+  );
+  const cacheWithoutKey = { ...promptPlan.cache };
+  delete cacheWithoutKey.key;
+  const invalidPromptPlans = [
+    ["bad stable digest", { ...promptPlan, stablePrefixDigest: digest("g") }],
+    ["short dynamic digest", { ...promptPlan, dynamicDigest: "a".repeat(63) }],
+    [
+      "bad partition digest",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 0 ? { ...item, digest: "bad" } : item,
+        ),
+      },
+    ],
+    [
+      "duplicate partition",
+      {
+        ...promptPlan,
+        partitions: [
+          ...promptPlan.partitions.slice(0, 5),
+          { ...promptPlan.partitions[0] },
+        ],
+      },
+    ],
+    [
+      "wrong partition scope",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 0 ? { ...item, scope: "dynamic" } : item,
+        ),
+      },
+    ],
+    [
+      "unknown partition",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 0 ? { ...item, id: "unknown" } : item,
+        ),
+      },
+    ],
+    ["missing cache key", { ...promptPlan, cache: cacheWithoutKey }],
+    [
+      "invalid cache type",
+      { ...promptPlan, cache: { ...promptPlan.cache, optionSupported: "yes" } },
+    ],
+    ["unknown change reason", { ...promptPlan, changeReasons: ["mystery"] }],
+    ["extra root property", { ...promptPlan, extra: true }],
+    [
+      "extra partition property",
+      {
+        ...promptPlan,
+        partitions: promptPlan.partitions.map((item, index) =>
+          index === 0 ? { ...item, extra: true } : item,
+        ),
+      },
+    ],
+  ];
+  for (const [label, invalid] of invalidPromptPlans) {
+    assert.notDeepEqual(
+      errorsFor(invalid, promptPlanSchema),
+      [],
+      `promptPlan: ${label}`,
+    );
+  }
+  const usageParams = {
+    usage: {
+      inputTokens: 12,
+      outputTokens: 4,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 16,
+    },
+  };
+  assert.deepEqual(
+    errorsFor({ ...usageParams, promptPlan }, schema.$defs.usageUpdated),
+    [],
+  );
+  assert.deepEqual(
+    errorsFor(usageParams, schema.$defs.usageUpdated),
+    [],
+  );
+  assert.notDeepEqual(
+    errorsFor(
+      { ...usageParams, promptPlan: { ...promptPlan, extra: true } },
+      schema.$defs.usageUpdated,
+    ),
+    [],
+  );
+  const sessionFixture = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "fixtures", "mbp", "session.json"), {
+      encoding: "utf8",
+    }),
+  );
+  const sessionWithPromptPlan = sessionFixture.cases.find(
+    (item) => item.name === "session_get_with_prompt_plan",
+  ).response.result;
+  assert.deepEqual(
+    errorsFor(sessionWithPromptPlan, schema.$defs.sessionResult),
+    [],
+  );
+  assert.equal(
+    sessionWithPromptPlan.promptPlan.stablePrefixDigest,
+    promptStablePrefixDigest(sessionWithPromptPlan.promptPlan),
+  );
+  const eventFixture = JSON.parse(
+    readFileSync(path.join(REPOSITORY_ROOT, "fixtures", "mbp", "events.json"), {
+      encoding: "utf8",
+    }),
+  );
+  const promptPlanEvent = eventFixture.cases.find(
+    (item) => item.name === "usage_updated_prompt_plan",
+  ).frame.params.promptPlan;
+  assert.equal(
+    promptPlanEvent.stablePrefixDigest,
+    promptStablePrefixDigest(promptPlanEvent),
+  );
+  assert.deepEqual(
+    promptPlanEvent.partitions.map((partition) => partition.digest),
+    sessionWithPromptPlan.promptPlan.partitions.map((partition) => partition.digest),
+  );
+  assert.equal(promptPlanEvent.dynamicDigest, promptPlanEvent.partitions[5].digest);
+  const legacySessionResult = { ...sessionWithPromptPlan };
+  delete legacySessionResult.promptPlan;
+  assert.deepEqual(
+    errorsFor(legacySessionResult, schema.$defs.sessionResult),
     [],
   );
 

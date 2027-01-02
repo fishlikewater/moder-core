@@ -10,6 +10,14 @@ import {
 }
 
 // Values
+pub fn build_prepared_prompt_snapshot(@context.PromptPlan, Array[@json.Json], String, @json.Json?, Result[@model.AgentRequest, @model.ProviderFailure], @json.Json?) -> @json.Json?
+
+pub fn build_prompt_snapshot(@context.PromptPlan, Array[@json.Json], String, String?, @json.Json?) -> @json.Json
+
+pub fn build_turn_prompt_plan(Bool, String, String, String, String, String) -> @context.PromptPlan
+
+pub fn canonical_tool_specs(Array[@json.Json]) -> Array[@json.Json]
+
 pub fn default_prompt_plan() -> @context.PromptPlan
 
 pub async fn execute_tool_call(@protocol.Server, @protocol.TurnJob, @model.ModelToolCall, Array[@json.Json], () -> Bool) -> Unit
@@ -28,7 +36,7 @@ pub async fn run_turn_chain(@protocol.Server, @protocol.TurnJob) -> Bool
 
 pub fn tool_policy_allows(String, Array[String], Array[String]) -> Bool
 
-pub fn turn_usage_payload(@protocol.Server, String, String, @session.Usage, Bool, @context.ContextBudget?, Array[@json.Json]) -> @json.Json?
+pub fn turn_usage_payload(@protocol.Server, String, String, TurnUsageReport) -> @json.Json?
 
 // Errors
 
@@ -45,6 +53,14 @@ pub fn TurnContextState::budget(Self, @model.ProviderModel) -> @context.ContextB
 pub fn TurnContextState::new(String, Array[@json.Json], Array[@json.Json], String, String, @model.ProviderModel) -> Self
 pub fn TurnContextState::reconcile(Self, String, String, Int32, Int32, Int32, Bool, Bool) -> Unit
 pub fn TurnContextState::reset_after_compaction(Self, Array[@json.Json], @model.ProviderModel) -> Int32
+
+pub(all) struct TurnUsageReport {
+  turn_usage : @session.Usage
+  usage_complete : Bool
+  current_context : @context.ContextBudget?
+  provider_telemetry : Array[@json.Json]
+  prompt_plan : @json.Json?
+}
 
 // Type aliases
 

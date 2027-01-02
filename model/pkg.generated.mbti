@@ -28,6 +28,12 @@ pub fn parse_image_dimensions(Bytes) -> ImageDimensions?
 
 pub fn parse_retry_after_ms(String) -> Int32
 
+pub fn prompt_cache_option_from_request_options(@json.Json?) -> String?
+
+pub fn prompt_cache_plan(String, String?) -> PromptCachePlan
+
+pub fn prompt_cache_request_key(String, String?) -> String?
+
 pub fn provider_http_failure(Int32, String, ProviderConfig) -> ProviderFailure
 
 pub fn responses_parse_data(String) -> SseDelta
@@ -101,6 +107,14 @@ pub(all) struct ModelToolCall {
   id : String
   name : String
   arguments : String
+}
+
+pub(all) struct PromptCachePlan {
+  provider_kind : String
+  option_supported : Bool
+  requested : String
+  wire : String
+  key : String
 }
 
 pub(all) struct ProviderConfig {

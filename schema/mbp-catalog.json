@@ -3,7 +3,7 @@
   "protocolVersion": "mbp/1",
   "schema": {
     "path": "schema/mbp-v1.schema.json",
-    "sha256": "c7d0cb3df806a49f7467c23f7f8e56ad6c0b617354072727338b6cdab2a64e5c"
+    "sha256": "8fbef4cac14b5d780f713ec86b1010435dd1e025554f2286039567b2f794c68b"
   },
   "fixtures": [
     {
@@ -20,7 +20,7 @@
     },
     {
       "path": "fixtures/mbp/events.json",
-      "sha256": "6a2a617121dac07df60d5ea220e1b39a094951acaa961290fc2111c14861396d"
+      "sha256": "3e13f5705f623a6f3331795738339b326df0e6ef5457053687dba37a1fc55d6b"
     },
     {
       "path": "fixtures/mbp/goal.json",
@@ -44,7 +44,7 @@
     },
     {
       "path": "fixtures/mbp/session.json",
-      "sha256": "f27db55365458344a4b4ce0fd04aad0afad5ce62cfa7483faa9e0e4026029d1d"
+      "sha256": "e7af7ec973cad2c119c57f78d955ad60704a31ab2c49d9104478abbf28658a0b"
     },
     {
       "path": "fixtures/mbp/turn.json",
@@ -3110,6 +3110,95 @@
               }
             }
           }
+        },
+        {
+          "fixture": "session.json",
+          "case": "session_get_with_prompt_plan",
+          "direction": "bridge->core",
+          "hasResponse": true,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "id": 25,
+            "method": "session/get",
+            "params": {
+              "sessionId": "sess_01HZY0000000001"
+            }
+          },
+          "response": {
+            "jsonrpc": "2.0",
+            "id": 25,
+            "result": {
+              "session": {
+                "sessionId": "sess_01HZY0000000001",
+                "workspaceId": "ws_01",
+                "title": "修复登录页",
+                "status": "idle",
+                "mode": "build",
+                "model": {
+                  "providerId": "p_layers",
+                  "modelId": "m_dense"
+                },
+                "parentSessionId": null,
+                "kind": "root",
+                "createdAt": 1765760000000,
+                "updatedAt": 1765760002200,
+                "lastSeq": 14
+              },
+              "usage": {
+                "inputTokens": 1200,
+                "outputTokens": 340,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 50,
+                "totalTokens": 1540
+              },
+              "promptPlan": {
+                "version": 1,
+                "stablePrefixDigest": "7f015efc653aa5ee4a3f68f3d423fc08f83401506a679749eae3248bb25e46e6",
+                "dynamicDigest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0",
+                "partitions": [
+                  {
+                    "id": "core",
+                    "scope": "stable",
+                    "digest": "34ec80a3a5d19147f7d314b9ca47a9b8c0c203282626e574fa5d30ddc3d8e527"
+                  },
+                  {
+                    "id": "invariants",
+                    "scope": "stable",
+                    "digest": "c4f1b0cdcffd4d085fb35255743aee351c08e7e7d8c7fc0f68e13a36600b01e6"
+                  },
+                  {
+                    "id": "workspace",
+                    "scope": "stable",
+                    "digest": "bc8aee1e37ef00445a3f8e33917af84851009d34bcef8806aa22165f121640a4"
+                  },
+                  {
+                    "id": "skills",
+                    "scope": "stable",
+                    "digest": "afb2db482b11578406e96a53e1d6838c29c14874da6c5f97a0beffd1fa4ea7cd"
+                  },
+                  {
+                    "id": "tools",
+                    "scope": "stable",
+                    "digest": "ebc66a408a30eeaa12a650a48b6c8f68e55f53e0de17258e98fba73db7b6a639"
+                  },
+                  {
+                    "id": "host_context",
+                    "scope": "dynamic",
+                    "digest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0"
+                  }
+                ],
+                "cache": {
+                  "providerKind": "openai-compatible",
+                  "optionSupported": true,
+                  "requested": "auto",
+                  "wire": "prompt-cache-key",
+                  "key": "moder"
+                },
+                "changeReasons": []
+              }
+            }
+          }
         }
       ]
     },
@@ -5228,6 +5317,85 @@
                 "nextRequestBudgetTokens": 122654,
                 "imageAccountingSource": "resolution-detail",
                 "accountingComplete": true
+              }
+            }
+          }
+        },
+        {
+          "fixture": "events.json",
+          "case": "usage_updated_prompt_plan",
+          "direction": "core->bridge",
+          "hasResponse": false,
+          "errorCode": null,
+          "frame": {
+            "jsonrpc": "2.0",
+            "method": "usage/updated",
+            "params": {
+              "sessionId": "sess_01HZY0000000001",
+              "seq": 14,
+              "ts": 1765760002200,
+              "turnId": "turn_01HZY0000000002",
+              "usage": {
+                "inputTokens": 1200,
+                "outputTokens": 340,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 50,
+                "totalTokens": 1540
+              },
+              "turnUsage": {
+                "inputTokens": 1200,
+                "outputTokens": 120,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 50,
+                "totalTokens": 1320
+              },
+              "usageComplete": true,
+              "promptPlan": {
+                "version": 1,
+                "stablePrefixDigest": "7f015efc653aa5ee4a3f68f3d423fc08f83401506a679749eae3248bb25e46e6",
+                "dynamicDigest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0",
+                "partitions": [
+                  {
+                    "id": "core",
+                    "scope": "stable",
+                    "digest": "34ec80a3a5d19147f7d314b9ca47a9b8c0c203282626e574fa5d30ddc3d8e527"
+                  },
+                  {
+                    "id": "invariants",
+                    "scope": "stable",
+                    "digest": "c4f1b0cdcffd4d085fb35255743aee351c08e7e7d8c7fc0f68e13a36600b01e6"
+                  },
+                  {
+                    "id": "workspace",
+                    "scope": "stable",
+                    "digest": "bc8aee1e37ef00445a3f8e33917af84851009d34bcef8806aa22165f121640a4"
+                  },
+                  {
+                    "id": "skills",
+                    "scope": "stable",
+                    "digest": "afb2db482b11578406e96a53e1d6838c29c14874da6c5f97a0beffd1fa4ea7cd"
+                  },
+                  {
+                    "id": "tools",
+                    "scope": "stable",
+                    "digest": "ebc66a408a30eeaa12a650a48b6c8f68e55f53e0de17258e98fba73db7b6a639"
+                  },
+                  {
+                    "id": "host_context",
+                    "scope": "dynamic",
+                    "digest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0"
+                  }
+                ],
+                "cache": {
+                  "providerKind": "openai-compatible",
+                  "optionSupported": true,
+                  "requested": "auto",
+                  "wire": "prompt-cache-key",
+                  "key": "moder"
+                },
+                "changeReasons": [
+                  "baseline"
+                ]
               }
             }
           }

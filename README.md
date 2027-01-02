@@ -252,6 +252,8 @@ Core 当前仍执行每个 turn 最多 16 个附件、合计 8 MiB 的本地安�
 
 `usage/updated` 保留累计 `usage` 和当前回合 `turnUsage`，并可附带 `context`。旧 `context.source=core-estimate` 表示 Core 根据系统提示词、工具定义、消息历史和图片预算估算；`provider-usage` 表示存在与当前 Provider/模型绑定的完整实测锚点；`unknown` 表示模型没有配置 `contextWindow` 或账本不完整/已 stale。完整 Provider usage 是唯一实测，后续新增消息只做增量估算并等待下一次实测重锚定；`calibrationDeltaTokens` 记录实测与锚点本地估算的差值。缓存命中只影响成本和延迟，不从逻辑上下文占用中扣除。Core 提供数据和状态，下游 UI 决定展示方式；Core 不向任意服务商假装探测精确上下文上限，也不负责视频生成。
 
+`PromptPlan` 固定按 Core/Override、Invariant、Workspace、Skills、Host 的层序装配，动态 Host/hook 文本只进入末尾 `host_context`；工具定义去重后按名称确定排序，不随发现顺序抖动。`usage/updated.promptPlan` 与 `session/get.promptPlan` 为可选字段，报告六个固定分区、`stablePrefixDigest`、`dynamicDigest`、分协议缓存策略和有序 `changeReasons`。OpenAI Chat/Responses 仅在 `promptCache=auto` 且模型声明 `promptCache` 能力时发送既有 `prompt_cache_key:"moder"`，Anthropic 对任何显式 `promptCache` 仍在发包前以 `unsupported_promptCache` 拒绝并留下真实缓存诊断；诊断不承诺实际命中率或性能收益，`cacheReadTokens`/`cacheWriteTokens` 仍原样来自 Provider usage。完整口径与限制见 [E03 PromptPlan 与缓存前缀工程](docs/e03-prompt-plan-cache-prefix.md)。
+
 ### 图片生成与媒体任务
 
 **先检查能力，再配置模型。** `initialize` 或 `server/info` 返回 `result.capabilities.media: true` 表示 Core 支持媒体任务，不代表上游已开通模型。Host 在 `config/providers/set` 中声明媒体模型，聊天模型仍由 `models` 声明；同一 Provider 的模型 ID 在 `imageModels` 与 `mediaModels` 合并后必须唯一。

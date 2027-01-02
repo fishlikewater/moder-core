@@ -619,6 +619,65 @@
           }
         }
       }
+    },
+    {
+      "name": "session_get_with_prompt_plan",
+      "direction": "bridge->core",
+      "method": "session/get",
+      "notes": "只读快照附带最新 usage/updated 的 promptPlan；无快照的旧会话省略该可选字段",
+      "frame": {
+        "jsonrpc": "2.0",
+        "id": 25,
+        "method": "session/get",
+        "params": { "sessionId": "sess_01HZY0000000001" }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 25,
+        "result": {
+          "session": {
+            "sessionId": "sess_01HZY0000000001",
+            "workspaceId": "ws_01",
+            "title": "修复登录页",
+            "status": "idle",
+            "mode": "build",
+            "model": { "providerId": "p_layers", "modelId": "m_dense" },
+            "parentSessionId": null,
+            "kind": "root",
+            "createdAt": 1765760000000,
+            "updatedAt": 1765760002200,
+            "lastSeq": 14
+          },
+          "usage": {
+            "inputTokens": 1200,
+            "outputTokens": 340,
+            "cacheReadTokens": 200,
+            "cacheWriteTokens": 50,
+            "totalTokens": 1540
+          },
+          "promptPlan": {
+            "version": 1,
+            "stablePrefixDigest": "7f015efc653aa5ee4a3f68f3d423fc08f83401506a679749eae3248bb25e46e6",
+            "dynamicDigest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0",
+            "partitions": [
+              { "id": "core", "scope": "stable", "digest": "34ec80a3a5d19147f7d314b9ca47a9b8c0c203282626e574fa5d30ddc3d8e527" },
+              { "id": "invariants", "scope": "stable", "digest": "c4f1b0cdcffd4d085fb35255743aee351c08e7e7d8c7fc0f68e13a36600b01e6" },
+              { "id": "workspace", "scope": "stable", "digest": "bc8aee1e37ef00445a3f8e33917af84851009d34bcef8806aa22165f121640a4" },
+              { "id": "skills", "scope": "stable", "digest": "afb2db482b11578406e96a53e1d6838c29c14874da6c5f97a0beffd1fa4ea7cd" },
+              { "id": "tools", "scope": "stable", "digest": "ebc66a408a30eeaa12a650a48b6c8f68e55f53e0de17258e98fba73db7b6a639" },
+              { "id": "host_context", "scope": "dynamic", "digest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0" }
+            ],
+            "cache": {
+              "providerKind": "openai-compatible",
+              "optionSupported": true,
+              "requested": "auto",
+              "wire": "prompt-cache-key",
+              "key": "moder"
+            },
+            "changeReasons": []
+          }
+        }
+      }
     }
   ]
 }

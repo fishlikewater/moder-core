@@ -421,6 +421,46 @@
       }
     },
     {
+      "name": "usage_updated_prompt_plan",
+      "direction": "core->bridge",
+      "method": "usage/updated",
+      "notes": "PromptPlan 快照报告六个固定分区摘要、稳定前缀与动态摘要、协议缓存策略和有序变化原因",
+      "frame": {
+        "jsonrpc": "2.0",
+        "method": "usage/updated",
+        "params": {
+          "sessionId": "sess_01HZY0000000001",
+          "seq": 14,
+          "ts": 1765760002200,
+          "turnId": "turn_01HZY0000000002",
+          "usage": { "inputTokens": 1200, "outputTokens": 340, "cacheReadTokens": 200, "cacheWriteTokens": 50, "totalTokens": 1540 },
+          "turnUsage": { "inputTokens": 1200, "outputTokens": 120, "cacheReadTokens": 200, "cacheWriteTokens": 50, "totalTokens": 1320 },
+          "usageComplete": true,
+          "promptPlan": {
+            "version": 1,
+            "stablePrefixDigest": "7f015efc653aa5ee4a3f68f3d423fc08f83401506a679749eae3248bb25e46e6",
+            "dynamicDigest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0",
+            "partitions": [
+              { "id": "core", "scope": "stable", "digest": "34ec80a3a5d19147f7d314b9ca47a9b8c0c203282626e574fa5d30ddc3d8e527" },
+              { "id": "invariants", "scope": "stable", "digest": "c4f1b0cdcffd4d085fb35255743aee351c08e7e7d8c7fc0f68e13a36600b01e6" },
+              { "id": "workspace", "scope": "stable", "digest": "bc8aee1e37ef00445a3f8e33917af84851009d34bcef8806aa22165f121640a4" },
+              { "id": "skills", "scope": "stable", "digest": "afb2db482b11578406e96a53e1d6838c29c14874da6c5f97a0beffd1fa4ea7cd" },
+              { "id": "tools", "scope": "stable", "digest": "ebc66a408a30eeaa12a650a48b6c8f68e55f53e0de17258e98fba73db7b6a639" },
+              { "id": "host_context", "scope": "dynamic", "digest": "63337d60c177ae5fc2914ddfa1b5f8fa9a081dc4f720ce7ce92ffd0757cf67c0" }
+            ],
+            "cache": {
+              "providerKind": "openai-compatible",
+              "optionSupported": true,
+              "requested": "auto",
+              "wire": "prompt-cache-key",
+              "key": "moder"
+            },
+            "changeReasons": ["baseline"]
+          }
+        }
+      }
+    },
+    {
       "name": "summary_with_context",
       "direction": "core->bridge",
       "method": "summary",

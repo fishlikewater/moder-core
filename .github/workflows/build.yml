@@ -170,6 +170,9 @@ jobs:
       - name: Test E02 context engine with native Core
         run: node --test scripts/test/context-engine.test.mjs
 
+      - name: Test E03 prompt plan and cache prefix with native Core
+        run: node --test scripts/test/prompt-prefix.test.mjs
+
       - name: Test E01 runtime trace and baseline contracts
         run: node --test scripts/test/runtime-trace.test.mjs scripts/test/runtime-baseline.test.mjs
 

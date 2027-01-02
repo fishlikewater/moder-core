@@ -801,3 +801,81 @@ async test "latest context scans usage and summary snapshots in reverse order" {
     None => @test.fail("latest context should survive store reload")
   }
 }
+
+async test "latest prompt plan ignores summary events" {
+  let root = test_root("moder-session-prompt-plan-")
+  defer {
+    let _ = try @fs.remove(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  let store = @session.SessionStore::new(root)
+  @test.assert_eq(store.create(new_meta("sess_prompt_store", "ws_1", 1000)), true)
+  @test.assert_eq(store.latest_prompt_plan("sess_prompt_store") is None, true)
+  let plan_a = @session.make_json_object([("marker", Json::string("plan-a"))])
+  let plan_b = @session.make_json_object([("marker", Json::string("plan-b"))])
+  let plan_c = @session.make_json_object([("marker", Json::string("plan-c"))])
+  let plan_summary = @session.make_json_object([
+    ("marker", Json::string("plan-summary")),
+  ])
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", Json::object(Map([]))),
+      ("promptPlan", plan_a),
+    ]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value.stringify(), plan_a.stringify())
+    None => @test.fail("usage prompt plan should be available")
+  }
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "summary",
+    @session.make_json_object([
+      ("summary", Json::string("summary must not replace prompt plan")),
+      ("promptPlan", plan_summary),
+    ]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value.stringify(), plan_a.stringify())
+    None => @test.fail("summary must not wipe the latest prompt plan")
+  }
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", Json::object(Map([]))),
+      ("promptPlan", plan_b),
+    ]),
+  )
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([("usage", Json::object(Map([])))]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value.stringify(), plan_b.stringify())
+    None => @test.fail("usage without promptPlan must not hide the prior snapshot")
+  }
+  let _ = store.append_event(
+    "sess_prompt_store",
+    "usage/updated",
+    @session.make_json_object([
+      ("usage", Json::object(Map([]))),
+      ("promptPlan", plan_c),
+    ]),
+  )
+  match store.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value.stringify(), plan_c.stringify())
+    None => @test.fail("latest usage prompt plan should win")
+  }
+  let reloaded = @session.SessionStore::new(root)
+  reloaded.ensure_loaded()
+  let _ = reloaded.load("sess_prompt_store")
+  match reloaded.latest_prompt_plan("sess_prompt_store") {
+    Some(value) => @test.assert_eq(value.stringify(), plan_c.stringify())
+    None => @test.fail("latest prompt plan should survive store reload")
+  }
+}

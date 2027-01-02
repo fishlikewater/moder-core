@@ -7,6 +7,16 @@ pub(all) enum PromptLayer {
   Skills
 }
 
+fn PromptLayer::order(self : PromptLayer) -> Int {
+  match self {
+    Core | Override => 0
+    Invariant => 1
+    Workspace => 2
+    Skills => 3
+    Host => 4
+  }
+}
+
 pub(all) struct PromptBlock {
   id : String
   layer : PromptLayer
@@ -51,11 +61,36 @@ pub fn PromptPlan::push(self : PromptPlan, block : PromptBlock) -> Unit {
     }
   }
   self.blocks.push(block)
+  let mut index = self.blocks.length() - 1
+  while index > 0 && self.blocks[index - 1].layer.order() > self.blocks[index].layer.order() {
+    let current = self.blocks[index]
+    self.blocks[index] = self.blocks[index - 1]
+    self.blocks[index - 1] = current
+    index -= 1
+  }
 }
 
 pub fn PromptPlan::render(self : PromptPlan) -> String {
   let builder = StringBuilder()
   for block in self.blocks {
+    let rendered = block.render()
+    if rendered.is_empty() {
+      continue
+    }
+    if !builder.is_empty() {
+      builder.write_string("\n\n")
+    }
+    builder.write_string(rendered)
+  }
+  builder.to_string()
+}
+
+pub fn PromptPlan::render_rank(self : PromptPlan, rank : Int) -> String {
+  let builder = StringBuilder()
+  for block in self.blocks {
+    if block.layer.order() != rank {
+      continue
+    }
     let rendered = block.render()
     if rendered.is_empty() {
       continue

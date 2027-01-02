@@ -19,6 +19,25 @@ test "explicit capability restrictions apply even without a tool catalog" {
   }
 }
 
+test "anthropic rejects every explicit prompt cache option before capability checks" {
+  let config : @model.ProviderConfig = {
+    id: "p1", kind: "anthropic", base_url: "", api_key: "",
+    models: [{ id: "m1", context_window: 8192, max_output: 1024, capabilities: ["text"], token_counter: "generic-v1", token_counter_explicit: false }],
+    headers: Map([]),
+  }
+  for requested in ["auto", "disabled"] {
+    guard config.compile_agent_request(
+      "m1",
+      [],
+      Some({ "promptCache": Json::string(requested) }),
+    ) is Err(error) else {
+      fail("expected anthropic adapter rejection")
+    }
+    assert_eq(error.category, "invalid_request")
+    assert_eq(error.provider_code, Some("unsupported_promptCache"))
+  }
+}
+
 async test "provider capability validation rejects unsupported vision before network" {
   let config : @model.ProviderConfig = {
     id: "p1",

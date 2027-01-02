@@ -398,6 +398,7 @@ function collectText(value, target) {
 function observeRequest(body, probes, sequence, bodyBytes) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const textParts = [];
+  const systemParts = [];
   const imageBlocks = [];
   let assistantToolCallCount = 0;
   let toolResultCount = 0;
@@ -407,6 +408,9 @@ function observeRequest(body, probes, sequence, bodyBytes) {
     const role = typeof object.role === "string" ? object.role : "";
     roles.push(role);
     collectText(object.content, textParts);
+    if (role === "system") {
+      collectText(object.content, systemParts);
+    }
     if (role === "tool") {
       toolResultCount += 1;
     }
@@ -449,6 +453,13 @@ function observeRequest(body, probes, sequence, bodyBytes) {
       return typeof fn.name === "string" ? fn.name : typeof object.name === "string" ? object.name : "";
     })
     .filter((name) => name.length > 0);
+  const systemText = systemParts.length > 0
+    ? systemParts.join("\n")
+    : typeof body.instructions === "string"
+      ? body.instructions
+      : typeof body.system === "string"
+        ? body.system
+        : "";
   return {
     sequence,
     model: typeof body.model === "string" ? body.model : "",
@@ -456,6 +467,8 @@ function observeRequest(body, probes, sequence, bodyBytes) {
     messageCount: messages.length,
     roles,
     toolNames,
+    systemText,
+    promptCacheKey: typeof body.prompt_cache_key === "string" ? body.prompt_cache_key : null,
     imageBlocks,
     assistantToolCallCount,
     toolResultCount,

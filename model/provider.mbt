@@ -78,9 +78,8 @@ fn add_common_openai_options(
     Some(value) => entries.push(("parallel_tool_calls", Json::boolean(value)))
     None => ()
   }
-  match options.prompt_cache {
-    Some("auto") => entries.push(("prompt_cache_key", Json::string("moder")))
-    _ => ()
+  if prompt_cache_request_key("openai-compatible", options.prompt_cache) is Some(key) {
+    entries.push(("prompt_cache_key", Json::string(key)))
   }
 }
 
@@ -283,9 +282,8 @@ fn openai_responses_body_from_messages(
     Some(value) => entries.push(("parallel_tool_calls", Json::boolean(value)))
     None => ()
   }
-  match options.prompt_cache {
-    Some("auto") => entries.push(("prompt_cache_key", Json::string("moder")))
-    _ => ()
+  if prompt_cache_request_key("openai-responses", options.prompt_cache) is Some(key) {
+    entries.push(("prompt_cache_key", Json::string(key)))
   }
   if tools.length() > 0 {
     let converted : Array[Json] = []

@@ -21,7 +21,7 @@ fn turn_rotate(value : UInt, bits : Int) -> UInt {
   (value >> bits) | (value << (32 - bits))
 }
 
-fn turn_digest(text : String) -> String {
+fn sha256_words(text : String) -> Array[UInt] {
   let input = @utf8.encode(text)
   let bytes : Array[UInt] = []
   for index in 0..<input.length() { bytes.push(input[index].to_int().reinterpret_as_uint()) }
@@ -75,7 +75,25 @@ fn turn_digest(text : String) -> String {
     for index in 0..<8 { hash[index] = hash[index] + state[index] }
     offset += 64
   }
-  hash.map(word => word.to_string()).join(".").to_string()
+  hash
+}
+
+fn turn_digest(text : String) -> String {
+  sha256_words(text).map(word => word.to_string()).join(".").to_string()
+}
+
+pub fn sha256_hex(text : String) -> String {
+  let hex_chars = "0123456789abcdef".to_array()
+  let builder = StringBuilder()
+  for word in sha256_words(text) {
+    let mut shift = 28
+    while shift >= 0 {
+      let digit = ((word >> shift) & 15U).reinterpret_as_int()
+      builder.write_char(hex_chars[digit])
+      shift -= 4
+    }
+  }
+  builder.to_string()
 }
 
 fn turn_key(params : Map[String, Json]) -> (String?, String?) {

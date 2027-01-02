@@ -241,12 +241,6 @@ fn validate_provider_adapter_options(
       "unsupported_responseFormat",
     ))
   }
-  if options.prompt_cache is Some(_) {
-    return Some(request_options_failure(
-      "Anthropic adapter does not support promptCache in this protocol version",
-      "unsupported_promptCache",
-    ))
-  }
   if options.parallel_tool_calls is Some(_) {
     return Some(request_options_failure(
       "Anthropic adapter does not expose parallelToolCalls",
@@ -342,6 +336,12 @@ fn adapt_request_options(
   tools : Array[Json],
   options : ProviderRequestOptions,
 ) -> Result[ProviderRequestOptions, ProviderFailure] {
+  if config.kind == "anthropic" && options.prompt_cache is Some(_) {
+    return Err(request_options_failure(
+      "Anthropic adapter does not support promptCache in this protocol version",
+      "unsupported_promptCache",
+    ))
+  }
   if validate_request_capabilities(model, options) is Some(error) { return Err(error) }
   if validate_provider_adapter_options(config, options) is Some(error) { return Err(error) }
   if options.max_output_tokens is Some(Number(value, ..)) &&

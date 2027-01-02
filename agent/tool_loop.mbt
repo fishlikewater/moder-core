@@ -177,7 +177,7 @@ fn snapshot_tool_specs(snapshot : TurnToolSnapshot) -> Array[Json] {
   for tool in snapshot.tools {
     specs.push(tool.provider_spec)
   }
-  specs
+  canonical_tool_specs(specs)
 }
 
 fn find_selected_tool(

@@ -193,6 +193,7 @@ pub fn PromptPlan::block_ids(Self) -> Array[String]
 pub fn PromptPlan::new() -> Self
 pub fn PromptPlan::push(Self, PromptBlock) -> Unit
 pub fn PromptPlan::render(Self) -> String
+pub fn PromptPlan::render_rank(Self, Int32) -> String
 
 pub(all) enum TokenCounterProfile {
   GenericV1

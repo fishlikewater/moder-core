@@ -1235,3 +1235,30 @@ pub fn SessionStore::latest_context(
     None => None
   }
 }
+
+pub fn SessionStore::latest_prompt_plan(
+  self : SessionStore,
+  session_id : String,
+) -> Json? {
+  match self.events_cache.get(session_id) {
+    Some(events) => {
+      let mut index = events.length() - 1
+      while index >= 0 {
+        let event = events[index]
+        if event.method_name == "usage/updated" {
+          match event.data {
+            Object(map) =>
+              match map.get("promptPlan") {
+                Some(Object(_) as prompt_plan) => return Some(prompt_plan)
+                _ => ()
+              }
+            _ => ()
+          }
+        }
+        index = index - 1
+      }
+      None
+    }
+    None => None
+  }
+}

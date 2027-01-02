@@ -1089,6 +1089,47 @@ export type Schema_progress = Schema_toolEvent & {
   "outputDelta"?: string;
 };
 
+export type Schema_promptCachePlan = {
+  "providerKind": "openai-compatible" | "openai-responses" | "anthropic";
+  "optionSupported": boolean;
+  "requested": "auto" | "disabled" | "omitted";
+  "wire": "prompt-cache-key" | "none";
+  "key": string;
+};
+
+export type Schema_promptPartition = {
+  "id": "core" | "invariants" | "workspace" | "skills" | "tools" | "host_context";
+  "scope": "stable" | "dynamic";
+  "digest": Schema_sha256Hex;
+} & ({
+  "id"?: "core";
+  "scope"?: "stable";
+} | {
+  "id"?: "invariants";
+  "scope"?: "stable";
+} | {
+  "id"?: "workspace";
+  "scope"?: "stable";
+} | {
+  "id"?: "skills";
+  "scope"?: "stable";
+} | {
+  "id"?: "tools";
+  "scope"?: "stable";
+} | {
+  "id"?: "host_context";
+  "scope"?: "dynamic";
+});
+
+export type Schema_promptPlan = {
+  "version": 1;
+  "stablePrefixDigest": Schema_sha256Hex;
+  "dynamicDigest": Schema_sha256Hex;
+  "partitions": Array<Schema_promptPartition>;
+  "cache": Schema_promptCachePlan;
+  "changeReasons": Array<"baseline" | "core" | "invariants" | "workspace" | "skills" | "tools" | "host_context" | "cache">;
+};
+
 export type Schema_provider = {
   "id": Schema_text;
   "kind": "anthropic" | "openai-compatible" | "openai-responses";
@@ -1310,7 +1351,10 @@ export type Schema_sessionId = {
 
 export type Schema_sessionResult = {
   "session": Schema_session;
+  "promptPlan"?: Schema_promptPlan;
 };
+
+export type Schema_sha256Hex = string;
 
 export type Schema_start = Schema_turnOptions & {
   "input": {
@@ -1441,6 +1485,7 @@ export type Schema_usageUpdated = {
   "turnUsage"?: Schema_usage;
   "usageComplete"?: boolean;
   "context"?: Schema_contextBudget;
+  "promptPlan"?: Schema_promptPlan;
   "providerTelemetry"?: Schema_providerTelemetry;
 };
 

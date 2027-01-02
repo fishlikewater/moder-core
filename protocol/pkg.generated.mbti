@@ -2,6 +2,7 @@
 package "moder/core/protocol"
 
 import {
+  "moder/core/context",
   "moder/core/hooks",
   "moder/core/mcp",
   "moder/core/media",
@@ -82,6 +83,8 @@ pub fn json_uint(UInt64) -> @json.Json
 
 pub fn post_compaction_budget(String, String, @model.ProviderModel, @json.Json?, Array[@session.SessionEvent], String, Int32) -> @json.Json
 
+pub fn prompt_plan_snapshot(@context.PromptPlan, Array[@json.Json], String, String?, @json.Json?) -> @json.Json
+
 pub let protocol_version : String
 
 pub fn provider_error_data(@model.ProviderFailure) -> Map[String, @json.Json]
@@ -89,6 +92,8 @@ pub fn provider_error_data(@model.ProviderFailure) -> Map[String, @json.Json]
 pub async fn run_title_generation(Server, TitleJob) -> Unit
 
 pub fn sanitize_generated_title(String) -> String?
+
+pub fn sha256_hex(String) -> String
 
 pub fn success_response(@json.Json, @json.Json) -> @json.Json
 
@@ -299,6 +304,7 @@ pub fn Server::is_custom_agent(Self) -> Bool
 pub fn Server::is_initialized(Self) -> Bool
 pub fn Server::is_shutdown_requested(Self) -> Bool
 pub fn Server::is_turn_cancelled(Self, String, String) -> Bool
+pub fn Server::latest_prompt_plan(Self, String) -> @json.Json?
 pub fn Server::max_turn_steps(Self, String) -> Int32
 pub fn Server::maybe_enqueue_title_generation(Self, String, UInt64, String, String, @model.ProviderConfig) -> Unit
 pub fn Server::mcp_has_tool(Self, String) -> Bool

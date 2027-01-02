@@ -1687,7 +1687,7 @@ async test "yolo executes host read-only tools serially" {
     assert_eq(captured.length(), 2)
     let functions = tool_policy_provider_tool_functions(captured[0])
     assert_eq(functions.length(), 2)
-    let read_function = functions[0]
+    let read_function = functions[1]
     assert_eq(read_function.get("name"), Some(Json::string("read_file")))
     assert_eq(read_function.get("description"), Some(Json::string("Host read")))
     let read_parameters = match read_function.get("parameters") {
@@ -1701,7 +1701,7 @@ async test "yolo executes host read-only tools serially" {
     assert_eq(read_properties.contains("path"), true)
     assert_eq(read_properties.contains("hostReadOnly"), true)
     assert_eq(read_properties.contains("offset"), false)
-    let list_function = functions[1]
+    let list_function = functions[0]
     assert_eq(list_function.get("name"), Some(Json::string("list_dir")))
     assert_eq(list_function.get("description"), Some(Json::string("Host list")))
     let list_parameters = match list_function.get("parameters") {
@@ -2708,8 +2708,8 @@ async test "yolo completes and persists parallel builtin reads" {
     assert_eq(starts_before_first_completion, 2)
     let functions = tool_policy_provider_tool_functions(captured[0])
     assert_eq(functions.length(), 2)
-    assert_eq(functions[0].get("name"), Some(Json::string("read_file")))
-    assert_eq(functions[1].get("name"), Some(Json::string("list_dir")))
+    assert_eq(functions[0].get("name"), Some(Json::string("list_dir")))
+    assert_eq(functions[1].get("name"), Some(Json::string("read_file")))
     for call_id in ["call_parallel_read", "call_parallel_list"] {
       assert_eq(
         tool_policy_event_count(
